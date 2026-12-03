@@ -438,7 +438,7 @@ function renderPresetModels(preset) {
     name.className = "name";
     name.style.width = "22rem";
     name.style.whiteSpace = "normal";
-    name.textContent = `${m.type}: ${m.name.split("/").pop()}`;
+    name.textContent = `${m.type}: ${m.repoId.split("/").pop()}/${m.filename.split("/").pop()}`;
     name.title = m.name;
     const state = document.createElement("span");
     state.style.flex = "1";
