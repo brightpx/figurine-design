@@ -56,6 +56,8 @@ async function main() {
     html.includes("/api/models/download"), "UI must put model downloads inside each preset tab");
   assert.ok(html.includes('m.repoId.split("/").pop()'),
     "model labels must include repo name so variants are distinguishable");
+  assert.ok(html.includes('id="jobPanelTemplate"') && html.includes("tab-panel"),
+    "each tab must own a cloned, independent panel");
   assert.ok(html.includes('id="presetTabs"') && html.includes('id="dynamicSettings"') &&
     html.includes("/api/presets"), "UI must render model-specific settings from preset catalog");
   assert.ok(html.includes('id="presetTabs"') && html.includes("requiredModels"),

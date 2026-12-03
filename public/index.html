@@ -31,6 +31,7 @@
   .preset-tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.8rem 0 1.2rem; }
   .preset-tabs button { margin: 0; padding: 0.4rem 0.8rem; font-size: 0.85rem; border-radius: 6px; border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
   .preset-tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .tab-panel[hidden] { display: none; }
   .slider-row { display: flex; align-items: center; gap: 1rem; margin-top: 0.5rem; font-weight: 500; font-size: 0.9rem; }
   .slider-row .name { width: 12rem; flex: none; }
   .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
@@ -55,9 +56,28 @@
 <div class="wrap">
 <h1>Let's Generate</h1>
 <div id="presetTabs" class="preset-tabs"></div>
-<p class="note" style="text-align:center">ประมวลผล local เป็นหลัก รูปจะไม่ถูกส่งออกนอกเครื่อง เว้นแต่คุณติ๊กยินยอม online เป็นงานๆ ไป</p>
-<p class="note" style="text-align:center">งานจะรันอัตโนมัติหลังอัปโหลด (serial ทีละงาน) — ถ้าอยากได้ลาย/สี ให้ส่ง GLB จาก AI Playground เข้า <code>worker/import_glb.py</code></p>
+<div id="tabPanels"></div>
 
+<div id="viewerWrap">
+<h2>พรีวิว 3D</h2>
+<div id="viewer" aria-label="viewer"></div>
+<div class="viewer-controls">
+  <button type="button" data-view="left">↶ หมุนซ้าย</button>
+  <button type="button" data-view="right">หมุนขวา ↷</button>
+  <button type="button" data-view="up">↑ เงย</button>
+  <button type="button" data-view="down">↓ ก้ม</button>
+  <button type="button" data-view="zoomin">+ ซูมเข้า</button>
+  <button type="button" data-view="zoomout">− ซูมออก</button>
+  <button type="button" data-view="reset">⟲ รีเซ็ตมุม</button>
+  <button type="button" data-view="spin">↻ หมุนอัตโนมัติ</button>
+  <button type="button" data-view="wireframe">▦ โครงลวด</button>
+</div>
+<p class="hint">ลากเมาส์บนพรีวิวได้เลย — แนวนอนหมุนรอบแกน Y, แนวตั้งหมุนรอบแกน X · Shift + ลากเพื่อเลื่อนกล้อง · ล้อเมาส์เพื่อซูม</p>
+<p id="viewerFallback" class="note" hidden>ยังแสดงพรีวิว 3D ไม่ได้ — ถ้าอุปกรณ์ offline หรือโหลด Three.js จาก CDN ไม่สำเร็จจะเห็นข้อความนี้แทน แต่ยังกด Download STL ได้ตามปกติ</p>
+</div>
+
+<template id="jobPanelTemplate">
+<p class="note" style="text-align:center">ประมวลผล local เป็นหลัก — งานจะรันอัตโนมัติ (serial ทีละงาน) ถ้าอยากได้ลาย/สี ให้ส่ง GLB จาก AI Playground เข้า <code>worker/import_glb.py</code></p>
 <form id="jobForm">
   <label>รูปเต็มตัว (บังคับ เห็นทั้งตัว 1 รูป) <input type="file" name="fullBody" accept="image/*"></label>
   <label>รูปหน้าตรงชัด (แนะนำ ช่วยให้หน้าเหมือน) <input type="file" name="face" accept="image/*"></label>
@@ -75,48 +95,29 @@
   <p class="note">ความยินยอมมีผลเป็นงานๆ ไป: งานนี้ติ๊ก = ส่งได้เฉพาะงานนี้ งานหน้าต้องติ๊กใหม่</p>
   <button type="submit" class="primary">เริ่มทำฟิกเกอร์ →</button>
 </form>
-
 <div class="panel" id="glbPanel">
   <h2>นำเข้าโมเดลจาก AI Playground (มีสี/ลาย)</h2>
   <p class="note">Export เป็น .glb แล้วกดปุ่มนี้ — ระบบจะซ่อม mesh เติมฐาน แล้วทำ STL ให้พร้อมพิมพ์</p>
   <label>ไฟล์ GLB <input type="file" id="glbFile" accept=".glb,.gltf,model/gltf-binary"></label>
   <button type="button" class="primary" id="importGlbBtn">นำเข้า GLB → STL</button>
 </div>
-
 <div class="panel" id="tuningPanel">
   <h2 id="presetTitle">ตั้งค่าโมเดล</h2>
   <div id="dynamicSettings"></div>
   <div id="presetModels" style="margin-top:0.8rem"></div>
 </div>
-
 <div id="status">ยังไม่มีงาน — เลือกรูปแล้วกดเริ่มได้เลย</div>
 <div id="progressWrap" class="progress-wrap" hidden>
   <progress id="uploadBar" value="0" max="100"></progress>
   <span id="progressLabel"></span>
 </div>
-
 <div class="actions">
   <a id="downloadBtn" href="#" download hidden>Download STL</a>
   <button id="deleteBtn" type="button" hidden>ลบงานนี้พร้อมรูป</button>
   <button id="retryBtn" type="button" hidden>ทำใหม่ / เริ่มงานใหม่</button>
 </div>
-
-<h2>พรีวิว 3D</h2>
-<div id="viewer" aria-label="viewer"></div>
-<div class="viewer-controls">
-  <button type="button" data-view="left">↶ หมุนซ้าย</button>
-  <button type="button" data-view="right">หมุนขวา ↷</button>
-  <button type="button" data-view="up">↑ เงย</button>
-  <button type="button" data-view="down">↓ ก้ม</button>
-  <button type="button" data-view="zoomin">+ ซูมเข้า</button>
-  <button type="button" data-view="zoomout">− ซูมออก</button>
-  <button type="button" data-view="reset">⟲ รีเซ็ตมุม</button>
-  <button type="button" data-view="spin">↻ หมุนอัตโนมัติ</button>
-  <button type="button" data-view="wireframe">▦ โครงลวด</button>
-</div>
-<p class="hint">ลากเมาส์บนพรีวิวได้เลย — แนวนอนหมุนรอบแกน Y, แนวตั้งหมุนรอบแกน X · Shift + ลากเพื่อเลื่อนกล้อง · ล้อเมาส์เพื่อซูม</p>
-<p id="viewerFallback" class="note" hidden>ยังแสดงพรีวิว 3D ไม่ได้ — ถ้าอุปกรณ์ offline หรือโหลด Three.js จาก CDN ไม่สำเร็จจะเห็นข้อความนี้แทน แต่ยังกด Download STL ได้ตามปกติ</p>
-</div>
+<div class="viewerSlot"></div>
+</template>
 <div class="footer"><span>FIGURINE STUDIO · ประมวลผล local-first พร้อมพิมพ์ 3D</span><span>ทำจากรูปเก่าเพื่อตั้งโชว์ค่ะ</span></div>
 
 <script type="importmap">
@@ -323,16 +324,14 @@ window.addEventListener("resize", () => {
 </script>
 
 <script>
-const form = document.getElementById("jobForm");
-const statusBox = document.getElementById("status");
-
-const presetTabsEl = document.getElementById("presetTabs");
-const dynamicSettings = document.getElementById("dynamicSettings");
-const presetModelsEl = document.getElementById("presetModels");
-const presetTitleEl = document.getElementById("presetTitle");
+const tabsEl = document.getElementById("presetTabs");
+const panelsEl = document.getElementById("tabPanels");
+const viewerWrap = document.getElementById("viewerWrap");
+const tpl = document.getElementById("jobPanelTemplate");
 let presets = [];
 let models = [];
-let activePreset = null;
+let activeId = null;
+const panels = new Map();
 
 function settingKey(label) {
   return {
@@ -353,8 +352,9 @@ function settingKey(label) {
   }[label] || label.replace(/[^A-Za-z0-9]/g, "").replace(/^./, (c) => c.toLowerCase());
 }
 
-function renderPresetSettings(preset) {
-  dynamicSettings.replaceChildren();
+function renderSettings(panel, preset) {
+  const host = panel.querySelector("#dynamicSettings");
+  host.replaceChildren();
   for (const s of preset.settings) {
     if (s.type === "image" || s.type === "inpaintMask") continue;
     const row = document.createElement("div");
@@ -406,26 +406,27 @@ function renderPresetSettings(preset) {
       input.style.flex = "1";
       row.append(input);
     }
-    dynamicSettings.append(row);
+    host.append(row);
   }
 }
 
-function collectParams() {
+function collectParams(panel) {
   const params = {};
-  for (const el of dynamicSettings.querySelectorAll("[data-setting-label]")) {
+  for (const el of panel.querySelectorAll("#dynamicSettings [data-setting-label]")) {
     params[settingKey(el.dataset.settingLabel)] = el.type === "checkbox" ? el.checked : el.value;
   }
   return params;
 }
 
-function renderPresetModels(preset) {
-  presetModelsEl.replaceChildren();
+function renderModels(panel, preset) {
+  const host = panel.querySelector("#presetModels");
+  host.replaceChildren();
   const required = preset.requiredModels || [];
   if (required.length === 0) {
     const p = document.createElement("p");
     p.className = "note";
     p.textContent = "ไม่ต้องโหลดโมเดลเพิ่ม — ใช้โมเดลที่มีอยู่แล้ว";
-    presetModelsEl.append(p);
+    host.append(p);
     return;
   }
   for (const req of required) {
@@ -448,118 +449,25 @@ function renderPresetModels(preset) {
     btn.textContent = m.installed ? "✓ พร้อมใช้" : "โหลดโมเดล";
     btn.disabled = m.installed;
     btn.className = m.installed ? "" : "primary";
-    btn.addEventListener("click", () => startModelDownload(m, btn, state));
+    btn.addEventListener("click", () => startModelDownload(m, btn, state, panel));
     row.append(name, state, btn);
-    presetModelsEl.append(row);
+    host.append(row);
   }
 }
 
-function activatePreset(id) {
-  const p = presets.find((x) => x.id === id);
-  if (!p) return;
-  activePreset = p;
-  presetTitleEl.textContent = `ตั้งค่า: ${p.name}`;
-  for (const btn of presetTabsEl.querySelectorAll("button")) {
-    btn.classList.toggle("active", btn.dataset.presetId === id);
-  }
-  renderPresetSettings(p);
-  renderPresetModels(p);
-}
-
-async function loadPresets() {
-  try {
-    const [pr, mr] = await Promise.all([fetch("/api/presets"), fetch("/api/models")]);
-    const [pd, md] = await Promise.all([pr.json(), mr.json()]);
-    presets = pd.presets || [];
-    models = md.models || [];
-    presetTabsEl.replaceChildren();
-    for (const p of presets) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.dataset.presetId = p.id;
-      btn.textContent = p.name;
-      btn.title = p.description || "";
-      btn.addEventListener("click", () => activatePreset(p.id));
-      presetTabsEl.append(btn);
-    }
-    activatePreset("3d-image-to-model");
-  } catch {
-    dynamicSettings.textContent = "โหลดรายการ preset ไม่สำเร็จ";
-  }
-}
-
-loadPresets();
-
-const deleteBtn = document.getElementById("deleteBtn");
-const retryBtn = document.getElementById("retryBtn");
-const downloadBtn = document.getElementById("downloadBtn");
-const progressWrap = document.getElementById("progressWrap");
-const uploadBar = document.getElementById("uploadBar");
-const progressLabel = document.getElementById("progressLabel");
-let jobId = null;
-let timer = null;
-let jobStart = 0;
-
-async function startModelDownload(m, btn, state) {
-  btn.disabled = true;
-  state.textContent = "กำลังโหลด...";
-  try {
-    const res = await fetch("/api/models/download", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: m.id }),
-    });
-    const body = await res.json();
-    if (!res.ok && !body.alreadyInstalled) throw new Error(body.error || res.status);
-    const poll = setInterval(async () => {
-      try {
-        const r = await fetch(`/api/models/${encodeURIComponent(m.id)}/status`);
-        const s = await r.json();
-        const last = (s.log || []).slice(-1)[0] || "";
-        state.textContent = `${s.status}${last ? " — " + last.slice(0, 80) : ""}`;
-        if (s.status === "done" || s.status === "failed") {
-          clearInterval(poll);
-          btn.textContent = s.status === "done" ? "✓ ติดตั้งแล้ว" : "ลองใหม่";
-          btn.disabled = s.status === "done";
-          if (s.status === "done") loadPresets();
-        }
-      } catch { /* retry next tick */ }
-    }, 1500);
-  } catch (err) {
-    state.textContent = "โหลดไม่สำเร็จ: " + (err.message || err);
-    btn.disabled = false;
-  }
-}
-
-
-async function resumeJob() {
-  const saved = localStorage.getItem("figurineJobId");
-  if (!saved) return;
-  try {
-    const res = await fetch("/api/jobs/" + encodeURIComponent(saved));
-    if (!res.ok) { localStorage.removeItem("figurineJobId"); return; }
-    const job = await res.json();
-    jobId = job.id;
-    show(job);
-    if (job.status === "queued" || job.status === "running") {
-      clearInterval(timer);
-      timer = setInterval(poll, 3000);
-    }
-  } catch {
-    // offline — keep the saved id for the next reload
-  }
-}
-
-function setProgress(mode, text, pct) {
-  // mode: "upload" | "working" (both determinate 0-100) | "hide"
-  if (mode === "hide") { progressWrap.hidden = true; return; }
-  progressWrap.hidden = false;
+function setProgress(panel, mode, text, pct) {
+  const wrap = panel.querySelector("#progressWrap");
+  if (mode === "hide") { wrap.hidden = true; return; }
+  wrap.hidden = false;
+  const uploadBar = panel.querySelector("#uploadBar");
   uploadBar.max = 100;
   uploadBar.value = Math.max(0, Math.min(100, Number(pct) || 0));
-  progressLabel.textContent = text;
+  panel.querySelector("#progressLabel").textContent = text;
 }
 
-function elapsedSec() {
-  return jobStart ? Math.floor((Date.now() - jobStart) / 1000) : 0;
+function elapsedSec(panel) {
+  const st = panel._state;
+  return st.jobStart ? Math.floor((Date.now() - st.jobStart) / 1000) : 0;
 }
 
 function expectedSeconds(job) {
@@ -573,186 +481,257 @@ function expectedSeconds(job) {
   return 10;
 }
 
-function workingPercent(job) {
-  return Math.min(95, Math.round((elapsedSec() / Math.max(1, expectedSeconds(job))) * 100));
+function workingPercent(job, panel) {
+  return Math.min(95, Math.round((elapsedSec(panel) / Math.max(1, expectedSeconds(job))) * 100));
 }
 
-function modelUrl(id) {
-  return "/api/jobs/" + encodeURIComponent(id) + "/model";
-}
-
-function show(job) {
-  if (!jobStart) {
+function showInPanel(job, panel) {
+  const st = panel._state;
+  if (!st.jobStart) {
     const started = Date.parse(job.startedAt || job.createdAt || "");
-    jobStart = Number.isNaN(started) ? Date.now() : started;
+    st.jobStart = Number.isNaN(started) ? Date.now() : started;
   }
+  st.lastJob = job;
   const lines = [
     "งาน " + job.id,
-    "สถานะ: " + job.status + " (queued = รอคิว, running = กำลังทำ, done = เสร็จ, failed = ล้มเหลว)",
+    "สถานะ: " + job.status,
     "ความสูง: " + job.heightCm + " cm",
-    "engine: " + (job.engine || "mock") + (job.consentOnline ? " (ยินยอม online งานนี้)" : " (ทำในเครื่อง)"),
-    "ตั้งค่า: chunks=" + (job.numChunks || "-") + " octree=" + (job.octree || "-") +
-      " steps=" + (job.steps || "-") + " cfg=" + (job.cfg || "-") + " voxel=" + (job.voxelAlgo || "-"),
+    "engine: " + (job.engine || "mock"),
+    "preset: " + (job.preset || "-"),
   ];
-  if (job.status === "done") lines.push("เสร็จแล้ว — ดูพรีวิว 3D ด้านล่าง แล้วกด Download STL ได้เลย");
-  if (job.status === "failed") lines.push("งานล้มเหลว — ดู log แล้วกดทำใหม่ได้");
-  if (job.status === "queued") {
-    lines.push("งานอยู่ในคิว — runner จะเริ่มรันอัตโนมัติในไม่กี่วินาที");
-  }
   if (job.status === "queued" || job.status === "running") {
-    const pct = workingPercent(job);
-    setProgress("working", "กำลังทำฟิกเกอร์... " + pct + "% (รอมาแล้ว " + elapsedSec() + " วินาที)", pct);
+    const pct = workingPercent(job, panel);
+    setProgress(panel, "working", `กำลังทำฟิกเกอร์... ${pct}% (รอมาแล้ว ${elapsedSec(panel)} วินาที)`, pct);
+    lines.push("งานอยู่ในคิว — runner จะเริ่มอัตโนมัติ");
   } else {
-    setProgress("hide");
+    setProgress(panel, "hide");
   }
+  if (job.status === "done") lines.push("เสร็จแล้ว — ดูพรีวิว 3D แล้วกด Download STL");
+  if (job.status === "failed") lines.push("งานล้มเหลว — ดู log แล้วกดทำใหม่ได้");
   lines.push("", (job.log || []).join("\n"));
-  statusBox.textContent = lines.join("\n");
-  deleteBtn.hidden = false;
-  retryBtn.hidden = false;
+  panel.querySelector("#status").textContent = lines.join("\n");
+
+  const dl = panel.querySelector("#downloadBtn");
+  panel.querySelector("#deleteBtn").hidden = false;
+  panel.querySelector("#retryBtn").hidden = false;
   if (job.status === "done") {
-    downloadBtn.hidden = false;
-    downloadBtn.href = modelUrl(job.id);
-    if (window.__loadViewerModel) window.__loadViewerModel(modelUrl(job.id));
-    else window.__pendingModelUrl = modelUrl(job.id);
+    dl.hidden = false;
+    dl.href = "/api/jobs/" + encodeURIComponent(job.id) + "/model";
+    if (activeId === panel.dataset.presetId) {
+      if (window.__loadViewerModel) window.__loadViewerModel(dl.href);
+      else window.__pendingModelUrl = dl.href;
+    }
   } else {
-    downloadBtn.hidden = true;
+    dl.hidden = true;
   }
 }
 
-async function poll() {
-  if (!jobId) return;
+async function poll(panel) {
+  const st = panel._state;
+  if (!st.jobId) return;
   let res;
-  try {
-    res = await fetch("/api/jobs/" + encodeURIComponent(jobId));
-  } catch {
-    statusBox.textContent = "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (offline หรือเซิร์ฟเวอร์หยุด) — ตรวจการเชื่อมต่อแล้วรอระบบลองใหม่";
-    return;
-  }
-  if (!res.ok) { statusBox.textContent = "ไม่พบงานนี้แล้ว"; clearInterval(timer); return; }
-  let job;
-  try {
-    job = await res.json();
-  } catch {
-    statusBox.textContent = "อ่านสถานะงานไม่สำเร็จ — จะลองใหม่ในการ poll รอบถัดไป";
-    return;
-  }
-  show(job);
-  if (job.status === "done" || job.status === "failed") clearInterval(timer);
+  try { res = await fetch("/api/jobs/" + encodeURIComponent(st.jobId)); }
+  catch { panel.querySelector("#status").textContent = "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ — จะลองใหม่"; return; }
+  if (!res.ok) { panel.querySelector("#status").textContent = "ไม่พบงานนี้แล้ว"; clearInterval(st.timer); return; }
+  const job = await res.json();
+  showInPanel(job, panel);
+  if (job.status === "done" || job.status === "failed") clearInterval(st.timer);
 }
 
-function resetAll() {
-  clearInterval(timer);
-  jobId = null;
-  jobStart = 0;
-  localStorage.removeItem("figurineJobId");
-  form.reset();
-  setProgress("hide");
-  deleteBtn.hidden = true;
-  retryBtn.hidden = true;
-  downloadBtn.hidden = true;
-  statusBox.textContent = "ยังไม่มีงาน — เลือกรูปแล้วกดเริ่มได้เลย";
+function resetPanel(panel) {
+  const st = panel._state;
+  clearInterval(st.timer);
+  st.jobId = null; st.jobStart = 0; st.lastJob = null;
+  localStorage.removeItem("figurineJobId:" + panel.dataset.presetId);
+  panel.querySelector("form").reset();
+  setProgress(panel, "hide");
+  panel.querySelector("#deleteBtn").hidden = true;
+  panel.querySelector("#retryBtn").hidden = true;
+  panel.querySelector("#downloadBtn").hidden = true;
+  panel.querySelector("#status").textContent = "ยังไม่มีงาน — เลือกรูปแล้วกดเริ่มได้เลย";
 }
 
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const fullBodyInput = form.querySelector('input[name="fullBody"]');
-  if (!fullBodyInput || !fullBodyInput.files || fullBodyInput.files.length === 0) {
-    statusBox.textContent = "กรุณาเลือกรูปเต็มตัวก่อนกดเริ่ม (ช่องแรก บังคับ)";
-    return;
-  }
-  const data = new FormData(form);
-  const params = collectParams();
-  data.set("params", JSON.stringify(params));
-  data.set("preset", activePreset ? activePreset.id : "");
-  for (const [key, field] of [["numChunks", "numChunks"], ["octree", "octree"], ["steps", "steps"], ["cfg", "cfg"], ["voxelAlgo", "voxelAlgo"]]) {
-    if (params[field] !== undefined) data.set(key, params[field]);
-  }
-  if (data.get("engine") === "online" && !form.querySelector('input[name="consentOnline"]').checked) {
-    statusBox.textContent = "ถ้าเลือก engine online ต้องติ๊กยินยอมเฉพาะงานนี้ก่อน (ไม่งั้นรูปจะถูกส่งออกโดยไม่ได้รับอนุญาต)";
-    return;
-  }
-  statusBox.textContent = "กำลังส่งรูป...";
-  setProgress("upload", "กำลังอัปโหลดรูป... 0%", 0);
-  let res;
+async function resumePanel(panel) {
+  const saved = localStorage.getItem("figurineJobId:" + panel.dataset.presetId);
+  if (!saved) return;
   try {
-    res = await new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/jobs");
-      xhr.upload.onprogress = (ev) => {
-        if (ev.lengthComputable) {
-          const pct = Math.round((ev.loaded / ev.total) * 100);
-          setProgress("upload", "กำลังอัปโหลดรูป... " + pct + "%", pct);
-        }
-      };
-      xhr.onload = () => resolve(new Response(xhr.responseText, {
-        status: xhr.status, headers: { "Content-Type": "application/json" },
-      }));
-      xhr.onerror = () => reject(new Error("network"));
-      xhr.send(data);
+    const res = await fetch("/api/jobs/" + encodeURIComponent(saved));
+    if (!res.ok) { localStorage.removeItem("figurineJobId:" + panel.dataset.presetId); return; }
+    const job = await res.json();
+    panel._state.jobId = job.id;
+    showInPanel(job, panel);
+    if (job.status === "queued" || job.status === "running") {
+      clearInterval(panel._state.timer);
+      panel._state.timer = setInterval(() => poll(panel), 3000);
+    }
+  } catch { /* keep saved for next reload */ }
+}
+
+async function startModelDownload(m, btn, state, panel) {
+  btn.disabled = true;
+  state.textContent = "กำลังโหลด...";
+  try {
+    const res = await fetch("/api/models/download", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: m.id }),
     });
+    const body = await res.json();
+    if (!res.ok && !body.alreadyInstalled) throw new Error(body.error || res.status);
+    const timer = setInterval(async () => {
+      try {
+        const r = await fetch(`/api/models/${encodeURIComponent(m.id)}/status`);
+        const s = await r.json();
+        const last = (s.log || []).slice(-1)[0] || "";
+        state.textContent = `${s.status}${last ? " — " + last.slice(0, 80) : ""}`;
+        if (s.status === "done" || s.status === "failed") {
+          clearInterval(timer);
+          btn.textContent = s.status === "done" ? "✓ ติดตั้งแล้ว" : "ลองใหม่";
+          btn.disabled = s.status === "done";
+          if (s.status === "done") {
+            const fresh = await (await fetch("/api/models")).json();
+            models = fresh.models || [];
+            const preset = presets.find((p) => p.id === panel.dataset.presetId);
+            if (preset) renderModels(panel, preset);
+          }
+        }
+      } catch { /* retry */ }
+    }, 1500);
   } catch (err) {
-    statusBox.textContent = "ต่อเซิร์ฟเวอร์ไม่ได้ (เซิร์ฟเวอร์อาจยังไม่รัน) ลองใหม่นะ";
-    setProgress("hide");
-    return;
+    state.textContent = "โหลดไม่สำเร็จ: " + (err.message || err);
+    btn.disabled = false;
   }
-  const pct = 0;
-  setProgress("working", "ส่งรูปเสร็จ — รอทำไฟล์... " + pct + "%", pct);
-  const job = await res.json();
-  if (!res.ok) { statusBox.textContent = "ส่งไม่สำเร็จ: " + (job.error || res.status); setProgress("hide"); return; }
-  jobId = job.id;
-  jobStart = Date.now();
-  localStorage.setItem("figurineJobId", job.id);
-  show(job);
-  clearInterval(timer);
-  timer = setInterval(poll, 3000);
-});
+}
 
-const glbFile = document.getElementById("glbFile");
-const importGlbBtn = document.getElementById("importGlbBtn");
-importGlbBtn.addEventListener("click", async () => {
-  if (!glbFile.files || glbFile.files.length === 0) {
-    statusBox.textContent = "เลือกไฟล์ .glb ที่ export จาก AI Playground ก่อน";
-    return;
-  }
-  statusBox.textContent = "กำลังนำเข้า GLB...";
-  const data = new FormData();
-  data.append("glb", glbFile.files[0]);
-  data.append("heightCm", form.querySelector('input[name="heightCm"]').value || "10");
-  setProgress("working", "กำลังแปลง GLB... 50%", 50);
-  let res;
+function bindPanel(panel, preset) {
+  panel._state = { jobId: null, timer: null, jobStart: 0, lastJob: null };
+  panel.querySelector("#presetTitle").textContent = "ตั้งค่า: " + preset.name;
+  renderSettings(panel, preset);
+  renderModels(panel, preset);
+
+  panel.querySelector("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const fullBody = form.querySelector('[name="fullBody"]');
+    if (!fullBody.files || fullBody.files.length === 0) {
+      panel.querySelector("#status").textContent = "กรุณาเลือกรูปเต็มตัวก่อนกดเริ่ม";
+      return;
+    }
+    const data = new FormData(form);
+    const params = collectParams(panel);
+    data.set("params", JSON.stringify(params));
+    data.set("preset", preset.id);
+    for (const key of ["numChunks", "octree", "steps", "cfg", "voxelAlgo"]) {
+      if (params[key] !== undefined) data.set(key, params[key]);
+    }
+    if (data.get("engine") === "online" && !form.querySelector('[name="consentOnline"]').checked) {
+      panel.querySelector("#status").textContent = "เลือก online ต้องติ๊กยินยอมก่อน";
+      return;
+    }
+    setProgress(panel, "upload", "กำลังอัปโหลดรูป... 0%", 0);
+    let res;
+    try {
+      res = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", "/api/jobs");
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            const pct = Math.round((ev.loaded / ev.total) * 100);
+            setProgress(panel, "upload", `กำลังอัปโหลดรูป... ${pct}%`, pct);
+          }
+        };
+        xhr.onload = () => resolve(new Response(xhr.responseText, { status: xhr.status }));
+        xhr.onerror = () => reject(new Error("network"));
+        xhr.send(data);
+      });
+    } catch {
+      panel.querySelector("#status").textContent = "ต่อเซิร์ฟเวอร์ไม่ได้";
+      setProgress(panel, "hide"); return;
+    }
+    const job = await res.json();
+    if (!res.ok) { panel.querySelector("#status").textContent = "ส่งไม่สำเร็จ: " + (job.error || res.status); setProgress(panel, "hide"); return; }
+    const st = panel._state;
+    st.jobId = job.id; st.jobStart = Date.now();
+    localStorage.setItem("figurineJobId:" + preset.id, job.id);
+    showInPanel(job, panel);
+    clearInterval(st.timer);
+    st.timer = setInterval(() => poll(panel), 3000);
+  });
+
+  panel.querySelector("#importGlbBtn").addEventListener("click", async () => {
+    const fileInput = panel.querySelector("#glbFile");
+    if (!fileInput.files || fileInput.files.length === 0) {
+      panel.querySelector("#status").textContent = "เลือกไฟล์ .glb ก่อน";
+      return;
+    }
+    const data = new FormData();
+    data.append("glb", fileInput.files[0]);
+    data.append("heightCm", panel.querySelector('[name="heightCm"]').value || "10");
+    setProgress(panel, "working", "กำลังแปลง GLB... 50%", 50);
+    let res;
+    try { res = await fetch("/api/import-glb", { method: "POST", body: data }); }
+    catch { panel.querySelector("#status").textContent = "ต่อเซิร์ฟเวอร์ไม่ได้"; setProgress(panel, "hide"); return; }
+    const job = await res.json();
+    if (!res.ok) { panel.querySelector("#status").textContent = "นำเข้าไม่สำเร็จ: " + (job.error || res.status); setProgress(panel, "hide"); return; }
+    const st = panel._state;
+    st.jobId = job.id; st.jobStart = Date.now();
+    localStorage.setItem("figurineJobId:" + preset.id, job.id);
+    showInPanel(job, panel);
+  });
+
+  panel.querySelector("#deleteBtn").addEventListener("click", async () => {
+    const st = panel._state;
+    if (!st.jobId || !confirm("ลบงานนี้พร้อมรูปทั้งหมดใช่ไหม?")) return;
+    await fetch("/api/jobs/" + encodeURIComponent(st.jobId), { method: "DELETE" });
+    resetPanel(panel);
+    panel.querySelector("#status").textContent = "ลบงานนี้แล้ว";
+  });
+  panel.querySelector("#retryBtn").addEventListener("click", () => resetPanel(panel));
+}
+
+function activatePreset(id) {
+  const preset = presets.find((p) => p.id === id);
+  if (!preset) return;
+  activeId = id;
+  for (const btn of tabsEl.querySelectorAll("button")) btn.classList.toggle("active", btn.dataset.presetId === id);
+  for (const panel of panels.values()) panel.hidden = panel.dataset.presetId !== id;
+  const panel = panels.get(id);
+  panel.querySelector(".viewerSlot").appendChild(viewerWrap);
+  if (!panel._state.jobId) resumePanel(panel);
+  else if (panel._state.lastJob) showInPanel(panel._state.lastJob, panel);
+}
+
+async function loadAll() {
   try {
-    res = await fetch("/api/import-glb", { method: "POST", body: data });
-  } catch {
-    statusBox.textContent = "ต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่นะ";
-    setProgress("hide");
-    return;
+    const [pr, mr] = await Promise.all([fetch("/api/presets"), fetch("/api/models")]);
+    const [pd, md] = await Promise.all([pr.json(), mr.json()]);
+    presets = pd.presets || [];
+    models = md.models || [];
+    tabsEl.replaceChildren();
+    panelsEl.replaceChildren();
+    panels.clear();
+    for (const p of presets) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.presetId = p.id;
+      btn.textContent = p.name;
+      btn.addEventListener("click", () => activatePreset(p.id));
+      tabsEl.append(btn);
+
+      const panel = tpl.content.firstElementChild.cloneNode(true);
+      panel.className = "tab-panel";
+      panel.dataset.presetId = p.id;
+      panel.hidden = true;
+      bindPanel(panel, p);
+      panels.set(p.id, panel);
+      panelsEl.append(panel);
+    }
+    activatePreset("3d-image-to-model");
+  } catch (err) {
+    tabsEl.textContent = "โหลด preset ไม่สำเร็จ: " + err.message;
   }
-  const job = await res.json();
-  if (!res.ok) {
-    statusBox.textContent = "นำเข้าไม่สำเร็จ: " + (job.error || res.status);
-    setProgress("hide");
-    return;
-  }
-  clearInterval(timer);
-  jobId = job.id;
-  jobStart = Date.now();
-  localStorage.setItem("figurineJobId", job.id);
-  show(job);
-});
+}
 
-deleteBtn.addEventListener("click", async () => {
-  if (!jobId) return;
-  if (!confirm("ลบงานนี้พร้อมรูปทั้งหมดใช่ไหม?")) return;
-  await fetch("/api/jobs/" + encodeURIComponent(jobId), { method: "DELETE" });
-  resetAll();
-  statusBox.textContent = "ลบงานนี้พร้อมรูปทั้งหมดแล้ว";
-});
-
-retryBtn.addEventListener("click", () => {
-  resetAll();
-});
-
-resumeJob();
+loadAll();
 </script>
 </body>
 </html>
