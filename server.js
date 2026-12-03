@@ -5,6 +5,7 @@
 const express = require("express");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const multer = require("multer");
 
@@ -57,6 +58,16 @@ const uploadFields = upload.fields([
   { name: "face", maxCount: 1 },
   { name: "extra", maxCount: 4 },
 ]);
+
+const uploadGlb = multer({
+  dest: STAGING_DIR,
+  limits: { fileSize: 100 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (ext === ".glb" || ext === ".gltf") cb(null, true);
+    else cb(new Error("only .glb / .gltf files are allowed"));
+  },
+});
 
 function parseConsentOnline(value) {
   return value === true || value === "true" || value === "1" || value === "on";
@@ -160,6 +171,44 @@ app.post("/api/jobs", uploadFields, (req, res) => {
       return res.status(400).json({ error: err.message });
     }
     return res.status(500).json({ error: "failed to create job" });
+  }
+});
+
+// นำเข้าโมเดล GLB ที่ export จาก AI Playground -> STL พร้อมพิมพ์
+app.post("/api/import-glb", uploadGlb.single("glb"), (req, res) => {
+  const file = req.file;
+  if (!file) return res.status(400).json({ error: "glb file required" });
+  const h = req.body.heightCm === undefined || req.body.heightCm === ""
+    ? 10 : Number(req.body.heightCm);
+  if (!Number.isFinite(h) || h < 5 || h > 30) {
+    fs.rmSync(file.path, { force: true });
+    return res.status(400).json({ error: "heightCm must be between 5 and 30" });
+  }
+  let job;
+  try {
+    job = jobs.createJob({ fullBodyPath: file.path, heightCm: h, engine: "mock" });
+    jobs.setStatus(job.id, "running", "importing Playground GLB");
+    const dir = jobs.jobDir(job.id);
+    fs.mkdirSync(dir, { recursive: true });
+    const src = path.join(dir, "model" + path.extname(file.originalname || ".glb").toLowerCase());
+    fs.renameSync(file.path, src);
+    const out = jobs.jobStlPath(job.id);
+    const r = spawnSync(process.env.PYTHON || "python", [
+      path.join(ROOT, "worker", "import_glb.py"),
+      "--input", src, "--height", String(h), "--out", out,
+    ], { encoding: "utf8", timeout: 10 * 60 * 1000, cwd: ROOT, windowsHide: true });
+    const log = `${r.stdout || ""}\n${r.stderr || ""}`.trim();
+    if (r.status !== 0 || !fs.existsSync(out)) {
+      jobs.setStatus(job.id, "failed", (log || `exit ${r.status}`).slice(-800));
+      return res.status(500).json({ error: "GLB import failed", log: log.slice(-400) });
+    }
+    jobs.setStatus(job.id, "done", (log || "GLB imported").slice(-800));
+    return res.status(201).json(jobs.getJob(job.id));
+  } catch (err) {
+    fs.rmSync(file.path, { force: true });
+    const msg = err && err.message ? err.message : "GLB import failed";
+    if (job) jobs.setStatus(job.id, "failed", msg);
+    return res.status(400).json({ error: msg });
   }
 });
 

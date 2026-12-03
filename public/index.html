@@ -72,6 +72,13 @@
   <button type="submit" class="primary">เริ่มทำฟิกเกอร์ →</button>
 </form>
 
+<div class="panel" id="glbPanel">
+  <h2>นำเข้าโมเดลจาก AI Playground (มีสี/ลาย)</h2>
+  <p class="note">Export เป็น .glb แล้วกดปุ่มนี้ — ระบบจะซ่อม mesh เติมฐาน แล้วทำ STL ให้พร้อมพิมพ์</p>
+  <label>ไฟล์ GLB <input type="file" id="glbFile" accept=".glb,.gltf,model/gltf-binary"></label>
+  <button type="button" class="primary" id="importGlbBtn">นำเข้า GLB → STL</button>
+</div>
+
 <div class="panel" id="tuningPanel">
   <h2>ตั้งค่าโมเดล ( ปรับก่อนกดเริ่ม )</h2>
   <div class="slider-row"><span class="name">Number of Chunks</span><input type="range" name="numChunks" min="1000" max="20000" step="500" value="8000" id="chunksRange"><output id="chunksOut">8000</output></div>
@@ -475,6 +482,38 @@ form.addEventListener("submit", async (e) => {
   show(job);
   clearInterval(timer);
   timer = setInterval(poll, 3000);
+});
+
+const glbFile = document.getElementById("glbFile");
+const importGlbBtn = document.getElementById("importGlbBtn");
+importGlbBtn.addEventListener("click", async () => {
+  if (!glbFile.files || glbFile.files.length === 0) {
+    statusBox.textContent = "เลือกไฟล์ .glb ที่ export จาก AI Playground ก่อน";
+    return;
+  }
+  statusBox.textContent = "กำลังนำเข้า GLB...";
+  const data = new FormData();
+  data.append("glb", glbFile.files[0]);
+  data.append("heightCm", form.querySelector('input[name="heightCm"]').value || "10");
+  setProgress("working", "กำลังแปลง GLB... 50%", 50);
+  let res;
+  try {
+    res = await fetch("/api/import-glb", { method: "POST", body: data });
+  } catch {
+    statusBox.textContent = "ต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่นะ";
+    setProgress("hide");
+    return;
+  }
+  const job = await res.json();
+  if (!res.ok) {
+    statusBox.textContent = "นำเข้าไม่สำเร็จ: " + (job.error || res.status);
+    setProgress("hide");
+    return;
+  }
+  clearInterval(timer);
+  jobId = job.id;
+  jobStart = Date.now();
+  show(job);
 });
 
 deleteBtn.addEventListener("click", async () => {

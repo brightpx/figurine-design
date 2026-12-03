@@ -44,6 +44,8 @@ async function main() {
   assert.ok(html.includes("function workingPercent") && html.includes("uploadBar.value ="),
     "progress bar must be determinate with a percentage");
   assert.ok(html.includes("import_glb.py"), "UI must point to textured GLB import path");
+  assert.ok(html.includes('id="glbFile"') && html.includes('id="importGlbBtn"') &&
+    html.includes("/api/import-glb"), "UI must have a GLB import button wired to the endpoint");
 
   // Height default 10.
   assert.ok(html.includes('value="10"'), "heightCm must default to 10");
