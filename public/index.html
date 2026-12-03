@@ -104,6 +104,13 @@
   <button type="button" data-view="reset">⟲ รีเซ็ตมุม</button>
   <button type="button" data-view="spin">↻ หมุนอัตโนมัติ</button>
   <button type="button" data-view="wireframe">▦ โครงลวด</button>
+  <button type="button" data-view="yleft">↶ แกน Y −15°</button>
+  <button type="button" data-view="yright">แกน Y +15° ↷</button>
+</div>
+<div class="slider-row" style="margin-top:0.6rem">
+  <span class="name">มุมแกน Y (องศา)</span>
+  <input type="range" id="yRange" min="0" max="360" step="5" value="0">
+  <output id="yOut">0</output>
 </div>
 <p class="hint">ลากเพื่อหมุน ใช้ล้อเมาส์หรือนิ้วเพื่อซูม (zoom) — ซูมดูใบหน้า (face) ใกล้ๆ ก่อนโหลดไฟล์ได้</p>
 <p id="viewerFallback" class="note" hidden>ยังแสดงพรีวิว 3D ไม่ได้ — ถ้าอุปกรณ์ offline หรือโหลด Three.js จาก CDN ไม่สำเร็จจะเห็นข้อความนี้แทน แต่ยังกด Download STL ได้ตามปกติ</p>
@@ -151,6 +158,21 @@ let autoSpin = false;
 let wireframe = false;
 let homeCam = null;
 let homeTarget = null;
+let yAngle = 0;
+let modelBaseQuat = null;
+
+function setYAngle(deg) {
+  if (!currentMesh || !modelBaseQuat) return;
+  yAngle = ((Number(deg) % 360) + 360) % 360;
+  currentMesh.quaternion.copy(modelBaseQuat);
+  currentMesh.rotateZ(yAngle * Math.PI / 180); // model's vertical axis
+  const r = document.getElementById("yRange"), o = document.getElementById("yOut");
+  r.value = yAngle;
+  o.textContent = yAngle;
+}
+
+const yRange = document.getElementById("yRange");
+yRange.addEventListener("input", () => setYAngle(yRange.value));
 
 function animate() {
   requestAnimationFrame(animate);
@@ -201,10 +223,13 @@ document.querySelectorAll(".viewer-controls button").forEach((btn) => {
     else if (a === "down") orbit(0, 0.2);
     else if (a === "zoomin") zoom(0.8);
     else if (a === "zoomout") zoom(1.25);
+    else if (a === "yleft") setYAngle(yAngle - 15);
+    else if (a === "yright") setYAngle(yAngle + 15);
     else if (a === "reset" && homeCam) {
       camera.position.copy(homeCam);
       controls.target.copy(homeTarget);
       controls.update();
+      setYAngle(0);
     } else if (a === "spin") {
       autoSpin = !autoSpin;
       btn.classList.toggle("active", autoSpin);
@@ -228,6 +253,8 @@ window.__loadViewerModel = async function (url) {
       currentMesh.geometry.dispose();
     }
     currentMesh = mesh;
+    modelBaseQuat = mesh.quaternion.clone();
+    setYAngle(0);
     scene.add(mesh);
     const box = new THREE.Box3().setFromObject(mesh);
     const size = box.getSize(new THREE.Vector3()).length();
