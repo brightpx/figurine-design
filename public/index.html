@@ -306,6 +306,13 @@ window.__loadViewerModel = async function (url) {
   }
 };
 
+// resumeJob() may have finished before this module loaded; load any pending model now.
+if (window.__pendingModelUrl) {
+  const pending = window.__pendingModelUrl;
+  window.__pendingModelUrl = null;
+  window.__loadViewerModel(pending);
+}
+
 window.addEventListener("resize", () => {
   const w = viewerEl.clientWidth || 600;
   camera.aspect = w / 360;
@@ -417,6 +424,7 @@ function show(job) {
     downloadBtn.hidden = false;
     downloadBtn.href = modelUrl(job.id);
     if (window.__loadViewerModel) window.__loadViewerModel(modelUrl(job.id));
+    else window.__pendingModelUrl = modelUrl(job.id);
   } else {
     downloadBtn.hidden = true;
   }

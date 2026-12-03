@@ -46,6 +46,8 @@ async function main() {
   assert.ok(html.includes("import_glb.py"), "UI must point to textured GLB import path");
   assert.ok(html.includes("localStorage") && html.includes("figurineJobId"),
     "UI must restore the active job after reload");
+  assert.ok(html.includes("__pendingModelUrl"),
+    "restored done job must load its model once the viewer module is ready");
   assert.ok(html.includes("job.startedAt || job.createdAt"),
     "progress must derive its start time from the job when restarted");
   assert.ok(html.includes('id="glbFile"') && html.includes('id="importGlbBtn"') &&
