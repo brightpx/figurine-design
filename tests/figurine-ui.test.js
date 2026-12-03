@@ -52,8 +52,12 @@ async function main() {
     "progress must derive its start time from the job when restarted");
   assert.ok(html.includes('id="glbFile"') && html.includes('id="importGlbBtn"') &&
     html.includes("/api/import-glb"), "UI must have a GLB import button wired to the endpoint");
-  assert.ok(html.includes('id="modelList"') && html.includes("/api/models/download"),
-    "UI must expose the on-demand model manager");
+  assert.ok(html.includes('id="presetTabs"') && html.includes('id="presetModels"') &&
+    html.includes("/api/models/download"), "UI must put model downloads inside each preset tab");
+  assert.ok(html.includes('id="presetTabs"') && html.includes('id="dynamicSettings"') &&
+    html.includes("/api/presets"), "UI must render model-specific settings from preset catalog");
+  assert.ok(html.includes('id="presetTabs"') && html.includes("requiredModels"),
+    "UI must render one tab per preset with its own model downloads");
 
   // Height default 10.
   assert.ok(html.includes('value="10"'), "heightCm must default to 10");

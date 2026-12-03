@@ -66,6 +66,12 @@ async function main() {
   assert.equal(fastJobs.getJob(hy.id).status, "running",
     "hunyuan-xpu must not use the 20-minute default timeout");
 
+  const withParams = fastJobs.createJob({
+    fullBodyPath: "p.jpg", preset: "upscale", params: { upscaleFactor: "3" },
+  });
+  assert.equal(fastJobs.getJob(withParams.id).preset, "upscale");
+  assert.deepEqual(fastJobs.getJob(withParams.id).params, { upscaleFactor: "3" });
+
   // Persisted flip survives reload
   delete require.cache[require.resolve("../jobs")];
   delete process.env.JOB_TIMEOUT_MS;

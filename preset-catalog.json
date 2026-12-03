@@ -1,0 +1,3690 @@
+[
+  {
+    "id": "3d-image-to-model",
+    "name": "Image To 3D Model",
+    "category": "edit-images",
+    "mediaType": "model3d",
+    "description": "Create a 3D mesh from a 2D image ready for 3D printing or other 3D tools like Blender",
+    "extendedDescription": "Generate a 3D model from a 2D image. Load an reference image of an object, against a white background. Select Standard if you want a clean and high resolution mesh. Adjust the Octree value to increase or lower the resolution of the mesh. Click generate without entering a prompt",
+    "settings": [
+      {
+        "type": "image",
+        "label": "Input Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      },
+      {
+        "type": "number",
+        "label": "Number of Chunks",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 8000,
+        "min": 1000,
+        "max": 12000,
+        "step": 250,
+        "nodeTitle": "VAEDecodeHunyuan3D",
+        "nodeInput": "num_chunks"
+      },
+      {
+        "type": "number",
+        "label": "Octree Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 256,
+        "min": 128,
+        "max": 512,
+        "step": 128,
+        "nodeTitle": "VAEDecodeHunyuan3D",
+        "nodeInput": "octree_resolution"
+      },
+      {
+        "type": "number",
+        "label": "Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 20,
+        "min": 1,
+        "max": 50,
+        "step": 1,
+        "nodeTitle": "KSampler",
+        "nodeInput": "steps"
+      },
+      {
+        "type": "number",
+        "label": "CFG Scale",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 8,
+        "min": 1,
+        "max": 20,
+        "step": 0.5,
+        "nodeTitle": "KSampler",
+        "nodeInput": "cfg"
+      },
+      {
+        "type": "stringList",
+        "label": "Voxel Algorithm",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "surface net",
+        "nodeTitle": "VoxelToMesh",
+        "nodeInput": "algorithm",
+        "options": [
+          "surface net",
+          "basic"
+        ]
+      }
+    ],
+    "variants": [
+      {
+        "name": "Preview",
+        "settings": [
+          {
+            "label": "Latent Resolution",
+            "defaultValue": 1536
+          },
+          {
+            "label": "Number of Chunks",
+            "defaultValue": 3000
+          },
+          {
+            "label": "Steps",
+            "defaultValue": 6
+          },
+          {
+            "label": "CFG Scale",
+            "defaultValue": 5
+          },
+          {
+            "label": "Voxel Algorithm",
+            "defaultValue": "basic"
+          }
+        ]
+      },
+      {
+        "name": "Standard",
+        "settings": []
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "checkpoints",
+        "model": "tencent/Hunyuan3D-2mini/hunyuan3d-dit-v2-mini-turbo/model.fp16.safetensors"
+      },
+      {
+        "type": "checkpoints",
+        "model": "tencent/Hunyuan3D-2/hunyuan3d-dit-v2-0/model.fp16.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "acervisionart_fluxq4",
+    "name": "Acer VisionArt",
+    "category": "create-images",
+    "mediaType": "",
+    "description": "",
+    "extendedDescription": "",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "960x512",
+        "settingName": "resolution"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "city96/FLUX.1-schnell-gguf/flux1-schnell-Q4_K_S.gguf"
+      },
+      {
+        "type": "clip",
+        "model": "city96/t5-v1_1-xxl-encoder-gguf/t5-v1_1-xxl-encoder-Q3_K_M.gguf"
+      },
+      {
+        "type": "clip",
+        "model": "comfyanonymous/flux_text_encoders/clip_l.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Lumina_Image_2.0_Repackaged/split_files/vae/ae.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "colorize",
+    "name": "Colorize",
+    "category": "edit-images",
+    "mediaType": "image",
+    "description": "Add color to a black and white photo",
+    "extendedDescription": "Colorize a black and white image. Load a black and white photo. Select a model style. Then click generate.",
+    "settings": [
+      {
+        "type": "stringList",
+        "label": "Model",
+        "options": [
+          "ddcolor_paper_tiny.pth",
+          "ddcolor_paper.pth",
+          "ddcolor_modelscope.pth",
+          "ddcolor_artistic.pth"
+        ],
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "ddcolor_artistic.pth",
+        "nodeTitle": "DDColor_Colorize",
+        "nodeInput": "checkpoint"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [],
+    "requiredModels": []
+  },
+  {
+    "id": "copyface",
+    "name": "Change Face",
+    "category": "edit-images",
+    "mediaType": "",
+    "description": "Edit an image to have a likeness you control. Load image with a face you want to change, then load a reference face to guide the likeness.",
+    "extendedDescription": "Change the likeness of an existing image/photo to the likeness of a reference image. Load in an image you want to change to Oringinal Image. Then load a close up image of a persons face you want on the original image. Click generate without entering a prompt",
+    "settings": [
+      {
+        "type": "image",
+        "label": "Original Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "target_image",
+        "nodeInput": "image"
+      },
+      {
+        "type": "image",
+        "label": "New Face Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "source_image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "faceswap",
+        "model": "Aitrepreneur/insightface/inswapper_128.onnx",
+        "additionalLicenceLink": "https://huggingface.co/datasets/Gourieff/ReActor"
+      },
+      {
+        "type": "facerestore",
+        "model": "gmk123/GFPGAN/GFPGANv1.4.pth"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      }
+    ]
+  },
+  {
+    "id": "ernie-image",
+    "name": "Pro 3 Image",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "Using ERNIE-Image Turbo from Baidu this preset produces high quality images with strong prompt adherence and accurate text in only 8 steps.",
+    "extendedDescription": "Using Pro 3 with long, detailed, and descriptive prompts that describe specifics of what's in the foreground, background, lighting, aesthetic, and style of image. Use this preset especially when wanting to accurately generate text or full sentences in an image, chart or poster-like image.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 8,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [
+      {
+        "name": "Turbo",
+        "settings": []
+      },
+      {
+        "name": "Standard",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": 20,
+            "settingName": "inferenceSteps"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Comfy-Org/ERNIE-Image/diffusion_models/ernie-image-turbo.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/ERNIE-Image/text_encoders/ministral-3-3b.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/ERNIE-Image/vae/flux2-vae.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      },
+      {
+        "type": "unet",
+        "model": "Comfy-Org/ERNIE-Image/diffusion_models/ernie-image.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "faceswaphd",
+    "name": "Control Face",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "Generate images with a likeness you control. Load image with a face to guide the likeness, then describe the character to generate",
+    "extendedDescription": "Generate an image of a person while guiding the likeness from a reference photo. Choose a mode for either fast generation at lower quality vs a higher quality longer generation time. Load an image that has a single face in the image. Describe a scene with a single character. Describe the background, the mood and the pose and profession or aesthetic of the character",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 4,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "896x896",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "boolean",
+        "label": "Activate FaceSwap",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "nodeTitle": "ReActor 🌌 Fast Face Swap",
+        "nodeInput": "enabled"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [
+      {
+        "name": "Fast",
+        "settings": []
+      },
+      {
+        "name": "Quality",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": 9,
+            "settingName": "inferenceSteps"
+          },
+          {
+            "type": "number",
+            "label": "Width",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "width"
+          },
+          {
+            "type": "number",
+            "label": "Height",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "height"
+          },
+          {
+            "type": "string",
+            "label": "Resolution",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "1024x1024",
+            "settingName": "resolution"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "faceswap",
+        "model": "Aitrepreneur/insightface/inswapper_128.onnx",
+        "additionalLicenceLink": "https://huggingface.co/datasets/Gourieff/ReActor"
+      },
+      {
+        "type": "facerestore",
+        "model": "gmk123/GFPGAN/GFPGANv1.4.pth"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      },
+      {
+        "type": "checkpoints",
+        "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
+      },
+      {
+        "type": "lora",
+        "model": "latent-consistency/lcm-lora-sdxl/pytorch_lora_weights.safetensors"
+      },
+      {
+        "type": "unet",
+        "model": "Comfy-Org/z_image_turbo/split_files/diffusion_models/z_image_turbo_bf16.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/z_image_turbo/split_files/text_encoders/qwen_3_4b.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/z_image_turbo/split_files/vae/ae.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "ltx-2.3-i2v",
+    "name": "LTX-2.3-i2v",
+    "category": "create-videos",
+    "mediaType": "video",
+    "description": "Image to Video generation using Lightricks LTX-2.3 (22B) with audio. Animates an existing image into a short video clip. Recommended for systems with discrete GPUs and high vRAM.",
+    "extendedDescription": "Generate video clips from a reference image and text description, using LTX 2.3. Use a very descriptive prompt that describes the core subject of the video including what words are spoken or type of music is played. Describe the action that transpires, and any camera movement and background of the scene.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "512x512",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Total Frames",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 105,
+        "step": 8,
+        "min": 25,
+        "max": 257,
+        "nodeTitle": "Length",
+        "nodeInput": "value"
+      },
+      {
+        "type": "number",
+        "label": "Frame Rate",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 24,
+        "min": 8,
+        "max": 30,
+        "nodeTitle": "Frame Rate",
+        "nodeInput": "value"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "unsloth/LTX-2.3-GGUF/distilled-1.1/ltx-2.3-22b-distilled-1.1-Q4_K_S.gguf"
+      },
+      {
+        "type": "clip",
+        "model": "unsloth/gemma-3-12b-it-GGUF/gemma-3-12b-it-Q3_K_M.gguf"
+      },
+      {
+        "type": "clip",
+        "model": "unsloth/LTX-2.3-GGUF/text_encoders/ltx-2.3-22b-distilled_embeddings_connectors.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "unsloth/LTX-2.3-GGUF/vae/ltx-2.3-22b-distilled_video_vae.safetensors"
+      },
+      {
+        "type": "checkpoints",
+        "model": "unsloth/LTX-2.3-GGUF/vae/ltx-2.3-22b-distilled_audio_vae.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "ltx-2.3",
+    "name": "LTX-2.3",
+    "category": "create-videos",
+    "mediaType": "video",
+    "description": "Text to Video generation using Lightricks LTX-2.3 (22B) with audio. Single-stage distilled pipeline. Recommended for systems with discrete GPUs and high vRAM.",
+    "extendedDescription": {
+      "Text2Video": "Generate video clips from a text description. Use a very descriptive prompt that describes the core subject of the video including what words are spoken or type of music is played. Describe the action that transpires, and any camera movement and background of the scene."
+    },
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "512x512",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Total Frames",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 105,
+        "step": 8,
+        "min": 25,
+        "max": 257,
+        "nodeTitle": "Length",
+        "nodeInput": "value"
+      },
+      {
+        "type": "number",
+        "label": "Frame Rate",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 24,
+        "min": 8,
+        "max": 30,
+        "nodeTitle": "Frame Rate",
+        "nodeInput": "value"
+      }
+    ],
+    "variants": [
+      {
+        "name": "Text2Video",
+        "settings": []
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "unsloth/LTX-2.3-GGUF/distilled-1.1/ltx-2.3-22b-distilled-1.1-Q4_K_S.gguf"
+      },
+      {
+        "type": "clip",
+        "model": "unsloth/gemma-3-12b-it-GGUF/gemma-3-12b-it-Q3_K_M.gguf"
+      },
+      {
+        "type": "clip",
+        "model": "unsloth/LTX-2.3-GGUF/text_encoders/ltx-2.3-22b-distilled_embeddings_connectors.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "unsloth/LTX-2.3-GGUF/vae/ltx-2.3-22b-distilled_video_vae.safetensors"
+      },
+      {
+        "type": "checkpoints",
+        "model": "unsloth/LTX-2.3-GGUF/vae/ltx-2.3-22b-distilled_audio_vae.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "ltx-video",
+    "name": "LTX-Video",
+    "category": "create-videos",
+    "mediaType": "video",
+    "description": "Image to Video generation using LTX-Video. Recommended for systems with discreet GPUs with high vRAM.",
+    "extendedDescription": {
+      "Text2Video": "Generate short video clips from a text description. Keep at 0.25 megapixel for most usages, set the aspect ration, and frame count - 54 frames is a good starting point. Write a prompt that describes the core subject of the video in detail. Describe the action of the subject. Describe the camera movement. Describe the background of the scene",
+      "Image2Video": "Generate short video clips from a starting image. Load an image and set the aspect ratio to matches ratio of the image Keep resolution to 0.25-0.5MP. Write a prompt that describes the core subject of the video in detail. Describe the action of the subject. Describe the camera movement. Describe the background of the scene",
+      "Start2End": "Generate short video clip with a start and ending frame. Load a start and end frame that has the same subject or content in the image but differ over time. Set the aspect ratio to matches ratio of the images. Keep resolution to 0.25-0.5MP. Write a prompt that describes the core subject of the video. Describe what happens between to cause the frames to change over time. Describe any camera movement if any."
+    },
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "512x512",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Total Frames",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 89,
+        "step": 9,
+        "min": 9,
+        "max": 257,
+        "nodeTitle": "LTXVImgToVideo",
+        "nodeInput": "length"
+      },
+      {
+        "type": "number",
+        "label": "Frame Rate",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 25,
+        "nodeTitle": "frame_rate",
+        "nodeInput": "a"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [
+      {
+        "name": "Text2Video",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Total Frames",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 89,
+            "step": 9,
+            "min": 9,
+            "max": 257,
+            "nodeTitle": "EmptyLTXVLatentVideo",
+            "nodeInput": "length"
+          }
+        ]
+      },
+      {
+        "name": "Image2Video",
+        "settings": []
+      },
+      {
+        "name": "Start2End",
+        "settings": [
+          {
+            "type": "image",
+            "label": "Start Image",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": "",
+            "nodeTitle": "Load Image",
+            "nodeInput": "image"
+          },
+          {
+            "type": "image",
+            "label": "End Image",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": "",
+            "nodeTitle": "Load Image2",
+            "nodeInput": "image"
+          },
+          {
+            "type": "number",
+            "label": "Total Frames",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 89,
+            "step": 9,
+            "min": 9,
+            "max": 257,
+            "nodeTitle": "EmptyLTXVLatentVideo",
+            "nodeInput": "length"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "checkpoints",
+        "model": "Lightricks/LTX-Video/ltxv-2b-0.9.8-distilled-fp8.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "city96/t5-v1_1-xxl-encoder-gguf/t5-v1_1-xxl-encoder-Q4_K_M.gguf"
+      },
+      {
+        "type": "clip",
+        "model": "comfyanonymous/flux_text_encoders/t5xxl_fp8_e4m3fn.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "sketchtophoto-hd",
+    "name": "Sketch to Photo",
+    "category": "edit-images",
+    "mediaType": "image",
+    "description": "Turn rough sketches into stunning photos. Load a sketch and describe the location, weather and environment",
+    "extendedDescription": "Turn line drawings into photo realistic images. Load a sketch or line image. Add a description to the prompt that describes the lighting (or time of day), the location, weather and other details of that should guide the photo version",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 20,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "896x896",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "number",
+        "label": "Canny - Low Threshold",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 0.2,
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "nodeTitle": "Canny",
+        "nodeInput": "low_threshold"
+      },
+      {
+        "type": "number",
+        "label": "Canny - High Threshold",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 0.6,
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "nodeTitle": "Canny",
+        "nodeInput": "high_threshold"
+      },
+      {
+        "type": "number",
+        "label": "ControlNet - Strength",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.1,
+        "nodeTitle": "Apply ControlNet",
+        "nodeInput": "strength"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [
+      {
+        "name": "Fast",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": 4,
+            "settingName": "inferenceSteps"
+          }
+        ]
+      },
+      {
+        "name": "Quality",
+        "settings": []
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "checkpoints",
+        "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
+      },
+      {
+        "type": "controlNet",
+        "model": "stabilityai/control-lora/control-LoRAs-rank128/control-lora-canny-rank128.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      },
+      {
+        "type": "checkpoint",
+        "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
+      },
+      {
+        "type": "lora",
+        "model": "latent-consistency/lcm-lora-sdxl/pytorch_lora_weights.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "wan2.1-vace",
+    "name": "Wan2.1-VACE",
+    "category": "create-videos",
+    "mediaType": "video",
+    "description": "Image to Video generation using Wan2.1-VACE. Recommended for systems with discreet GPUs with high vRAM.",
+    "extendedDescription": {
+      "Fast": "Generate short video clips from a starting image. Load an image and set the aspect ratio to match the ratio of the image Keep resolution to 0.25-0.5MP. Write a prompt that describes the core subject of the video in detail. Describe the action of the subject. Describe the camera movement. Describe the background of the scene and generate",
+      "Video2Video": "Generate short video clips that match the movement from an existing video. Load a reference image of a character you want to animate. Load a short video of a person moving in a way you want to animate your character. The duration of this clip should match the duration of your final video Write a prompt that describes your character and the action and movement in your reference video and generate."
+    },
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 20,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "512x512",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Total Frames",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 49,
+        "nodeTitle": "WanVaceToVideo",
+        "nodeInput": "length"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [
+      {
+        "name": "Fast",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": 4,
+            "settingName": "inferenceSteps"
+          }
+        ]
+      },
+      {
+        "name": "Video2Video",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 30,
+            "settingName": "inferenceSteps"
+          },
+          {
+            "type": "video",
+            "label": "Reference Video",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": "vace_v2v.mp4",
+            "nodeTitle": "Load Video",
+            "nodeInput": "file"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "QuantStack/Wan2.1_14B_VACE-GGUF/Wan2.1_14B_VACE-Q8_0.gguf"
+      },
+      {
+        "type": "clip",
+        "model": "city96/umt5-xxl-encoder-gguf/umt5-xxl-encoder-Q4_K_M.gguf"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Wan_2.1_ComfyUI_repackaged/split_files/vae/wan_2.1_vae.safetensors"
+      },
+      {
+        "type": "lora",
+        "model": "Kijai/WanVideo_comfy/Wan21_CausVid_14B_T2V_lora_rank32.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "wan2.2-14b-i2v",
+    "name": "Wan2.2-14B-i2v",
+    "category": "create-videos",
+    "mediaType": "video",
+    "description": "Video Generation from an image still and prompt description, using WAN 2.2 with motion realism and spatial consistency",
+    "extendedDescription": "Generate video clips from a reference image and description where you need good motion realism and spatial consistency. Use a very descriptive prompt that describes core subject of the video including what words are spoken or type of music is played. Describe the action transpires, and any camera movement and background of the scene.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "640x640",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Total Frames",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 81,
+        "step": 4,
+        "min": 17,
+        "max": 161,
+        "nodeTitle": "WanImageToVideo",
+        "nodeInput": "length"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [
+      {
+        "name": "Fast",
+        "settings": []
+      },
+      {
+        "name": "Quality",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 20,
+            "min": 2,
+            "max": 100,
+            "step": 2,
+            "nodeTitle": "Steps",
+            "nodeInput": "value"
+          },
+          {
+            "type": "number",
+            "label": "Step Split",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 10,
+            "min": 1,
+            "max": 99,
+            "nodeTitle": "Split Step",
+            "nodeInput": "value"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors"
+      },
+      {
+        "type": "unet",
+        "model": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/vae/wan_2.1_vae.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/Wan_2.1_ComfyUI_repackaged/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+      },
+      {
+        "type": "lora",
+        "model": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors"
+      },
+      {
+        "type": "lora",
+        "model": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "agent",
+    "name": "Agent",
+    "category": "chat",
+    "mediaType": "",
+    "description": "Give the model a task and a folder to work in. It writes and runs files, browses its own pages, and can generate images and video along the way.",
+    "extendedDescription": "Experimental. Pick a folder, describe the job, and the agent works in that folder until it is done: writing and editing files, running shell commands, opening its own pages in a browser to check them, and generating images or video into the workspace. Good for building a small web page or tool, bulk work over files you already have, summarizing a folder of documents, or assembling generated media. It changes your files directly and there is no undo, so point it at a folder you are willing to lose. For games, use Game Agent — the same agent, aimed at that job.",
+    "settings": [],
+    "variants": [],
+    "requiredModels": []
+  },
+  {
+    "id": "assistant",
+    "name": "Assistant",
+    "category": "chat",
+    "mediaType": "",
+    "description": "General-purpose chat. Pick any model and filter it by capability (vision, reasoning, tools, NPU). Supports documents (RAG), tool calling, and a custom system prompt.",
+    "extendedDescription": "",
+    "settings": [],
+    "variants": [],
+    "requiredModels": []
+  },
+  {
+    "id": "flux-kontext",
+    "name": "Edit By Prompt",
+    "category": "edit-images",
+    "mediaType": "image",
+    "description": "Add,remove, edit, or combine elements in photos by describing what to change",
+    "extendedDescription": "Edit images by describing a change. Add a reference image, then describe changes to the image. Set FAST mode for simple edits and fast generation times. Select QUALITY for more detailed edits and longer generation times",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 6,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "boolean",
+        "label": "Use resolution of reference image(s)",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "nodeTitle": "use_original_resolution",
+        "nodeInput": "switch"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image (left)",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "left_image",
+        "nodeInput": "image"
+      },
+      {
+        "type": "boolean",
+        "label": "Use Second Reference Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": false,
+        "nodeTitle": "use_second_image",
+        "nodeInput": "switch"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image (right)",
+        "displayed": true,
+        "modifiable": true,
+        "optional": true,
+        "defaultValue": "",
+        "nodeTitle": "right_image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [
+      {
+        "name": "Fast",
+        "settings": []
+      },
+      {
+        "name": "Quality",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 20,
+            "settingName": "inferenceSteps"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Comfy-Org/flux1-kontext-dev_ComfyUI/split_files/diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors"
+      },
+      {
+        "type": "lora",
+        "model": "alimama-creative/FLUX.1-Turbo-Alpha/diffusion_pytorch_model.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "comfyanonymous/flux_text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "comfyanonymous/flux_text_encoders/clip_l.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Lumina_Image_2.0_Repackaged/split_files/vae/ae.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      }
+    ]
+  },
+  {
+    "id": "flux",
+    "name": "Pro Image",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "Precisely generate images, with text and adherence to prompt using Flux.2-Klein",
+    "extendedDescription": "Generate high resolution images that can look extremly photo realistic allowing you to position objects in the image and define their color. Create a long prompt that describes objects in the scene both backround and forground. Include information on the mood and style of the image. Define location and color of any object.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 4,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "black-forest-labs/FLUX.2-klein-4b-fp8/flux-2-klein-4b-fp8.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/vae/flux2-vae.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      }
+    ]
+  },
+  {
+    "id": "flux2-klein-edit",
+    "name": "Edit by Prompt 2",
+    "category": "edit-images",
+    "mediaType": "image",
+    "description": "Add remove, edit or combine elements into photos description what to change. Uses the Flux2 Klein model.",
+    "extendedDescription": "Edit images by describing a change. This preset provides an experience between FAST and QUALITY options of EditByPrompt. Add a reference image, then describe changes to the image. Add multiple images then describe in the prompt how these images come together in a new single image.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 4,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "boolean",
+        "label": "Use resolution of first reference image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "nodeTitle": "use_original_resolution",
+        "nodeInput": "a"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image (1)",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "image_1",
+        "nodeInput": "image"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image (2)",
+        "displayed": true,
+        "modifiable": true,
+        "optional": true,
+        "defaultValue": "",
+        "nodeTitle": "image_2",
+        "nodeInput": "image"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image (3)",
+        "displayed": true,
+        "modifiable": true,
+        "optional": true,
+        "defaultValue": "",
+        "nodeTitle": "image_3",
+        "nodeInput": "image"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image (4)",
+        "displayed": true,
+        "modifiable": true,
+        "optional": true,
+        "defaultValue": "",
+        "nodeTitle": "image_4",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "black-forest-labs/FLUX.2-klein-4b/flux-2-klein-4b.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/vae/flux2-vae.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      }
+    ]
+  },
+  {
+    "id": "game-agent",
+    "name": "Game Agent",
+    "category": "chat",
+    "mediaType": "",
+    "description": "Describe a game and the agent plans it, codes, debugs, test plays, creates thumbnail art, and saves it to your library.",
+    "extendedDescription": "",
+    "settings": [],
+    "variants": [],
+    "requiredModels": []
+  },
+  {
+    "id": "home-agent-chat",
+    "name": "Home Agent",
+    "category": "chat",
+    "mediaType": "",
+    "description": "Inference profile used exclusively by the Home Agent (Telegram bridge). Tuned for tool-calling agentic behaviour over the wire.",
+    "extendedDescription": "",
+    "settings": [],
+    "variants": [],
+    "requiredModels": []
+  },
+  {
+    "id": "inpaint",
+    "name": "Inpaint",
+    "category": "edit-images",
+    "mediaType": "",
+    "description": "Regenerate portions of an image by masking an area that will change based on your prompt",
+    "extendedDescription": "Change or regenerate part of an image. Load an image you want to edit or fix. Set the mode for Draft or HD to guide the resolution of the inpainting and image. Click the Mask Editor button. Use your mouse to paint over the area that should change or be fixed then close the editor. In the prompt describe the what should be filled or put in that masked area, then generate",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 20,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "number",
+        "label": "Target Width",
+        "nodeTitle": "width",
+        "nodeInput": "value",
+        "min": 64,
+        "max": 2048,
+        "step": 8,
+        "defaultValue": 512,
+        "displayed": false,
+        "modifiable": true
+      },
+      {
+        "type": "number",
+        "label": "Target Height",
+        "nodeTitle": "height",
+        "nodeInput": "value",
+        "min": 64,
+        "max": 2048,
+        "step": 8,
+        "defaultValue": 512,
+        "displayed": false,
+        "modifiable": true
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "512x512",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "string",
+        "label": "Negative Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "nsfw",
+        "settingName": "negativePrompt"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "image",
+        "label": "Input Image",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image",
+        "defaultValue": "",
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "inpaintMask",
+        "label": "Inpaint Mask",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image",
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [
+      {
+        "name": "Draft",
+        "settings": []
+      },
+      {
+        "name": "HD",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Width",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "width"
+          },
+          {
+            "type": "number",
+            "label": "Height",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "height"
+          },
+          {
+            "type": "number",
+            "label": "Target Width",
+            "nodeTitle": "width",
+            "nodeInput": "value",
+            "min": 64,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 1024,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Target Height",
+            "nodeTitle": "height",
+            "nodeInput": "value",
+            "min": 64,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 1024,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "string",
+            "label": "Resolution",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": "1024x1024",
+            "settingName": "resolution"
+          }
+        ]
+      },
+      {
+        "name": "OpenVINO Draft",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 50,
+            "settingName": "inferenceSteps"
+          },
+          {
+            "type": "number",
+            "label": "Width",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 512,
+            "settingName": "width"
+          },
+          {
+            "type": "number",
+            "label": "Height",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 512,
+            "settingName": "height"
+          },
+          {
+            "type": "string",
+            "label": "Resolution",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": "512x512",
+            "settingName": "resolution"
+          },
+          {
+            "type": "number",
+            "label": "Batch Size",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 1,
+            "settingName": "batchSize"
+          },
+          {
+            "type": "boolean",
+            "label": "Safety Check",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": false,
+            "settingName": "safetyCheck"
+          },
+          {
+            "type": "image",
+            "label": "Input Image",
+            "nodeTitle": "Load Image",
+            "nodeInput": "image",
+            "defaultValue": "",
+            "displayed": true,
+            "modifiable": true
+          },
+          {
+            "type": "inpaintMask",
+            "label": "Inpaint Mask",
+            "nodeTitle": "Load Image",
+            "nodeInput": "image",
+            "displayed": true,
+            "modifiable": true
+          },
+          {
+            "type": "string",
+            "label": "Image API base URL",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "http://127.0.0.1:8000/v3",
+            "nodeTitle": "prompt",
+            "nodeInput": "base_url"
+          },
+          {
+            "type": "string",
+            "label": "Model id",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "OpenVINO/dreamshaper-8-inpainting-int8-ov",
+            "nodeTitle": "prompt",
+            "nodeInput": "model"
+          }
+        ]
+      },
+      {
+        "name": "OpenVINO HD",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 20,
+            "settingName": "inferenceSteps"
+          },
+          {
+            "type": "number",
+            "label": "Width",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "width"
+          },
+          {
+            "type": "number",
+            "label": "Height",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "height"
+          },
+          {
+            "type": "string",
+            "label": "Resolution",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": "1024x1024",
+            "settingName": "resolution"
+          },
+          {
+            "type": "number",
+            "label": "Batch Size",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 1,
+            "settingName": "batchSize"
+          },
+          {
+            "type": "boolean",
+            "label": "Safety Check",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": false,
+            "settingName": "safetyCheck"
+          },
+          {
+            "type": "image",
+            "label": "Input Image",
+            "nodeTitle": "Load Image",
+            "nodeInput": "image",
+            "defaultValue": "",
+            "displayed": true,
+            "modifiable": true
+          },
+          {
+            "type": "inpaintMask",
+            "label": "Inpaint Mask",
+            "nodeTitle": "Load Image",
+            "nodeInput": "image",
+            "displayed": true,
+            "modifiable": true
+          },
+          {
+            "type": "string",
+            "label": "Image API base URL",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "http://127.0.0.1:8000/v3",
+            "nodeTitle": "prompt",
+            "nodeInput": "base_url"
+          },
+          {
+            "type": "string",
+            "label": "Model id",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "OpenVINO/Juggernaut-XL-v9-int8-ov",
+            "nodeTitle": "prompt",
+            "nodeInput": "model"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Lykon/dreamshaper-8-inpainting/unet/diffusion_pytorch_model.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Lykon/dreamshaper-8-inpainting/text_encoder/model.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Lykon/dreamshaper-8-inpainting/vae/diffusion_pytorch_model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      },
+      {
+        "type": "checkpoint",
+        "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
+      },
+      {
+        "type": "inpaint",
+        "model": "lllyasviel/fooocus_inpaint/fooocus_inpaint_head.pth"
+      },
+      {
+        "type": "inpaint",
+        "model": "lllyasviel/fooocus_inpaint/inpaint_v26.fooocus.patch"
+      },
+      {
+        "type": "openvino-image",
+        "model": "OpenVINO/dreamshaper-8-inpainting-int8-ov"
+      },
+      {
+        "type": "openvino-image",
+        "model": "OpenVINO/Juggernaut-XL-v9-int8-ov"
+      }
+    ]
+  },
+  {
+    "id": "manual",
+    "name": "Manual",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "Advanced mode to manually control the model, CFG, sampler and more. But be sure resolution and settings fit the model selected",
+    "extendedDescription": "Generate Draft or HD images using alternative models and parameters not exposed in those presets. Download alternative SD1.5 or SDXL Checkpoints and place in Resources/Models/ComfyUI/Checkpoints folder and alternative LoRAs and place in Resources/Models/ComfyUI/LoRA Restart the app then select these model and set the resolution and parameters to match those models settings",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 20,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "number",
+        "label": "Width",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1024,
+        "settingName": "width"
+      },
+      {
+        "type": "number",
+        "label": "Height",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1024,
+        "settingName": "height"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "string",
+        "label": "Neg. Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "nsfw",
+        "settingName": "negativePrompt"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "model",
+        "label": "Model",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "RunDiffusion---Juggernaut-XL-v9\\Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
+        "nodeTitle": "Load Checkpoint",
+        "nodeInput": "ckpt_name",
+        "modelType": "checkpoints"
+      },
+      {
+        "type": "model",
+        "label": "LoRA",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "None",
+        "nodeTitle": "Load LoRA",
+        "nodeInput": "lora_name",
+        "modelType": "loras",
+        "optional": true
+      },
+      {
+        "type": "stringList",
+        "label": "Sampler",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "dpmpp_2m",
+        "nodeTitle": "KSampler",
+        "nodeInput": "sampler_name",
+        "options": [
+          "euler",
+          "euler_ancestral",
+          "heun",
+          "dpm_2",
+          "dpm_2_ancestral",
+          "lms",
+          "dpm_fast",
+          "dpm_adaptive",
+          "dpmpp_2s_ancestral",
+          "dpmpp_sde",
+          "dpmpp_sde_gpu",
+          "dpmpp_2m",
+          "dpmpp_2m_sde",
+          "dpmpp_2m_sde_gpu",
+          "dpmpp_3m_sde",
+          "dpmpp_3m_sde_gpu",
+          "ddpm",
+          "lcm",
+          "uni_pc",
+          "uni_pc_bh2"
+        ]
+      },
+      {
+        "type": "stringList",
+        "label": "Scheduler",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "karras",
+        "nodeTitle": "KSampler",
+        "nodeInput": "scheduler",
+        "options": [
+          "normal",
+          "karras",
+          "exponential",
+          "sgm_uniform",
+          "simple",
+          "ddim_uniform"
+        ]
+      },
+      {
+        "type": "number",
+        "label": "CFG Scale",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 7,
+        "nodeTitle": "KSampler",
+        "nodeInput": "cfg",
+        "min": 1,
+        "max": 20,
+        "step": 0.5
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "checkpoints",
+        "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
+      },
+      {
+        "type": "checkpoints",
+        "model": "Lykon/DreamShaper/DreamShaper_8_pruned.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      }
+    ]
+  },
+  {
+    "id": "outpaint",
+    "name": "Outpaint",
+    "category": "edit-images",
+    "mediaType": "",
+    "description": "Extend an image beyond its borders by sizing and positioning an image in a new space, then generate new content around it",
+    "extendedDescription": "Create a version of an image where you've extended the image in a direction beyond its original borders. Load an image you want to outpaint. Set the mode for Draft or HD to guide the resolution of the outpaint. Open the Mask editor. Resize and move the image to a side or location where the original content should be, leaving an empty area you want to fill with new content. Close the editor. In the prompt describe loosely without detail, the subject of the original image, followed by detail of what should be seen in the empty area. Then generate",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 20,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "512x512",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "string",
+        "label": "Negative Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "nsfw",
+        "settingName": "negativePrompt"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "image",
+        "label": "Input Image",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image",
+        "defaultValue": "",
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "number",
+        "label": "Feathering",
+        "nodeTitle": "OutpaintDirection",
+        "nodeInput": "feathering",
+        "min": 0,
+        "max": 100,
+        "step": 1,
+        "defaultValue": 24,
+        "displayed": false,
+        "modifiable": true
+      },
+      {
+        "type": "number",
+        "label": "Scale By",
+        "nodeTitle": "ScaleImage",
+        "nodeInput": "scale_by",
+        "min": 0.1,
+        "max": 1,
+        "step": 0.01,
+        "defaultValue": 1,
+        "displayed": false,
+        "modifiable": true
+      },
+      {
+        "type": "number",
+        "label": "Crop Width",
+        "nodeTitle": "CropImage",
+        "nodeInput": "width",
+        "min": 64,
+        "max": 2048,
+        "step": 8,
+        "defaultValue": 512,
+        "displayed": false,
+        "modifiable": true
+      },
+      {
+        "type": "number",
+        "label": "Crop Height",
+        "nodeTitle": "CropImage",
+        "nodeInput": "height",
+        "min": 64,
+        "max": 2048,
+        "step": 8,
+        "defaultValue": 512,
+        "displayed": false,
+        "modifiable": true
+      },
+      {
+        "type": "number",
+        "label": "Crop X",
+        "nodeTitle": "CropImage",
+        "nodeInput": "x",
+        "min": 0,
+        "max": 2048,
+        "step": 1,
+        "defaultValue": 0,
+        "displayed": false,
+        "modifiable": true
+      },
+      {
+        "type": "number",
+        "label": "Crop Y",
+        "nodeTitle": "CropImage",
+        "nodeInput": "y",
+        "min": 0,
+        "max": 2048,
+        "step": 1,
+        "defaultValue": 0,
+        "displayed": false,
+        "modifiable": true
+      },
+      {
+        "type": "outpaintCanvas",
+        "label": "Outpaint Canvas",
+        "nodeTitle": "OutpaintCanvas",
+        "nodeInput": "canvas",
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "number",
+        "label": "Denoise",
+        "nodeTitle": "KSampler",
+        "nodeInput": "denoise",
+        "min": 0.1,
+        "max": 1,
+        "step": 0.01,
+        "defaultValue": 1,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [
+      {
+        "name": "Draft",
+        "settings": []
+      },
+      {
+        "name": "HD",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Width",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "width"
+          },
+          {
+            "type": "number",
+            "label": "Height",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "height"
+          },
+          {
+            "type": "string",
+            "label": "Resolution",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": "1024x1024",
+            "settingName": "resolution"
+          },
+          {
+            "type": "number",
+            "label": "Crop Width",
+            "nodeTitle": "CropImage",
+            "nodeInput": "width",
+            "min": 64,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 1024,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Crop Height",
+            "nodeTitle": "CropImage",
+            "nodeInput": "height",
+            "min": 64,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 1024,
+            "displayed": false,
+            "modifiable": true
+          }
+        ]
+      },
+      {
+        "name": "OpenVINO Draft",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 50,
+            "settingName": "inferenceSteps"
+          },
+          {
+            "type": "number",
+            "label": "Width",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 512,
+            "settingName": "width"
+          },
+          {
+            "type": "number",
+            "label": "Height",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 512,
+            "settingName": "height"
+          },
+          {
+            "type": "string",
+            "label": "Resolution",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": "512x512",
+            "settingName": "resolution"
+          },
+          {
+            "type": "number",
+            "label": "Batch Size",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 1,
+            "settingName": "batchSize"
+          },
+          {
+            "type": "boolean",
+            "label": "Safety Check",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": false,
+            "settingName": "safetyCheck"
+          },
+          {
+            "type": "image",
+            "label": "Input Image",
+            "nodeTitle": "Load Image",
+            "nodeInput": "image",
+            "defaultValue": "",
+            "displayed": true,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Left Padding",
+            "nodeTitle": "OutpaintDirection",
+            "nodeInput": "left",
+            "min": 0,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": false
+          },
+          {
+            "type": "number",
+            "label": "Top Padding",
+            "nodeTitle": "OutpaintDirection",
+            "nodeInput": "top",
+            "min": 0,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": false
+          },
+          {
+            "type": "number",
+            "label": "Right Padding",
+            "nodeTitle": "OutpaintDirection",
+            "nodeInput": "right",
+            "min": 0,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": false
+          },
+          {
+            "type": "number",
+            "label": "Bottom Padding",
+            "nodeTitle": "OutpaintDirection",
+            "nodeInput": "bottom",
+            "min": 0,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": false
+          },
+          {
+            "type": "number",
+            "label": "Feathering",
+            "nodeTitle": "OutpaintDirection",
+            "nodeInput": "feathering",
+            "min": 0,
+            "max": 100,
+            "step": 1,
+            "defaultValue": 24,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Scale By",
+            "nodeTitle": "ScaleImage",
+            "nodeInput": "scale_by",
+            "min": 0.1,
+            "max": 1,
+            "step": 0.01,
+            "defaultValue": 1,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Crop Width",
+            "nodeTitle": "CropImage",
+            "nodeInput": "width",
+            "min": 64,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 512,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Crop Height",
+            "nodeTitle": "CropImage",
+            "nodeInput": "height",
+            "min": 64,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 512,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Crop X",
+            "nodeTitle": "CropImage",
+            "nodeInput": "x",
+            "min": 0,
+            "max": 2048,
+            "step": 1,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Crop Y",
+            "nodeTitle": "CropImage",
+            "nodeInput": "y",
+            "min": 0,
+            "max": 2048,
+            "step": 1,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "string",
+            "label": "Image API base URL",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "http://127.0.0.1:8000/v3",
+            "nodeTitle": "prompt",
+            "nodeInput": "base_url"
+          },
+          {
+            "type": "string",
+            "label": "Model id",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "OpenVINO/dreamshaper-8-inpainting-int8-ov",
+            "nodeTitle": "prompt",
+            "nodeInput": "model"
+          }
+        ]
+      },
+      {
+        "name": "OpenVINO HD",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 20,
+            "settingName": "inferenceSteps"
+          },
+          {
+            "type": "number",
+            "label": "Width",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "width"
+          },
+          {
+            "type": "number",
+            "label": "Height",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "height"
+          },
+          {
+            "type": "string",
+            "label": "Resolution",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": "1024x1024",
+            "settingName": "resolution"
+          },
+          {
+            "type": "number",
+            "label": "Batch Size",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 1,
+            "settingName": "batchSize"
+          },
+          {
+            "type": "boolean",
+            "label": "Safety Check",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": false,
+            "settingName": "safetyCheck"
+          },
+          {
+            "type": "image",
+            "label": "Input Image",
+            "nodeTitle": "Load Image",
+            "nodeInput": "image",
+            "defaultValue": "",
+            "displayed": true,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Left Padding",
+            "nodeTitle": "OutpaintDirection",
+            "nodeInput": "left",
+            "min": 0,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": false
+          },
+          {
+            "type": "number",
+            "label": "Top Padding",
+            "nodeTitle": "OutpaintDirection",
+            "nodeInput": "top",
+            "min": 0,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": false
+          },
+          {
+            "type": "number",
+            "label": "Right Padding",
+            "nodeTitle": "OutpaintDirection",
+            "nodeInput": "right",
+            "min": 0,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": false
+          },
+          {
+            "type": "number",
+            "label": "Bottom Padding",
+            "nodeTitle": "OutpaintDirection",
+            "nodeInput": "bottom",
+            "min": 0,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": false
+          },
+          {
+            "type": "number",
+            "label": "Feathering",
+            "nodeTitle": "OutpaintDirection",
+            "nodeInput": "feathering",
+            "min": 0,
+            "max": 100,
+            "step": 1,
+            "defaultValue": 24,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Scale By",
+            "nodeTitle": "ScaleImage",
+            "nodeInput": "scale_by",
+            "min": 0.1,
+            "max": 1,
+            "step": 0.01,
+            "defaultValue": 1,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Crop Width",
+            "nodeTitle": "CropImage",
+            "nodeInput": "width",
+            "min": 64,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 512,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Crop Height",
+            "nodeTitle": "CropImage",
+            "nodeInput": "height",
+            "min": 64,
+            "max": 2048,
+            "step": 8,
+            "defaultValue": 512,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Crop X",
+            "nodeTitle": "CropImage",
+            "nodeInput": "x",
+            "min": 0,
+            "max": 2048,
+            "step": 1,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "number",
+            "label": "Crop Y",
+            "nodeTitle": "CropImage",
+            "nodeInput": "y",
+            "min": 0,
+            "max": 2048,
+            "step": 1,
+            "defaultValue": 0,
+            "displayed": false,
+            "modifiable": true
+          },
+          {
+            "type": "string",
+            "label": "Image API base URL",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "http://127.0.0.1:8000/v3",
+            "nodeTitle": "prompt",
+            "nodeInput": "base_url"
+          },
+          {
+            "type": "string",
+            "label": "Model id",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "OpenVINO/Juggernaut-XL-v9-int8-ov",
+            "nodeTitle": "prompt",
+            "nodeInput": "model"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Lykon/dreamshaper-8-inpainting/unet/diffusion_pytorch_model.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Lykon/dreamshaper-8-inpainting/text_encoder/model.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Lykon/dreamshaper-8-inpainting/vae/diffusion_pytorch_model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      },
+      {
+        "type": "checkpoint",
+        "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
+      },
+      {
+        "type": "inpaint",
+        "model": "lllyasviel/fooocus_inpaint/fooocus_inpaint_head.pth"
+      },
+      {
+        "type": "inpaint",
+        "model": "lllyasviel/fooocus_inpaint/inpaint_v26.fooocus.patch"
+      },
+      {
+        "type": "openvino-image",
+        "model": "OpenVINO/dreamshaper-8-inpainting-int8-ov"
+      },
+      {
+        "type": "openvino-image",
+        "model": "OpenVINO/Juggernaut-XL-v9-int8-ov"
+      }
+    ]
+  },
+  {
+    "id": "phison",
+    "name": "aiDAPTIV™",
+    "category": "chat",
+    "mediaType": "",
+    "description": "Run large Mixture-of-Experts (MoE) models locally with Phison's Pascari aiDAPTIV™ technology. By intelligently leveraging high-performance storage, aiDAPTIV enables AI models that exceed traditional GPU memory limits.",
+    "extendedDescription": "Combines Phison's RAG algorithm with Pascari aiDAPTIV™ KV-cache reuse to reduce time-to-first-token, so users get faster responses and a smoother experience.",
+    "settings": [],
+    "variants": [],
+    "requiredModels": []
+  },
+  {
+    "id": "pixel3d-trellis",
+    "name": "Pixel3D-Trellis",
+    "category": "edit-images",
+    "mediaType": "model3d",
+    "description": "Create a detailed 3D model with PBR textures from a single image",
+    "extendedDescription": "Generate a 3D model with PBR textures from a 2D reference image. Load an image of an object against a plain background. Pixal3D is the default; enable TRELLIS.2 to use the alternative pipeline. Click generate without entering a prompt.",
+    "settings": [
+      {
+        "type": "image",
+        "label": "Input Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      },
+      {
+        "type": "number",
+        "label": "Base Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 12,
+        "min": 1,
+        "max": 50,
+        "step": 1,
+        "nodeTitle": "KSampler",
+        "nodeInput": "steps"
+      },
+      {
+        "type": "boolean",
+        "label": "Use TRELLIS.2",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": false,
+        "nodeTitle": "Boolean (Switch to Trellis2)",
+        "nodeInput": "value"
+      },
+      {
+        "type": "boolean",
+        "label": "Remove Background",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "nodeTitle": "Switch: Remove background",
+        "nodeInput": "switch"
+      },
+      {
+        "type": "number",
+        "label": "Texture Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 4096,
+        "min": 1024,
+        "max": 4096,
+        "step": 512,
+        "nodeTitle": "Texture Resolution",
+        "nodeInput": "value"
+      },
+      {
+        "type": "number",
+        "label": "Target Face Count",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 700000,
+        "min": 50000,
+        "max": 1500000,
+        "step": 50000,
+        "nodeTitle": "Decimate Mesh",
+        "nodeInput": "target_face_count"
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "diffusion_models",
+        "model": "Comfy-Org/Pixal3D/diffusion_models/pixal3d_int8_convrot.safetensors"
+      },
+      {
+        "type": "diffusion_models",
+        "model": "Comfy-Org/TRELLIS.2/diffusion_models/trellis_2_int8_convrot.safetensors"
+      },
+      {
+        "type": "clip_vision",
+        "model": "Comfy-Org/Pixal3D/clip_vision/dino_v3_L_naf_fp32.safetensors"
+      },
+      {
+        "type": "geometry_estimation",
+        "model": "Comfy-Org/MoGe/geometry_estimation/moge_2_vitl_normal_fp16.safetensors"
+      },
+      {
+        "type": "background_removal",
+        "model": "Comfy-Org/BiRefNet/background_removal/birefnet.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Pixal3D/vae/trellis_2_shape_vae_bf16.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Pixal3D/vae/trellis_2_texture_vae_bf16.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "quick-coder",
+    "name": "Quick Coder",
+    "category": "chat",
+    "mediaType": "",
+    "description": "Describe a game and the agent plans it and writes out the code quickly — no debugging, no game testing, no art.",
+    "extendedDescription": "",
+    "settings": [],
+    "variants": [],
+    "requiredModels": []
+  },
+  {
+    "id": "sd15",
+    "name": "Draft Image",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "Rapidly generate images using Stable Diffusion 1.5",
+    "extendedDescription": "Generate lower resolution images fairly fast, but with minor imperfections that look artsy. Great for simple landscapes or close up characters. To use, simple type a description of the image you are trying to create. Use the FAST mode if its a close up of a single character with little background. Use standard if you want more detail",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 20,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "512x512",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 4,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "string",
+        "label": "Negative Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "nsfw",
+        "settingName": "negativePrompt"
+      },
+      {
+        "type": "boolean",
+        "label": "Safety Check",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "safetyCheck"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [
+      {
+        "name": "Fast",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": 4,
+            "settingName": "inferenceSteps"
+          }
+        ]
+      },
+      {
+        "name": "Standard",
+        "settings": []
+      },
+      {
+        "name": "OpenVINO Standard",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": 50,
+            "settingName": "inferenceSteps"
+          },
+          {
+            "type": "number",
+            "label": "Batch Size",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": 1,
+            "settingName": "batchSize"
+          },
+          {
+            "type": "boolean",
+            "label": "Safety Check",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": false,
+            "settingName": "safetyCheck"
+          },
+          {
+            "type": "string",
+            "label": "Image API base URL",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "http://127.0.0.1:8000/v3",
+            "nodeTitle": "prompt",
+            "nodeInput": "base_url"
+          },
+          {
+            "type": "string",
+            "label": "Model id",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "OpenVINO/LCM_Dreamshaper_v7-int8-ov",
+            "nodeTitle": "prompt",
+            "nodeInput": "model"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "checkpoints",
+        "model": "Lykon/DreamShaper/DreamShaper_8_pruned.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      },
+      {
+        "type": "lora",
+        "model": "latent-consistency/lcm-lora-sdv1-5/pytorch_lora_weights.safetensors"
+      },
+      {
+        "type": "openvino-image",
+        "model": "OpenVINO/LCM_Dreamshaper_v7-int8-ov"
+      }
+    ]
+  },
+  {
+    "id": "sdxl",
+    "name": "HD Image",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "Generate high quality images using SDXL",
+    "extendedDescription": "Generate higher resolution images that look photo realistic with imperfections in details and hands. To use, type a long description of what you want in the foreground and background. Include information the style (photorealism, watercolor, etc)",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 20,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "string",
+        "label": "Negative Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "nsfw",
+        "settingName": "negativePrompt"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [
+      {
+        "name": "Fast",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 4,
+            "settingName": "inferenceSteps"
+          }
+        ]
+      },
+      {
+        "name": "Quality",
+        "settings": []
+      },
+      {
+        "name": "OpenVINO Quality",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 20,
+            "settingName": "inferenceSteps"
+          },
+          {
+            "type": "number",
+            "label": "Width",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "width"
+          },
+          {
+            "type": "number",
+            "label": "Height",
+            "displayed": false,
+            "modifiable": false,
+            "defaultValue": 1024,
+            "settingName": "height"
+          },
+          {
+            "type": "string",
+            "label": "Resolution",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": "1024x1024",
+            "settingName": "resolution"
+          },
+          {
+            "type": "number",
+            "label": "Batch Size",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 1,
+            "settingName": "batchSize"
+          },
+          {
+            "type": "boolean",
+            "label": "Safety Check",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": false,
+            "settingName": "safetyCheck"
+          },
+          {
+            "type": "string",
+            "label": "Image API base URL",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "http://127.0.0.1:8000/v3",
+            "nodeTitle": "prompt",
+            "nodeInput": "base_url"
+          },
+          {
+            "type": "string",
+            "label": "Model id",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "OpenVINO/Juggernaut-XL-v9-int8-ov",
+            "nodeTitle": "prompt",
+            "nodeInput": "model"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "checkpoints",
+        "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      },
+      {
+        "type": "lora",
+        "model": "latent-consistency/lcm-lora-sdxl/pytorch_lora_weights.safetensors"
+      },
+      {
+        "type": "openvino-image",
+        "model": "OpenVINO/Juggernaut-XL-v9-int8-ov"
+      }
+    ]
+  },
+  {
+    "id": "stt",
+    "name": "Speech to Text",
+    "category": "audio",
+    "mediaType": "",
+    "description": "Transcribe speech to text with Whisper. No chat model needed — record from your mic or upload an audio file and get the transcript.",
+    "extendedDescription": "",
+    "settings": [],
+    "variants": [],
+    "requiredModels": []
+  },
+  {
+    "id": "tts",
+    "name": "Text to Speech",
+    "category": "audio",
+    "mediaType": "",
+    "description": "Generate spoken audio directly from text with Qwen3-TTS. No chat model needed — type what you want said and pick a voice.",
+    "extendedDescription": "",
+    "settings": [],
+    "variants": [],
+    "requiredModels": []
+  },
+  {
+    "id": "upscale",
+    "name": "Upscale",
+    "category": "edit-images",
+    "mediaType": "image",
+    "description": "Increase resolution of an image up to 4X",
+    "extendedDescription": "Select an upscale factor then drag in, or load an image to upscale. Click generate button. No prompt needed.",
+    "settings": [
+      {
+        "type": "image",
+        "label": "Input Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      },
+      {
+        "type": "number",
+        "label": "Upscale Factor",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 2,
+        "min": 1,
+        "max": 4,
+        "step": 0.1,
+        "nodeTitle": "upscale_factor",
+        "nodeInput": "value"
+      }
+    ],
+    "variants": [
+      {
+        "name": "Default",
+        "settings": []
+      },
+      {
+        "name": "OpenVINO Default",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Upscale Factor",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 2,
+            "min": 1,
+            "max": 4,
+            "step": 0.1,
+            "nodeTitle": "OpenVINO Upscale",
+            "nodeInput": "target_scale"
+          },
+          {
+            "type": "string",
+            "label": "Model Path",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "Comfy-Org---Real-ESRGAN_repackaged/RealESRGAN_x4plus.safetensors",
+            "nodeTitle": "OpenVINO Upscale",
+            "nodeInput": "model_path"
+          },
+          {
+            "type": "string",
+            "label": "Device",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": "GPU",
+            "nodeTitle": "OpenVINO Upscale",
+            "nodeInput": "device"
+          },
+          {
+            "type": "number",
+            "label": "Tile Size",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": 512,
+            "min": 64,
+            "max": 2048,
+            "step": 32,
+            "nodeTitle": "OpenVINO Upscale",
+            "nodeInput": "tile_size"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "upscale",
+        "model": "Comfy-Org/Real-ESRGAN_repackaged/RealESRGAN_x4plus.safetensors"
+      }
+    ]
+  },
+  {
+    "id": "z-image",
+    "name": "Pro 2 Image",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "Precisely generate images, with text and adherence to prompt using Z-Image-Turbo",
+    "extendedDescription": "Generate high resolution images that looks the most photorealistic and accurate to your prompt allowing you to position objects and define color and add text.Create a long prompt that describes objects in the scene both backround and forground. Include information on the mood and style of the image. Define location and color of any object and any text in the image",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 9,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [
+      {
+        "name": "Standard",
+        "settings": []
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Comfy-Org/z_image_turbo/split_files/diffusion_models/z_image_turbo_bf16.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/z_image_turbo/split_files/text_encoders/qwen_3_4b.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/z_image_turbo/split_files/vae/ae.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      }
+    ]
+  }
+]

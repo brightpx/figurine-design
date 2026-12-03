@@ -12,6 +12,7 @@ const multer = require("multer");
 const jobs = require("./jobs");
 const { startRunner } = require("./runner");
 const modelCatalog = require("./model-catalog");
+const presetCatalog = require("./preset-catalog");
 const downloads = require("./model-downloads");
 const { select_engine } = require("./worker/engines");
 
@@ -140,6 +141,10 @@ app.post("/api/jobs", uploadFields, (req, res) => {
       steps: req.body.steps || 20,
       cfg: req.body.cfg || 8,
       voxelAlgo: req.body.voxelAlgo || "surface net",
+      preset: req.body.preset || null,
+      params: (() => {
+        try { return JSON.parse(req.body.params || "{}"); } catch { return {}; }
+      })(),
     });
 
     // ย้ายไฟล์เข้า data/<jobId>/
@@ -222,6 +227,16 @@ app.post("/api/import-glb", uploadGlb.single("glb"), async (req, res) => {
 });
 
 // Model Manager: catalog from presets + on-demand Hugging Face downloads.
+app.get("/api/presets", (_req, res) => {
+  return res.json({ presets: presetCatalog.all() });
+});
+
+app.get("/api/presets/:id", (req, res) => {
+  const p = presetCatalog.get(req.params.id);
+  if (!p) return res.status(404).json({ error: "preset not found" });
+  return res.json(p);
+});
+
 app.get("/api/models", (_req, res) => {
   return res.json({ models: modelCatalog.list(), root: modelCatalog.PLAYGROUND_MODELS });
 });

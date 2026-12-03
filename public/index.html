@@ -28,6 +28,9 @@
   #viewer canvas { width: 100%; height: 100%; display: block; }
   .hint { color: var(--muted); font-size: 0.85rem; margin-top: 0.5rem; }
   .actions a, .actions button { margin-right: 0.5rem; }
+  .preset-tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.8rem 0 1.2rem; }
+  .preset-tabs button { margin: 0; padding: 0.4rem 0.8rem; font-size: 0.85rem; border-radius: 6px; border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+  .preset-tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   .slider-row { display: flex; align-items: center; gap: 1rem; margin-top: 0.5rem; font-weight: 500; font-size: 0.9rem; }
   .slider-row .name { width: 12rem; flex: none; }
   .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
@@ -51,6 +54,7 @@
 </div>
 <div class="wrap">
 <h1>Let's Generate</h1>
+<div id="presetTabs" class="preset-tabs"></div>
 <p class="note" style="text-align:center">ประมวลผล local เป็นหลัก รูปจะไม่ถูกส่งออกนอกเครื่อง เว้นแต่คุณติ๊กยินยอม online เป็นงานๆ ไป</p>
 <p class="note" style="text-align:center">งานจะรันอัตโนมัติหลังอัปโหลด (serial ทีละงาน) — ถ้าอยากได้ลาย/สี ให้ส่ง GLB จาก AI Playground เข้า <code>worker/import_glb.py</code></p>
 
@@ -79,23 +83,10 @@
   <button type="button" class="primary" id="importGlbBtn">นำเข้า GLB → STL</button>
 </div>
 
-<div class="panel" id="modelPanel">
-  <h2>Model Manager — โหลดโมเดลเพิ่มได้</h2>
-  <p class="note">รายการมาจาก preset ของ AI Playground กดโหลดเพื่อติดตั้งโมเดลที่ยังไม่มีในเครื่อง</p>
-  <div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap">
-    <input type="search" id="modelSearch" placeholder="ค้นหาเช่น FLUX.2 / Hunyuan / ESRGAN" style="flex:1;min-width:12rem;padding:0.4rem 0.6rem;border:1px solid var(--line);border-radius:6px">
-    <button type="button" id="refreshModelsBtn">รีเฟรชรายการ</button>
-  </div>
-  <div id="modelList" style="margin-top:0.8rem"></div>
-</div>
-
 <div class="panel" id="tuningPanel">
-  <h2>ตั้งค่าโมเดล ( ปรับก่อนกดเริ่ม )</h2>
-  <div class="slider-row"><span class="name">Number of Chunks</span><input type="range" name="numChunks" min="1000" max="20000" step="500" value="8000" id="chunksRange"><output id="chunksOut">8000</output></div>
-  <div class="slider-row"><span class="name">Octree Resolution</span><input type="range" name="octree" min="128" max="512" step="32" value="256" id="octreeRange"><output id="octreeOut">256</output></div>
-  <div class="slider-row"><span class="name">Steps</span><input type="range" name="steps" min="5" max="50" step="1" value="20" id="stepsRange"><output id="stepsOut">20</output></div>
-  <div class="slider-row"><span class="name">CFG Scale</span><input type="range" name="cfg" min="1" max="15" step="0.5" value="8" id="cfgRange"><output id="cfgOut">8</output></div>
-  <div class="slider-row"><span class="name">Voxel Algorithm</span><select name="voxelAlgo" id="voxelSel"><option value="surface net" selected>surface net</option><option value="basic">basic</option></select></div>
+  <h2 id="presetTitle">ตั้งค่าโมเดล</h2>
+  <div id="dynamicSettings"></div>
+  <div id="presetModels" style="margin-top:0.8rem"></div>
 </div>
 
 <div id="status">ยังไม่มีงาน — เลือกรูปแล้วกดเริ่มได้เลย</div>
@@ -335,31 +326,112 @@ window.addEventListener("resize", () => {
 const form = document.getElementById("jobForm");
 const statusBox = document.getElementById("status");
 
-// mirror slider values into their readouts
-for (const [rangeId, outId] of [["chunksRange","chunksOut"],["octreeRange","octreeOut"],["stepsRange","stepsOut"],["cfgRange","cfgOut"]]) {
-  const r = document.getElementById(rangeId), o = document.getElementById(outId);
-  const sync = () => { o.textContent = r.value; };
-  r.addEventListener("input", sync);
-  sync();
+const presetTabsEl = document.getElementById("presetTabs");
+const dynamicSettings = document.getElementById("dynamicSettings");
+const presetModelsEl = document.getElementById("presetModels");
+const presetTitleEl = document.getElementById("presetTitle");
+let presets = [];
+let models = [];
+let activePreset = null;
+
+function settingKey(label) {
+  return {
+    "Number of Chunks": "numChunks",
+    "Octree Resolution": "octree",
+    "Steps": "steps",
+    "CFG Scale": "cfg",
+    "Voxel Algorithm": "voxelAlgo",
+    "Latent Resolution": "latentResolution",
+    "Inference Steps": "steps",
+    "Seed": "seed",
+    "Prompt": "prompt",
+    "Negative Prompt": "negativePrompt",
+    "Resolution": "resolution",
+    "Width": "width",
+    "Height": "height",
+    "Upscale Factor": "upscaleFactor",
+  }[label] || label.replace(/[^A-Za-z0-9]/g, "").replace(/^./, (c) => c.toLowerCase());
 }
-const deleteBtn = document.getElementById("deleteBtn");
-const retryBtn = document.getElementById("retryBtn");
-const downloadBtn = document.getElementById("downloadBtn");
-const progressWrap = document.getElementById("progressWrap");
-const uploadBar = document.getElementById("uploadBar");
-const progressLabel = document.getElementById("progressLabel");
-let jobId = null;
-let timer = null;
-let jobStart = 0;
 
-const modelListEl = document.getElementById("modelList");
-const modelSearchEl = document.getElementById("modelSearch");
+function renderPresetSettings(preset) {
+  dynamicSettings.replaceChildren();
+  for (const s of preset.settings) {
+    if (s.type === "image" || s.type === "inpaintMask") continue;
+    const row = document.createElement("div");
+    row.className = "slider-row";
+    const label = document.createElement("span");
+    label.className = "name";
+    label.textContent = s.label;
+    row.append(label);
+    let input;
+    if (s.type === "number" && s.min !== undefined && s.max !== undefined) {
+      input = document.createElement("input");
+      input.type = "range";
+      input.min = s.min; input.max = s.max; input.step = s.step || 1;
+      input.value = s.defaultValue;
+      input.dataset.settingLabel = s.label;
+      const out = document.createElement("output");
+      out.textContent = s.defaultValue;
+      input.addEventListener("input", () => { out.textContent = input.value; });
+      row.append(input, out);
+    } else if (s.type === "stringList" && Array.isArray(s.options)) {
+      input = document.createElement("select");
+      input.dataset.settingLabel = s.label;
+      for (const o of s.options) {
+        const opt = document.createElement("option");
+        opt.value = o; opt.textContent = o;
+        opt.selected = o === s.defaultValue;
+        input.append(opt);
+      }
+      row.append(input);
+    } else if (s.type === "boolean") {
+      input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = s.defaultValue === true;
+      input.dataset.settingLabel = s.label;
+      input.style.flex = "none";
+      row.append(input);
+    } else if (s.type === "number") {
+      input = document.createElement("input");
+      input.type = "number";
+      input.value = s.defaultValue;
+      input.dataset.settingLabel = s.label;
+      input.style.flex = "none";
+      row.append(input);
+    } else {
+      input = document.createElement("input");
+      input.type = "text";
+      input.value = s.defaultValue || "";
+      input.dataset.settingLabel = s.label;
+      input.style.flex = "1";
+      row.append(input);
+    }
+    dynamicSettings.append(row);
+  }
+}
 
-function renderModels(models) {
-  const q = (modelSearchEl.value || "").trim().toLowerCase();
-  modelListEl.replaceChildren();
-  const shown = models.filter((m) => !q || m.name.toLowerCase().includes(q) || m.type.toLowerCase().includes(q));
-  for (const m of shown) {
+function collectParams() {
+  const params = {};
+  for (const el of dynamicSettings.querySelectorAll("[data-setting-label]")) {
+    params[settingKey(el.dataset.settingLabel)] = el.type === "checkbox" ? el.checked : el.value;
+  }
+  return params;
+}
+
+function renderPresetModels(preset) {
+  presetModelsEl.replaceChildren();
+  const required = preset.requiredModels || [];
+  if (required.length === 0) {
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = "ไม่ต้องโหลดโมเดลเพิ่ม — ใช้โมเดลที่มีอยู่แล้ว";
+    presetModelsEl.append(p);
+    return;
+  }
+  for (const req of required) {
+    const m = models.find((x) => x.name === req.model && x.type === req.type) ||
+      models.find((x) => x.name === req.model);
+    if (!m) continue;
     const row = document.createElement("div");
     row.className = "slider-row";
     const name = document.createElement("span");
@@ -373,39 +445,74 @@ function renderModels(models) {
     state.textContent = m.installed ? `ติดตั้งแล้ว (${m.sizeMB} MB)` : "ยังไม่มีในเครื่อง";
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.dataset.modelId = m.id;
     btn.textContent = m.installed ? "✓ พร้อมใช้" : "โหลดโมเดล";
     btn.disabled = m.installed;
     btn.className = m.installed ? "" : "primary";
-    btn.addEventListener("click", () => startModelDownload(m.id, btn, state));
+    btn.addEventListener("click", () => startModelDownload(m, btn, state));
     row.append(name, state, btn);
-    modelListEl.append(row);
+    presetModelsEl.append(row);
   }
 }
 
-async function loadModels() {
+function activatePreset(id) {
+  const p = presets.find((x) => x.id === id);
+  if (!p) return;
+  activePreset = p;
+  presetTitleEl.textContent = `ตั้งค่า: ${p.name}`;
+  for (const btn of presetTabsEl.querySelectorAll("button")) {
+    btn.classList.toggle("active", btn.dataset.presetId === id);
+  }
+  renderPresetSettings(p);
+  renderPresetModels(p);
+}
+
+async function loadPresets() {
   try {
-    const res = await fetch("/api/models");
-    const data = await res.json();
-    renderModels(data.models || []);
+    const [pr, mr] = await Promise.all([fetch("/api/presets"), fetch("/api/models")]);
+    const [pd, md] = await Promise.all([pr.json(), mr.json()]);
+    presets = pd.presets || [];
+    models = md.models || [];
+    presetTabsEl.replaceChildren();
+    for (const p of presets) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.presetId = p.id;
+      btn.textContent = p.name;
+      btn.title = p.description || "";
+      btn.addEventListener("click", () => activatePreset(p.id));
+      presetTabsEl.append(btn);
+    }
+    activatePreset("3d-image-to-model");
   } catch {
-    modelListEl.textContent = "โหลดรายการโมเดลไม่สำเร็จ";
+    dynamicSettings.textContent = "โหลดรายการ preset ไม่สำเร็จ";
   }
 }
 
-async function startModelDownload(id, btn, state) {
+loadPresets();
+
+const deleteBtn = document.getElementById("deleteBtn");
+const retryBtn = document.getElementById("retryBtn");
+const downloadBtn = document.getElementById("downloadBtn");
+const progressWrap = document.getElementById("progressWrap");
+const uploadBar = document.getElementById("uploadBar");
+const progressLabel = document.getElementById("progressLabel");
+let jobId = null;
+let timer = null;
+let jobStart = 0;
+
+async function startModelDownload(m, btn, state) {
   btn.disabled = true;
   state.textContent = "กำลังโหลด...";
   try {
     const res = await fetch("/api/models/download", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id: m.id }),
     });
     const body = await res.json();
     if (!res.ok && !body.alreadyInstalled) throw new Error(body.error || res.status);
     const poll = setInterval(async () => {
       try {
-        const r = await fetch(`/api/models/${encodeURIComponent(id)}/status`);
+        const r = await fetch(`/api/models/${encodeURIComponent(m.id)}/status`);
         const s = await r.json();
         const last = (s.log || []).slice(-1)[0] || "";
         state.textContent = `${s.status}${last ? " — " + last.slice(0, 80) : ""}`;
@@ -413,7 +520,7 @@ async function startModelDownload(id, btn, state) {
           clearInterval(poll);
           btn.textContent = s.status === "done" ? "✓ ติดตั้งแล้ว" : "ลองใหม่";
           btn.disabled = s.status === "done";
-          if (s.status === "done") loadModels();
+          if (s.status === "done") loadPresets();
         }
       } catch { /* retry next tick */ }
     }, 1500);
@@ -423,9 +530,6 @@ async function startModelDownload(id, btn, state) {
   }
 }
 
-document.getElementById("refreshModelsBtn").addEventListener("click", loadModels);
-modelSearchEl.addEventListener("input", () => loadModels());
-loadModels();
 
 async function resumeJob() {
   const saved = localStorage.getItem("figurineJobId");
@@ -557,9 +661,11 @@ form.addEventListener("submit", async (e) => {
     return;
   }
   const data = new FormData(form);
-  for (const key of ["numChunks", "octree", "steps", "cfg", "voxelAlgo"]) {
-    const el = document.getElementById(key + "Range") || document.getElementById("voxelSel");
-    if (el) data.set(key, el.value);
+  const params = collectParams();
+  data.set("params", JSON.stringify(params));
+  data.set("preset", activePreset ? activePreset.id : "");
+  for (const [key, field] of [["numChunks", "numChunks"], ["octree", "octree"], ["steps", "steps"], ["cfg", "cfg"], ["voxelAlgo", "voxelAlgo"]]) {
+    if (params[field] !== undefined) data.set(key, params[field]);
   }
   if (data.get("engine") === "online" && !form.querySelector('input[name="consentOnline"]').checked) {
     statusBox.textContent = "ถ้าเลือก engine online ต้องติ๊กยินยอมเฉพาะงานนี้ก่อน (ไม่งั้นรูปจะถูกส่งออกโดยไม่ได้รับอนุญาต)";

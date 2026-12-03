@@ -98,7 +98,7 @@ function applyTimeout(job) {
   return job;
 }
 
-function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, consentOnline = false, engine = "mock", numChunks = 8000, octree = 256, steps = 20, cfg = 8, voxelAlgo = "surface net" } = {}) {
+function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, consentOnline = false, engine = "mock", numChunks = 8000, octree = 256, steps = 20, cfg = 8, voxelAlgo = "surface net", preset = null, params = {} } = {}) {
   if (!fullBodyPath || typeof fullBodyPath !== "string") {
     throw new Error("fullBodyPath is required");
   }
@@ -129,6 +129,8 @@ function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, con
     steps: Number(steps) || 20,
     cfg: Number(cfg) || 8,
     voxelAlgo: String(voxelAlgo || "surface net"),
+    preset: preset || null,
+    params: params && typeof params === "object" ? { ...params } : {},
     createdAt: now,
     updatedAt: now,
     startedAt: null,
