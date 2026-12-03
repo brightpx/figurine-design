@@ -11,6 +11,8 @@ const multer = require("multer");
 
 const jobs = require("./jobs");
 const { startRunner } = require("./runner");
+const modelCatalog = require("./model-catalog");
+const downloads = require("./model-downloads");
 const { select_engine } = require("./worker/engines");
 
 const app = express();
@@ -217,6 +219,36 @@ app.post("/api/import-glb", uploadGlb.single("glb"), async (req, res) => {
     if (job) jobs.setStatus(job.id, "failed", msg);
     return res.status(400).json({ error: msg });
   }
+});
+
+// Model Manager: catalog from presets + on-demand Hugging Face downloads.
+app.get("/api/models", (_req, res) => {
+  return res.json({ models: modelCatalog.list(), root: modelCatalog.PLAYGROUND_MODELS });
+});
+
+app.get("/api/models/:id/status", (req, res) => {
+  const s = downloads.get(req.params.id);
+  if (!s) return res.status(404).json({ error: "download not found" });
+  return res.json(s);
+});
+
+app.post("/api/models/download", (req, res) => {
+  const id = req.body && req.body.id;
+  const m = id ? modelCatalog.get(id) : undefined;
+  if (!m) return res.status(404).json({ error: "unknown model id" });
+  if (m.installed) return res.status(200).json({ id: m.id, status: "done", alreadyInstalled: true });
+
+  fs.mkdirSync(path.dirname(m.localPath), { recursive: true });
+  downloads.start(m.id);
+  const child = spawn(process.env.PYTHON || "python", [
+    path.join(ROOT, "worker", "download_model.py"),
+    "--repo-id", m.repoId, "--filename", m.filename, "--out", m.localPath,
+  ], { cwd: ROOT, windowsHide: true });
+  child.stdout.on("data", (d) => downloads.log(m.id, String(d)));
+  child.stderr.on("data", (d) => downloads.log(m.id, String(d)));
+  child.on("error", (e) => { downloads.log(m.id, String(e)); downloads.done(m.id, false); });
+  child.on("close", (code) => downloads.done(m.id, code === 0 && fs.existsSync(m.localPath)));
+  return res.status(202).json({ id: m.id, status: "running", path: m.localPath });
 });
 
 app.get("/api/jobs/:id", (req, res) => {

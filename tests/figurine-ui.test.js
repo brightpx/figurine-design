@@ -52,6 +52,8 @@ async function main() {
     "progress must derive its start time from the job when restarted");
   assert.ok(html.includes('id="glbFile"') && html.includes('id="importGlbBtn"') &&
     html.includes("/api/import-glb"), "UI must have a GLB import button wired to the endpoint");
+  assert.ok(html.includes('id="modelList"') && html.includes("/api/models/download"),
+    "UI must expose the on-demand model manager");
 
   // Height default 10.
   assert.ok(html.includes('value="10"'), "heightCm must default to 10");

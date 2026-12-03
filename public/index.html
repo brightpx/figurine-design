@@ -79,6 +79,16 @@
   <button type="button" class="primary" id="importGlbBtn">นำเข้า GLB → STL</button>
 </div>
 
+<div class="panel" id="modelPanel">
+  <h2>Model Manager — โหลดโมเดลเพิ่มได้</h2>
+  <p class="note">รายการมาจาก preset ของ AI Playground กดโหลดเพื่อติดตั้งโมเดลที่ยังไม่มีในเครื่อง</p>
+  <div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap">
+    <input type="search" id="modelSearch" placeholder="ค้นหาเช่น FLUX.2 / Hunyuan / ESRGAN" style="flex:1;min-width:12rem;padding:0.4rem 0.6rem;border:1px solid var(--line);border-radius:6px">
+    <button type="button" id="refreshModelsBtn">รีเฟรชรายการ</button>
+  </div>
+  <div id="modelList" style="margin-top:0.8rem"></div>
+</div>
+
 <div class="panel" id="tuningPanel">
   <h2>ตั้งค่าโมเดล ( ปรับก่อนกดเริ่ม )</h2>
   <div class="slider-row"><span class="name">Number of Chunks</span><input type="range" name="numChunks" min="1000" max="20000" step="500" value="8000" id="chunksRange"><output id="chunksOut">8000</output></div>
@@ -341,6 +351,81 @@ const progressLabel = document.getElementById("progressLabel");
 let jobId = null;
 let timer = null;
 let jobStart = 0;
+
+const modelListEl = document.getElementById("modelList");
+const modelSearchEl = document.getElementById("modelSearch");
+
+function renderModels(models) {
+  const q = (modelSearchEl.value || "").trim().toLowerCase();
+  modelListEl.replaceChildren();
+  const shown = models.filter((m) => !q || m.name.toLowerCase().includes(q) || m.type.toLowerCase().includes(q));
+  for (const m of shown) {
+    const row = document.createElement("div");
+    row.className = "slider-row";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.style.width = "22rem";
+    name.style.whiteSpace = "normal";
+    name.textContent = `${m.type}: ${m.name.split("/").pop()}`;
+    name.title = m.name;
+    const state = document.createElement("span");
+    state.style.flex = "1";
+    state.textContent = m.installed ? `ติดตั้งแล้ว (${m.sizeMB} MB)` : "ยังไม่มีในเครื่อง";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.modelId = m.id;
+    btn.textContent = m.installed ? "✓ พร้อมใช้" : "โหลดโมเดล";
+    btn.disabled = m.installed;
+    btn.className = m.installed ? "" : "primary";
+    btn.addEventListener("click", () => startModelDownload(m.id, btn, state));
+    row.append(name, state, btn);
+    modelListEl.append(row);
+  }
+}
+
+async function loadModels() {
+  try {
+    const res = await fetch("/api/models");
+    const data = await res.json();
+    renderModels(data.models || []);
+  } catch {
+    modelListEl.textContent = "โหลดรายการโมเดลไม่สำเร็จ";
+  }
+}
+
+async function startModelDownload(id, btn, state) {
+  btn.disabled = true;
+  state.textContent = "กำลังโหลด...";
+  try {
+    const res = await fetch("/api/models/download", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    const body = await res.json();
+    if (!res.ok && !body.alreadyInstalled) throw new Error(body.error || res.status);
+    const poll = setInterval(async () => {
+      try {
+        const r = await fetch(`/api/models/${encodeURIComponent(id)}/status`);
+        const s = await r.json();
+        const last = (s.log || []).slice(-1)[0] || "";
+        state.textContent = `${s.status}${last ? " — " + last.slice(0, 80) : ""}`;
+        if (s.status === "done" || s.status === "failed") {
+          clearInterval(poll);
+          btn.textContent = s.status === "done" ? "✓ ติดตั้งแล้ว" : "ลองใหม่";
+          btn.disabled = s.status === "done";
+          if (s.status === "done") loadModels();
+        }
+      } catch { /* retry next tick */ }
+    }, 1500);
+  } catch (err) {
+    state.textContent = "โหลดไม่สำเร็จ: " + (err.message || err);
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("refreshModelsBtn").addEventListener("click", loadModels);
+modelSearchEl.addEventListener("input", () => loadModels());
+loadModels();
 
 async function resumeJob() {
   const saved = localStorage.getItem("figurineJobId");
