@@ -1,0 +1,116 @@
+"use strict";
+
+// Serial worker runner: takes one queued job, spawns the right Python
+// engine, and updates status. No concurrency — one job at a time.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const ROOT = __dirname;
+const PLAYGROUND_PYTHON =
+  process.env.PLAYGROUND_PYTHON ||
+  "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI\\.venv\\Scripts\\python.exe";
+const HY3D_MODEL =
+  process.env.HY3D_MODEL || path.join(ROOT, "data", "models", "Hunyuan3D-2");
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data");
+
+function python() {
+  return process.env.PYTHON || "python";
+}
+
+function photoFor(job) {
+  return job.facePath || job.fullBodyPath;
+}
+
+function commandFor(job) {
+  if (!job) throw new Error("job required");
+  const out = path.join(DATA_DIR, job.id, "model.stl");
+  const input = path.join(DATA_DIR, job.id);
+  const photo = photoFor(job);
+  const h = String(job.heightCm || 10);
+  const engine = job.engine || "mock";
+
+  if (engine === "mock") {
+    return {
+      cmd: python(),
+      args: [path.join(ROOT, "worker", "make_figurine.py"), "--mock", "--height", h,
+             "--input", input, "--out", out],
+      out,
+    };
+  }
+  if (engine === "cpu-free") {
+    return {
+      cmd: python(),
+      args: [path.join(ROOT, "worker", "make_figurine.py"), "--engine", "cpu-free",
+             "--photo", photo, "--height", h, "--input", input, "--out", out],
+      out,
+    };
+  }
+  if (engine === "hunyuan-xpu") {
+    return {
+      cmd: PLAYGROUND_PYTHON,
+      args: [path.join(ROOT, "worker", "hunyuan_spike.py"),
+             "--input", photo, "--height", h,
+             "--steps", String(job.steps || 20),
+             "--octree", String(job.octree || 256),
+             "--cfg", String(job.cfg || 8),
+             "--chunks", String(job.numChunks || 8000),
+             "--voxel", job.voxelAlgo || "surface net",
+             "--xpu", "--model-path", HY3D_MODEL, "--out", out],
+      out,
+      timeoutMs: 45 * 60 * 1000,
+    };
+  }
+  if (engine === "online") {
+    if (job.consentOnline !== true) throw new Error("consent required for online engine");
+    return {
+      cmd: python(),
+      args: [path.join(ROOT, "worker", "tripo_online.py"),
+             "--input", photo, "--height", h, "--out", out],
+      out,
+    };
+  }
+  throw new Error(`unknown engine: ${engine}`);
+}
+
+function runNextJob({ jobs, spawn = spawnSync } = {}) {
+  if (!jobs || typeof jobs.nextQueued !== "function") throw new Error("jobs required");
+  const job = jobs.nextQueued();
+  if (!job) return null;
+
+  jobs.setStatus(job.id, "running", "runner started");
+  try {
+    const { cmd, args, out, timeoutMs } = commandFor(job);
+    const result = spawn(cmd, args, {
+      encoding: "utf8",
+      timeout: timeoutMs || 20 * 60 * 1000,
+      windowsHide: true,
+      cwd: ROOT,
+    });
+    const text = `${result.stdout || ""}\n${result.stderr || ""}`.trim();
+    if (result.status === 0 && fs.existsSync(out)) {
+      jobs.setStatus(job.id, "done", text.slice(-800) || "runner finished");
+    } else {
+      jobs.setStatus(job.id, "failed", (text || `exit ${result.status}`).slice(-800));
+    }
+  } catch (err) {
+    jobs.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
+  }
+  return jobs.getJob(job.id);
+}
+
+function startRunner({ jobs, intervalMs = 2000 } = {}) {
+  const j = jobs || require("./jobs");
+  let busy = false;
+  const tick = () => {
+    if (busy) return;
+    busy = true;
+    try { runNextJob({ jobs: j }); } finally { busy = false; }
+  };
+  const id = setInterval(tick, intervalMs);
+  tick();
+  return id;
+}
+
+module.exports = { commandFor, runNextJob, startRunner };

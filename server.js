@@ -9,6 +9,7 @@ const crypto = require("node:crypto");
 const multer = require("multer");
 
 const jobs = require("./jobs");
+const { startRunner } = require("./runner");
 const { select_engine } = require("./worker/engines");
 
 const app = express();
@@ -219,6 +220,7 @@ function start(port = PORT) {
 
 if (require.main === module) {
   start();
+  startRunner({ jobs });
 }
 
-module.exports = { app, start };
+module.exports = { app, start, startRunner };

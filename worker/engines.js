@@ -12,7 +12,7 @@
 //               so no consent needed.
 // - "online":   paid/remote engine placeholder. Requires consent.
 
-const ENGINES = ["mock", "cpu-free", "online"];
+const ENGINES = ["mock", "cpu-free", "hunyuan-xpu", "online"];
 
 // Free CPU backend note: weights are fetched once, each job times out.
 const CPU_FREE_BACKENDS = ["TripoSR", "Stable Fast 3D (SF3D)"];
@@ -25,6 +25,7 @@ function normalizeEngine(name) {
   const n = String(name).trim().toLowerCase();
   if (n === "mock") return "mock";
   if (n === "cpu-free" || n === "cpufree" || n === "cpu_free" || n === "free") return "cpu-free";
+  if (n === "hunyuan-xpu" || n === "hunyuan" || n === "hy3d" || n === "hy3d-xpu") return "hunyuan-xpu";
   // TripoSR / Stable Fast 3D family aliases all mean the local cpu-free stub.
   if (
     n === "tripo" ||
@@ -70,6 +71,7 @@ function select_engine(options) {
     return "online";
   }
   if (wanted === "cpu-free") return "cpu-free";
+  if (wanted === "hunyuan-xpu") return "hunyuan-xpu";
   if (wanted === "mock") return "mock";
   throw new Error(`unknown engine: ${engine}`);
 }
@@ -77,6 +79,7 @@ function select_engine(options) {
 function describeEngine(name) {
   const n = normalizeEngine(name);
   if (n === "online") return "online (remote, needs per-job consent)";
+  if (n === "hunyuan-xpu") return "hunyuan-xpu (Intel Arc, local, 20-45min)";
   if (n === "cpu-free") {
     return `cpu-free (${CPU_FREE_BACKENDS.join(" / ")}, weights once, timeout 20min)`;
   }

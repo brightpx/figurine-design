@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
-const { normalizeEngine } = require("./worker/engines");
+const { normalizeEngine, ENGINES } = require("./worker/engines");
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const RUN_TIMEOUT_MS = Number(process.env.JOB_TIMEOUT_MS || 20 * 60 * 1000);
@@ -19,6 +19,14 @@ const MAX_HEIGHT_CM = 30;
 // Allowlist กัน path traversal: job id ต้องเป็น UUID (hex + ขีด) เท่านั้น
 // ใช้ก่อนแตะ fs ทุกครั้ง (jobPath / getJob / removeJob / setStatus / setFiles)
 const ID_RE = /^[0-9a-f-]{8,36}$/i;
+
+function jobDir(id) {
+  return path.join(dataDir(), id);
+}
+
+function jobStlPath(id) {
+  return path.join(jobDir(id), "model.stl");
+}
 
 function isValidId(id) {
   return typeof id === "string" && ID_RE.test(id);
@@ -93,7 +101,7 @@ function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, con
     throw new Error(`heightCm must be between ${MIN_HEIGHT_CM} and ${MAX_HEIGHT_CM}`);
   }
   const normalizedEngine = normalizeEngine(engine);
-  if (!["mock", "cpu-free", "online"].includes(normalizedEngine)) {
+  if (!ENGINES.includes(normalizedEngine)) {
     throw new Error(`unknown engine: ${engine}`);
   }
   if (normalizedEngine === "online" && consentOnline !== true) {
@@ -212,5 +220,7 @@ module.exports = {
   nextQueued,
   setFiles,
   removeJob,
+  jobDir,
+  jobStlPath,
   RUN_TIMEOUT_MS,
 };

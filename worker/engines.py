@@ -5,7 +5,7 @@ leak photos to a remote engine without per-job consent. Default is
 local-only. No network, no heavy deps in this module.
 """
 
-ENGINES = ("mock", "cpu-free", "online")
+ENGINES = ("mock", "cpu-free", "hunyuan-xpu", "online")
 ONLINE_ENGINE = "online"
 
 # Free CPU backend note: weights are fetched once, each job times out.
@@ -28,6 +28,7 @@ _CPU_FREE_ALIASES = frozenset(
         "stablefast3d",
     }
 )
+_HY3D_ALIASES = frozenset({"hunyuan-xpu", "hunyuan", "hy3d", "hy3d-xpu"})
 _ONLINE_ALIASES = frozenset({"online", "cloud", "paid"})
 
 
@@ -40,6 +41,8 @@ def normalize_engine(name=None):
         return "mock"
     if n in _CPU_FREE_ALIASES:
         return "cpu-free"
+    if n in _HY3D_ALIASES:
+        return "hunyuan-xpu"
     if n in _ONLINE_ALIASES:
         return "online"
     return n
@@ -81,6 +84,8 @@ def select_engine(
         return "online"
     if wanted == "cpu-free":
         return "cpu-free"
+    if wanted == "hunyuan-xpu":
+        return "hunyuan-xpu"
     if wanted == "mock":
         return "mock"
     raise ValueError("unknown engine: %s" % (raw,))
@@ -92,4 +97,6 @@ def describe_engine(name=None):
         return "online (remote, needs per-job consent)"
     if n == "cpu-free":
         return "cpu-free (%s, weights once, timeout 20min)" % " / ".join(CPU_FREE_BACKENDS)
+    if n == "hunyuan-xpu":
+        return "hunyuan-xpu (Intel Arc, local, 20-45min)"
     return "mock (local placeholder)"

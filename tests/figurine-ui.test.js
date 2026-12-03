@@ -57,6 +57,7 @@ async function main() {
   assert.ok(html.includes("mock"), "engine picker must offer mock");
   assert.ok(html.includes("cpu-free"), "engine picker must offer cpu-free");
   assert.ok(html.includes("online"), "engine picker must offer online");
+  assert.ok(html.includes("hunyuan-xpu"), "engine picker must offer hunyuan-xpu");
 
   // Viewer container + Three.js CDN + offline fallback text.
   assert.ok(html.includes("viewer"), "html must contain viewer element");
