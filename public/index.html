@@ -25,7 +25,7 @@
 <p class="note">หมายเหตุ: งานจะค้างสถานะ queued จนกว่าจะรัน worker เอง: <code>python worker/make_figurine.py --mock</code> (ยังไม่มี auto-runner — ดู worker/README.md)</p>
 
 <form id="jobForm">
-  <label>รูปเต็มตัว (บังคับ เห็นทั้งตัว 1 รูป) <input type="file" name="fullBody" accept="image/*" required></label>
+  <label>รูปเต็มตัว (บังคับ เห็นทั้งตัว 1 รูป) <input type="file" name="fullBody" accept="image/*"></label>
   <label>รูปหน้าตรงชัด (แนะนำ ช่วยให้หน้าเหมือน) <input type="file" name="face" accept="image/*"></label>
   <label>รูปมุมอื่น (ถ้ามี 2–4 รูป รวมสูงสุด 4 รูป) <input type="file" name="extra" accept="image/*" multiple></label>
   <label>ความสูงฟิกเกอร์ (cm, 5–30) <input type="number" name="heightCm" value="10" min="5" max="30"></label>
@@ -211,13 +211,24 @@ function resetAll() {
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
+  const fullBodyInput = form.querySelector('input[name="fullBody"]');
+  if (!fullBodyInput || !fullBodyInput.files || fullBodyInput.files.length === 0) {
+    statusBox.textContent = "กรุณาเลือกรูปเต็มตัวก่อนกดเริ่ม (ช่องแรก บังคับ)";
+    return;
+  }
   const data = new FormData(form);
   if (data.get("engine") === "online" && !form.querySelector('input[name="consentOnline"]').checked) {
     statusBox.textContent = "ถ้าเลือก engine online ต้องติ๊กยินยอมเฉพาะงานนี้ก่อน (ไม่งั้นรูปจะถูกส่งออกโดยไม่ได้รับอนุญาต)";
     return;
   }
   statusBox.textContent = "กำลังส่งรูป...";
-  const res = await fetch("/api/jobs", { method: "POST", body: data });
+  let res;
+  try {
+    res = await fetch("/api/jobs", { method: "POST", body: data });
+  } catch (err) {
+    statusBox.textContent = "ต่อเซิร์ฟเวอร์ไม่ได้ (เซิร์ฟเวอร์อาจยังไม่รัน) ลองใหม่นะ";
+    return;
+  }
   const job = await res.json();
   if (!res.ok) { statusBox.textContent = "ส่งไม่สำเร็จ: " + (job.error || res.status); return; }
   jobId = job.id;
