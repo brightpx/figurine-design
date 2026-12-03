@@ -123,6 +123,11 @@ app.post("/api/jobs", uploadFields, (req, res) => {
       heightCm,
       consentOnline,
       engine,
+      numChunks: req.body.numChunks || 8000,
+      octree: req.body.octree || 256,
+      steps: req.body.steps || 20,
+      cfg: req.body.cfg || 8,
+      voxelAlgo: req.body.voxelAlgo || "surface net",
     });
 
     // ย้ายไฟล์เข้า data/<jobId>/

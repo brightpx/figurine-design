@@ -5,24 +5,53 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ทำฟิกเกอร์จากรูปเก่า</title>
 <style>
-  body { font-family: system-ui, "Segoe UI", Tahoma, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; line-height: 1.7; }
-  label { display: block; margin-top: 1rem; font-weight: bold; }
-  input[type="number"] { width: 6rem; }
-  select { margin-top: 0.25rem; }
-  button { margin-top: 1rem; padding: 0.5rem 1.2rem; cursor: pointer; }
-  #status { margin-top: 1.5rem; padding: 1rem; border: 1px solid #ccc; border-radius: 8px; white-space: pre-wrap; }
-  #viewer { margin-top: 1rem; width: 100%; height: 360px; border: 1px solid #ccc; border-radius: 8px; background: #f7f7f7; }
+  :root { --accent: #0a84ff; --ink: #1b2b3a; --line: #d8dee5; --muted: #6b7785; --soft: #f4f6f9; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, "Segoe UI", Tahoma, sans-serif; margin: 0; color: var(--ink); background: #fff; line-height: 1.6; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.5rem; border-bottom: 1px solid var(--line); font-size: 1.1rem; }
+  .brand b { font-size: 1.3rem; letter-spacing: 0.02em; }
+  .brand .accent { color: var(--accent); }
+  .brand .studio { color: var(--muted); font-size: 0.9rem; margin-left: 0.4rem; }
+  .brand .from { color: var(--muted); font-size: 0.75rem; margin-left: 0.8rem; }
+  .wrap { max-width: 900px; margin: 2.5rem auto; padding: 0 1.5rem; }
+  h1 { text-align: center; font-size: 1.9rem; margin-bottom: 0.4rem; }
+  .note { color: var(--muted); font-size: 0.9rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; font-size: 0.9rem; }
+  input[type="number"] { width: 6rem; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; }
+  input[type="file"] { margin-top: 0.3rem; font-size: 0.85rem; }
+  select { margin-top: 0.3rem; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  button, .load-btn { margin-top: 1rem; padding: 0.55rem 1.3rem; border-radius: 8px; border: none; cursor: pointer; font-weight: 600; }
+  button.primary, .load-btn { background: var(--accent); color: #fff; }
+  button.ghost { background: var(--soft); color: var(--ink); border: 1px solid var(--line); }
+  #status { margin-top: 1.5rem; padding: 1rem; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; background: var(--soft); }
+  #viewer { margin-top: 1rem; width: 100%; height: 360px; border: 1px solid var(--line); border-radius: 8px; background: #fafbfc; }
   #viewer canvas { width: 100%; height: 100%; display: block; }
-  .note { color: #555; font-size: 0.9rem; }
-  .hint { color: #555; font-size: 0.9rem; margin-top: 0.5rem; }
+  .hint { color: var(--muted); font-size: 0.85rem; margin-top: 0.5rem; }
   .actions a, .actions button { margin-right: 0.5rem; }
-</style>
+  .slider-row { display: flex; align-items: center; gap: 1rem; margin-top: 0.5rem; font-weight: 500; font-size: 0.9rem; }
+  .slider-row .name { width: 12rem; flex: none; }
+  .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .slider-row output { width: 4rem; text-align: right; font-variant-numeric: tabular-nums; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 1.2rem; margin-top: 1.4rem; }
+  .panel h2 { margin: 0 0 0.5rem; font-size: 1.05rem; }
+  .footer { display: flex; justify-content: space-between; padding: 1.2rem 1.5rem; color: var(--muted); font-size: 0.78rem; border-top: 1px solid var(--line); }
+  .footer a { color: var(--muted); }
+  .viewer-controls { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; }
+  .viewer-controls button { margin: 0; padding: 0.35rem 0.8rem; font-size: 0.85rem; background: var(--soft); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+  .viewer-controls button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .progress-wrap { margin-top: 0.8rem; display: flex; align-items: center; gap: 0.8rem; font-size: 0.9rem; color: var(--muted); }
+  progress { accent-color: var(--accent); width: 220px; }
+</style></style>
 </head>
 <body>
-<h1>ทำฟิกเกอร์จากรูปเก่า</h1>
-<p class="note">ประมวลผล local เป็นหลัก รูปจะไม่ถูกส่งออกนอกเครื่อง ยกเว้นคุณจะติ๊กยินยอมให้ใช้เครื่อง online เป็นงานๆ ไป</p>
-
-<p class="note">หมายเหตุ: งานจะค้างสถานะ queued จนกว่าจะรัน worker เอง: <code>python worker/make_figurine.py --mock</code> (ยังไม่มี auto-runner — ดู worker/README.md)</p>
+<div class="topbar">
+  <div class="brand"><span class="accent">AI</span> <b>PLAYGROUND</b> <span class="studio">studio</span><span class="from">from Intel® — ฟิกเกอร์ 3D</span></div>
+  <div>⚙ &nbsp; ?</div>
+</div>
+<div class="wrap">
+<h1>Let's Generate</h1>
+<p class="note" style="text-align:center">ประมวลผล local เป็นหลัก รูปจะไม่ถูกส่งออกนอกเครื่อง เว้นแต่คุณติ๊กยินยอม online เป็นงานๆ ไป</p>
+<p class="note" style="text-align:center">หมายเหตุ: งานจะค้างสถานะ queued จนกว่าจะรัน worker เอง (ยังไม่มี auto-runner — ดู worker/README.md)</p>
 
 <form id="jobForm">
   <label>รูปเต็มตัว (บังคับ เห็นทั้งตัว 1 รูป) <input type="file" name="fullBody" accept="image/*"></label>
@@ -38,11 +67,20 @@
   </label>
   <label><input type="checkbox" name="consentOnline"> ยินยอมให้ส่งรูปไปประมวลผล online เฉพาะงานนี้เท่านั้น (ถ้าไม่ติ๊ก จะทำในเครื่องเท่านั้น)</label>
   <p class="note">ความยินยอมมีผลเป็นงานๆ ไป: งานนี้ติ๊ก = ส่งได้เฉพาะงานนี้ งานหน้าต้องติ๊กใหม่</p>
-  <button type="submit">เริ่มทำฟิกเกอร์</button>
+  <button type="submit" class="primary">เริ่มทำฟิกเกอร์ →</button>
 </form>
 
+<div class="panel" id="tuningPanel">
+  <h2>ตั้งค่าโมเดล ( ปรับก่อนกดเริ่ม )</h2>
+  <div class="slider-row"><span class="name">Number of Chunks</span><input type="range" name="numChunks" min="1000" max="20000" step="500" value="8000" id="chunksRange"><output id="chunksOut">8000</output></div>
+  <div class="slider-row"><span class="name">Octree Resolution</span><input type="range" name="octree" min="128" max="512" step="32" value="256" id="octreeRange"><output id="octreeOut">256</output></div>
+  <div class="slider-row"><span class="name">Steps</span><input type="range" name="steps" min="5" max="50" step="1" value="20" id="stepsRange"><output id="stepsOut">20</output></div>
+  <div class="slider-row"><span class="name">CFG Scale</span><input type="range" name="cfg" min="1" max="15" step="0.5" value="8" id="cfgRange"><output id="cfgOut">8</output></div>
+  <div class="slider-row"><span class="name">Voxel Algorithm</span><select name="voxelAlgo" id="voxelSel"><option value="surface net" selected>surface net</option><option value="basic">basic</option></select></div>
+</div>
+
 <div id="status">ยังไม่มีงาน — เลือกรูปแล้วกดเริ่มได้เลย</div>
-<div id="progressWrap" hidden>
+<div id="progressWrap" class="progress-wrap" hidden>
   <progress id="uploadBar" value="0" max="100"></progress>
   <span id="progressLabel"></span>
 </div>
@@ -55,8 +93,21 @@
 
 <h2>พรีวิว 3D</h2>
 <div id="viewer" aria-label="viewer"></div>
+<div class="viewer-controls">
+  <button type="button" data-view="left">↶ หมุนซ้าย</button>
+  <button type="button" data-view="right">หมุนขวา ↷</button>
+  <button type="button" data-view="up">↑ เงย</button>
+  <button type="button" data-view="down">↓ ก้ม</button>
+  <button type="button" data-view="zoomin">+ ซูมเข้า</button>
+  <button type="button" data-view="zoomout">− ซูมออก</button>
+  <button type="button" data-view="reset">⟲ รีเซ็ตมุม</button>
+  <button type="button" data-view="spin">↻ หมุนอัตโนมัติ</button>
+  <button type="button" data-view="wireframe">▦ โครงลวด</button>
+</div>
 <p class="hint">ลากเพื่อหมุน ใช้ล้อเมาส์หรือนิ้วเพื่อซูม (zoom) — ซูมดูใบหน้า (face) ใกล้ๆ ก่อนโหลดไฟล์ได้</p>
-<p id="viewerFallback" class="note" hidden>ยังแสดงพรีวิว 3D ไม่ได้ — ถ้าอุปกรณ์ offline หรือโหลด Three.js จาก CDN ไม่สำเร็จ จะเห็นข้อความนี้แทน แต่ยังกด Download STL ได้ตามปกติ</p>
+<p id="viewerFallback" class="note" hidden>ยังแสดงพรีวิว 3D ไม่ได้ — ถ้าอุปกรณ์ offline หรือโหลด Three.js จาก CDN ไม่สำเร็จจะเห็นข้อความนี้แทน แต่ยังกด Download STL ได้ตามปกติ</p>
+</div>
+<div class="footer"><span>FIGURINE STUDIO · ประมวลผล local-first พร้อมพิมพ์ 3D</span><span>ทำจากรูปเก่าเพื่อตั้งโชว์ค่ะ</span></div>
 
 <script type="importmap">
 { "imports": {
@@ -95,9 +146,21 @@ light1.position.set(50, -50, 100);
 scene.add(light1);
 scene.add(new THREE.AmbientLight(0xffffff, 0.6));
 let currentMesh = null;
+let autoSpin = false;
+let wireframe = false;
+let homeCam = null;
+let homeTarget = null;
 
 function animate() {
   requestAnimationFrame(animate);
+  if (autoSpin && currentMesh) {
+    const t = controls.target;
+    const p = camera.position;
+    const dx = p.x - t.x, dz = p.z - t.z;
+    const a = 0.01;
+    p.x = t.x + dx * Math.cos(a) - dz * Math.sin(a);
+    p.z = t.z + dx * Math.sin(a) + dz * Math.cos(a);
+  }
   controls.update();
   renderer.render(scene, camera);
 }
@@ -110,11 +173,54 @@ async function loadModel(url) {
   });
 }
 
+function orbit(dx, dy) {
+  const t = controls.target;
+  const p = camera.position;
+  const sph = new THREE.Spherical().setFromVector3(p.clone().sub(t));
+  sph.theta += dx;
+  sph.phi = Math.min(Math.PI - 0.05, Math.max(0.05, sph.phi + dy));
+  p.copy(t).add(new THREE.Vector3().setFromSpherical(sph));
+  controls.update();
+}
+
+function zoom(factor) {
+  const t = controls.target;
+  const p = camera.position;
+  const v = p.clone().sub(t).multiplyScalar(factor);
+  p.copy(t).add(v);
+  controls.update();
+}
+
+document.querySelectorAll(".viewer-controls button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const a = btn.dataset.view;
+    if (a === "left") orbit(-0.25, 0);
+    else if (a === "right") orbit(0.25, 0);
+    else if (a === "up") orbit(0, -0.2);
+    else if (a === "down") orbit(0, 0.2);
+    else if (a === "zoomin") zoom(0.8);
+    else if (a === "zoomout") zoom(1.25);
+    else if (a === "reset" && homeCam) {
+      camera.position.copy(homeCam);
+      controls.target.copy(homeTarget);
+      controls.update();
+    } else if (a === "spin") {
+      autoSpin = !autoSpin;
+      btn.classList.toggle("active", autoSpin);
+    } else if (a === "wireframe" && currentMesh) {
+      wireframe = !wireframe;
+      currentMesh.material.wireframe = wireframe;
+      btn.classList.toggle("active", wireframe);
+    }
+  });
+});
+
 window.__loadViewerModel = async function (url) {
   try {
     const geometry = await loadModel(url);
     geometry.center();
     const material = new THREE.MeshStandardMaterial({ color: 0xcccccc });
+    material.wireframe = wireframe;
     const mesh = new THREE.Mesh(geometry, material);
     if (currentMesh) {
       scene.remove(currentMesh);
@@ -127,6 +233,9 @@ window.__loadViewerModel = async function (url) {
     const center = box.getCenter(new THREE.Vector3());
     controls.target.copy(center);
     camera.position.set(center.x, center.y - size, center.z + size * 0.6);
+    homeCam = camera.position.clone();
+    homeTarget = center.clone();
+    controls.update();
   } catch (err) {
     const fb = document.getElementById("viewerFallback");
     if (fb) {
@@ -147,6 +256,14 @@ window.addEventListener("resize", () => {
 <script>
 const form = document.getElementById("jobForm");
 const statusBox = document.getElementById("status");
+
+// mirror slider values into their readouts
+for (const [rangeId, outId] of [["chunksRange","chunksOut"],["octreeRange","octreeOut"],["stepsRange","stepsOut"],["cfgRange","cfgOut"]]) {
+  const r = document.getElementById(rangeId), o = document.getElementById(outId);
+  const sync = () => { o.textContent = r.value; };
+  r.addEventListener("input", sync);
+  sync();
+}
 const deleteBtn = document.getElementById("deleteBtn");
 const retryBtn = document.getElementById("retryBtn");
 const downloadBtn = document.getElementById("downloadBtn");
@@ -185,6 +302,8 @@ function show(job) {
     "สถานะ: " + job.status + " (queued = รอคิว, running = กำลังทำ, done = เสร็จ, failed = ล้มเหลว)",
     "ความสูง: " + job.heightCm + " cm",
     "engine: " + (job.engine || "mock") + (job.consentOnline ? " (ยินยอม online งานนี้)" : " (ทำในเครื่อง)"),
+    "ตั้งค่า: chunks=" + (job.numChunks || "-") + " octree=" + (job.octree || "-") +
+      " steps=" + (job.steps || "-") + " cfg=" + (job.cfg || "-") + " voxel=" + (job.voxelAlgo || "-"),
   ];
   if (job.status === "done") lines.push("เสร็จแล้ว — ดูพรีวิว 3D ด้านล่าง แล้วกด Download STL ได้เลย");
   if (job.status === "failed") lines.push("งานล้มเหลว — ดู log แล้วกดทำใหม่ได้");
@@ -250,6 +369,10 @@ form.addEventListener("submit", async (e) => {
     return;
   }
   const data = new FormData(form);
+  for (const key of ["numChunks", "octree", "steps", "cfg", "voxelAlgo"]) {
+    const el = document.getElementById(key + "Range") || document.getElementById("voxelSel");
+    if (el) data.set(key, el.value);
+  }
   if (data.get("engine") === "online" && !form.querySelector('input[name="consentOnline"]').checked) {
     statusBox.textContent = "ถ้าเลือก engine online ต้องติ๊กยินยอมเฉพาะงานนี้ก่อน (ไม่งั้นรูปจะถูกส่งออกโดยไม่ได้รับอนุญาต)";
     return;

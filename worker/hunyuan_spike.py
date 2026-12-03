@@ -29,6 +29,12 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--steps", type=int, default=12)
     ap.add_argument("--octree", type=int, default=256)
+    ap.add_argument("--xpu", action="store_true", help="use Intel Arc via Playground's torch+xpu")
+    ap.add_argument("--chunks", type=int, default=8000)
+    ap.add_argument("--cfg", type=float, default=8.0)
+    ap.add_argument("--voxel", default="surface net", choices=["surface net", "basic"])
+    ap.add_argument("--model-path", default=None,
+                    help="override model path (Playground ComfyUI checkpoint dir)")
     args = ap.parse_args()
 
     from clean_mesh import make_print_ready
@@ -36,8 +42,27 @@ def main():
     from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
 
     t0 = time.time()
-    print("loading Hunyuan3D-2 DiT (cpu)...", flush=True)
-    pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained("tencent/Hunyuan3D-2")
+    if args.xpu:
+        import torch
+
+        assert torch.xpu.is_available(), "torch+xpu (Playground venv) required for --xpu"
+        dev = "xpu"
+    else:
+        dev = "cpu"
+    model_path = args.model_path or "tencent/Hunyuan3D-2"
+    weight_file = (r"C:\Users\Public\AI Playground\resources\models\ComfyUI"
+                   r"\checkpoints\tencent---Hunyuan3D-2\hunyuan3d-dit-v2-0\model.fp16.safetensors")
+    print(f"loading Hunyuan3D-2 DiT ({dev}) from {model_path}...", flush=True)
+    pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(model_path)
+    if args.xpu:
+        import os
+        from safetensors.torch import load_file
+
+        if os.path.isfile(weight_file):
+            sd = load_file(weight_file)
+            pipe.model.load_state_dict(sd, strict=False)
+            print("loaded Playground fp16 weights", flush=True)
+        pipe.to(dev)
     print("model loaded in %.1fs" % (time.time() - t0), flush=True)
 
     image = Image.open(args.input).convert("RGB")
@@ -47,8 +72,13 @@ def main():
 
     print(f"generating (steps={args.steps}, octree={args.octree})...", flush=True)
     with torch.no_grad():
-        meshes = pipe(image=image, num_inference_steps=args.steps,
-                      octree_resolution=args.octree)[0]
+        kwargs = dict(image=image, num_inference_steps=args.steps,
+                      octree_resolution=args.octree, num_chunks=args.chunks,
+                      guidance_scale=args.cfg,
+                      mc_algo="mc" if args.voxel == "surface net" else "dmc")
+        if args.xpu:
+            kwargs["generator"] = torch.Generator(device="xpu")
+        meshes = pipe(**kwargs)[0]
     mesh = meshes[0] if isinstance(meshes, list) else meshes
     print("raw mesh: faces=%d watertight=%s bounds=%s"
           % (len(mesh.faces), mesh.is_watertight, mesh.bounds.tolist()), flush=True)
