@@ -10,6 +10,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const http = require("node:http");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
@@ -101,12 +102,63 @@ async function main() {
     assert.ok(stl.includes("solid mock"), "model body must be the STL file");
 
     res = await fetch(`${base}/api/jobs/does-not-exist/model`);
+    assert.ok(res.status === 400 || res.status === 404, `expected 400/404 for malformed job id, got ${res.status}`);
+
+    res = await fetch(`${base}/api/jobs/123e4567-e89b-12d3-a456-426614174000/model`);
     assert.equal(res.status, 404, `expected 404 for unknown job model, got ${res.status}`);
 
     res = await fetch(`${base}/api/jobs/${job.id}`, { method: "DELETE" });
     assert.equal(res.status, 200, `expected 200 deleting job, got ${res.status}`);
     res = await fetch(`${base}/api/jobs/${job.id}/model`);
     assert.equal(res.status, 404, `expected 404 for model of deleted job, got ${res.status}`);
+
+    // I2 pin: traversal / non-allowlist ids rejected before fs use (400/404, never 200/500).
+    // Raw http.request (not fetch) so ".." is sent as-is without client URL normalization.
+    async function rawStatus(method, rawPath) {
+      return new Promise((resolve, reject) => {
+        const req = http.request({ host: "127.0.0.1", port, path: rawPath, method }, (r) => {
+          r.resume();
+          r.on("end", () => resolve(r.statusCode));
+        });
+        req.on("error", reject);
+        req.end();
+      });
+    }
+    for (const evil of ["..", "%2e%2e", "..evil", "not-a-uuid!!"]) {
+      const code = await rawStatus("DELETE", `/api/jobs/${evil}`);
+      assert.ok(code === 400 || code === 404, `expected 400/404 for DELETE evil id ${evil}, got ${code}`);
+    }
+    for (const rawPath of ["/api/jobs/..", "/api/jobs/..evil", "/api/jobs/..evil/model", "/api/jobs/%2e%2e/model"]) {
+      const code = await rawStatus("GET", rawPath);
+      assert.ok(code === 400 || code === 404, `expected 400/404 for GET ${rawPath}, got ${code}`);
+    }
+    // jobs.js defense-in-depth: invalid ids throw / return undefined before fs use.
+    const jobsMod = require("../jobs");
+    assert.throws(() => jobsMod.removeJob(".."), /invalid id/);
+    assert.equal(jobsMod.getJob("../etc/passwd"), undefined);
+    // DATA_DIR root survives traversal attempts.
+    assert.ok(fs.existsSync(tmpDir), "DATA_DIR root must survive traversal attempts");
+
+    // I3 pin: fileFilter requires ext AND mimetype (AND, not OR).
+    // .exe with spoofed image/* mimetype must be rejected.
+    async function postFile(name, type, bytes) {
+      const f = new FormData();
+      f.append("fullBody", new Blob([Buffer.from(bytes)], { type }), name);
+      const r = await fetch(`${base}/api/jobs`, { method: "POST", body: f });
+      let b = {};
+      try {
+        b = await r.json();
+      } catch {
+        b = {};
+      }
+      return { status: r.status, body: b };
+    }
+    let bad = await postFile("evil.exe", "image/jpeg", "MZ-fake-bytes");
+    assert.equal(bad.status, 400, `expected 400 for .exe with spoofed image mimetype, got ${bad.status}`);
+    bad = await postFile("notes.txt", "text/plain", "hello");
+    assert.equal(bad.status, 400, `expected 400 for non-image upload, got ${bad.status}`);
+    bad = await postFile("evil.png", "application/x-msdownload", "MZ-fake-bytes");
+    assert.equal(bad.status, 400, `expected 400 for image ext + non-image mimetype, got ${bad.status}`);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

@@ -16,6 +16,20 @@ const STATUSES = ["queued", "running", "done", "failed"];
 const MIN_HEIGHT_CM = 5;
 const MAX_HEIGHT_CM = 30;
 
+// Allowlist กัน path traversal: job id ต้องเป็น UUID (hex + ขีด) เท่านั้น
+// ใช้ก่อนแตะ fs ทุกครั้ง (jobPath / getJob / removeJob / setStatus / setFiles)
+const ID_RE = /^[0-9a-f-]{8,36}$/i;
+
+function isValidId(id) {
+  return typeof id === "string" && ID_RE.test(id);
+}
+
+function assertValidId(id) {
+  if (!isValidId(id)) {
+    throw new Error(`invalid id: ${id}`);
+  }
+}
+
 const cache = new Map();
 
 function dataDir() {
@@ -23,6 +37,7 @@ function dataDir() {
 }
 
 function jobPath(id) {
+  assertValidId(id);
   return path.join(dataDir(), id, "job.json");
 }
 
@@ -37,13 +52,17 @@ function persist(job) {
 }
 
 function loadFromDisk(id) {
+  if (!isValidId(id)) return undefined;
   const file = jobPath(id);
   if (!fs.existsSync(file)) return undefined;
   try {
     const job = JSON.parse(fs.readFileSync(file, "utf8"));
     cache.set(id, job);
     return job;
-  } catch {
+  } catch (err) {
+    // ไฟล์เสีย (JSON พัง): เก็บ log ไว้ debug แต่คงพฤติกรรมเดิมคือทำเหมือนไม่เจองาน (404)
+    // eslint-disable-next-line no-console
+    console.error(`corrupt job.json for id ${id}: ${err && err.message ? err.message : err}`);
     return undefined;
   }
 }
@@ -102,6 +121,7 @@ function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, con
 }
 
 function getJob(id) {
+  if (!isValidId(id)) return undefined;
   let job = cache.get(id) || loadFromDisk(id);
   if (!job) return undefined;
   job = applyTimeout(job);
@@ -128,6 +148,7 @@ function listJobs() {
 }
 
 function setStatus(id, status, note) {
+  assertValidId(id);
   if (!STATUSES.includes(status)) {
     throw new Error(`unknown status: ${status}`);
   }
@@ -156,6 +177,7 @@ function nextQueued() {
 
 // อัปเดต path ไฟล์หลังย้ายอัปโหลดจาก staging เข้า data/<jobId>/
 function setFiles(id, { fullBodyPath, facePath, extraPaths } = {}) {
+  assertValidId(id);
   const job = cache.get(id) || loadFromDisk(id);
   if (!job) {
     throw new Error(`job not found: ${id}`);
@@ -169,6 +191,7 @@ function setFiles(id, { fullBodyPath, facePath, extraPaths } = {}) {
 }
 
 function removeJob(id) {
+  assertValidId(id);
   cache.delete(id);
   const dir = path.join(dataDir(), id);
   if (!fs.existsSync(dir)) return false;

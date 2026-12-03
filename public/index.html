@@ -22,6 +22,8 @@
 <h1>ทำฟิกเกอร์จากรูปเก่า</h1>
 <p class="note">ประมวลผล local เป็นหลัก รูปจะไม่ถูกส่งออกนอกเครื่อง ยกเว้นคุณจะติ๊กยินยอมให้ใช้เครื่อง online เป็นงานๆ ไป</p>
 
+<p class="note">หมายเหตุ: งานจะค้างสถานะ queued จนกว่าจะรัน worker เอง: <code>python worker/make_figurine.py --mock</code> (ยังไม่มี auto-runner — ดู worker/README.md)</p>
+
 <form id="jobForm">
   <label>รูปเต็มตัว (บังคับ เห็นทั้งตัว 1 รูป) <input type="file" name="fullBody" accept="image/*" required></label>
   <label>รูปหน้าตรงชัด (แนะนำ ช่วยให้หน้าเหมือน) <input type="file" name="face" accept="image/*"></label>
@@ -52,7 +54,6 @@
 <p class="hint">ลากเพื่อหมุน ใช้ล้อเมาส์หรือนิ้วเพื่อซูม (zoom) — ซูมดูใบหน้า (face) ใกล้ๆ ก่อนโหลดไฟล์ได้</p>
 <p id="viewerFallback" class="note" hidden>ยังแสดงพรีวิว 3D ไม่ได้ — ถ้าอุปกรณ์ offline หรือโหลด Three.js จาก CDN ไม่สำเร็จ จะเห็นข้อความนี้แทน แต่ยังกด Download STL ได้ตามปกติ</p>
 
-<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
 <script type="importmap">
 { "imports": {
   "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
@@ -161,6 +162,9 @@ function show(job) {
   ];
   if (job.status === "done") lines.push("เสร็จแล้ว — ดูพรีวิว 3D ด้านล่าง แล้วกด Download STL ได้เลย");
   if (job.status === "failed") lines.push("งานล้มเหลว — ดู log แล้วกดทำใหม่ได้");
+  if (job.status === "queued") {
+    lines.push("งานอยู่ในคิว — อัปโหลดแล้วรัน python worker/make_figurine.py --mock เอง (ยังไม่มี auto-runner)");
+  }
   lines.push("", (job.log || []).join("\n"));
   statusBox.textContent = lines.join("\n");
   deleteBtn.hidden = false;
@@ -176,9 +180,21 @@ function show(job) {
 
 async function poll() {
   if (!jobId) return;
-  const res = await fetch("/api/jobs/" + encodeURIComponent(jobId));
+  let res;
+  try {
+    res = await fetch("/api/jobs/" + encodeURIComponent(jobId));
+  } catch {
+    statusBox.textContent = "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (offline หรือเซิร์ฟเวอร์หยุด) — ตรวจการเชื่อมต่อแล้วรอระบบลองใหม่";
+    return;
+  }
   if (!res.ok) { statusBox.textContent = "ไม่พบงานนี้แล้ว"; clearInterval(timer); return; }
-  const job = await res.json();
+  let job;
+  try {
+    job = await res.json();
+  } catch {
+    statusBox.textContent = "อ่านสถานะงานไม่สำเร็จ — จะลองใหม่ในการ poll รอบถัดไป";
+    return;
+  }
   show(job);
   if (job.status === "done" || job.status === "failed") clearInterval(timer);
 }

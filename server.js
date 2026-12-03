@@ -22,12 +22,30 @@ fs.mkdirSync(STAGING_DIR, { recursive: true });
 
 const IMAGE_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic"]);
 
+// Allowlist กัน path traversal สำหรับ :id (ต้องเป็น UUID เท่านั้น) — ตรวจก่อนแตะ fs
+const ID_RE = /^[0-9a-f-]{8,36}$/i;
+function isValidId(id) {
+  return typeof id === "string" && ID_RE.test(id);
+}
+
+// ข้อจำกัดที่รู้แล้ว (I1): งานค้าง queued จนกว่าจะรัน worker เอง (ยังไม่มี auto-runner)
+// ส่ง hint กลับไปพร้อม status queued เพื่อให้ UI อธิบายขั้นตอน manual ต่อได้
+const QUEUED_HINT =
+  "ยังอยู่ในคิว — อัปโหลดแล้วรัน worker เอง: python worker/make_figurine.py --mock --height <cm> --input data/<jobId>/ --out data/<jobId>/model.stl (ยังไม่มี auto-runner)";
+
+function withQueuedHint(job) {
+  if (job && job.status === "queued") job.hint = QUEUED_HINT;
+  return job;
+}
+
 const upload = multer({
   dest: STAGING_DIR,
   limits: { fileSize: 15 * 1024 * 1024, files: 6 },
   fileFilter: (_req, file, cb) => {
+    // ต้องผ่านทั้งคู่ (AND): นามสกุลรูป + mimetype image/*
+    // กันไฟล์ .exe ที่ปลอม mimetype เป็น image/*
     const ext = path.extname(file.originalname || "").toLowerCase();
-    if (IMAGE_EXT.has(ext) || (file.mimetype && file.mimetype.startsWith("image/"))) {
+    if (IMAGE_EXT.has(ext) && file.mimetype && file.mimetype.startsWith("image/")) {
       cb(null, true);
     } else {
       cb(new Error("only image files are allowed"));
@@ -100,8 +118,8 @@ app.post("/api/jobs", uploadFields, (req, res) => {
 
     job = jobs.createJob({
       fullBodyPath: fullBody.path,
-      facePath: req.files.face ? req.files.face[0].path : null,
-      extraPaths: req.files.extra ? req.files.extra.map((f) => f.path) : [],
+      facePath: req.files && req.files.face ? req.files.face[0].path : null,
+      extraPaths: req.files && req.files.extra ? req.files.extra.map((f) => f.path) : [],
       heightCm,
       consentOnline,
       engine,
@@ -116,14 +134,14 @@ app.post("/api/jobs", uploadFields, (req, res) => {
       return dest;
     };
     const finalFull = moveIn(fullBody, "fullbody");
-    const finalFace = req.files.face ? moveIn(req.files.face[0], "face") : null;
-    const finalExtra = req.files.extra ? req.files.extra.map((f) => moveIn(f, "extra")) : [];
+    const finalFace = req.files && req.files.face ? moveIn(req.files.face[0], "face") : null;
+    const finalExtra = req.files && req.files.extra ? req.files.extra.map((f) => moveIn(f, "extra")) : [];
     jobs.setFiles(job.id, { fullBodyPath: finalFull, facePath: finalFace, extraPaths: finalExtra });
 
     // เก็บไฟล์ staging ที่เหลือ (ถ้ามี)
     cleanup(staged.filter((f) => fs.existsSync(f.path) && f.path.startsWith(STAGING_DIR)));
 
-    return res.status(201).json(jobs.getJob(job.id));
+    return res.status(201).json(withQueuedHint(jobs.getJob(job.id)));
   } catch (err) {
     cleanup(staged);
     // ถ้าสร้าง job แล้วแต่ย้ายไฟล์ล้มเหลว ลบ record ทิ้งกัน orphan ชี้ path staging ที่หายไป
@@ -142,14 +160,21 @@ app.post("/api/jobs", uploadFields, (req, res) => {
 });
 
 app.get("/api/jobs/:id", (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
   const job = jobs.getJob(req.params.id);
   if (!job) return res.status(404).json({ error: "job not found" });
-  return res.json(job);
+  return res.json(withQueuedHint(job));
 });
 
 // ลบงาน + ไฟล์รูปทั้งหมดของงานนั้น
 app.delete("/api/jobs/:id", (req, res) => {
-  const ok = jobs.removeJob(req.params.id);
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+  let ok = false;
+  try {
+    ok = jobs.removeJob(req.params.id);
+  } catch (err) {
+    return res.status(400).json({ error: err && err.message ? err.message : "invalid id" });
+  }
   if (!ok) return res.status(404).json({ error: "job not found" });
   return res.json({ deleted: true, id: req.params.id });
 });
@@ -157,6 +182,7 @@ app.delete("/api/jobs/:id", (req, res) => {
 // ดาวน์โหลด/พรีวิว STL ของงาน: data/<jobId>/model.stl (worker ผลิตไฟล์นี้ไว้)
 // ถ้างานยังไม่เสร็จหรือยังไม่มีไฟล์ -> 404
 app.get("/api/jobs/:id/model", (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
   const job = jobs.getJob(req.params.id);
   if (!job) return res.status(404).json({ error: "job not found" });
   const stlPath = path.join(DATA_DIR, job.id, "model.stl");
