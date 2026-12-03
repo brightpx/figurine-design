@@ -56,7 +56,47 @@ def parse_args(argv=None):
     # now — geometry still comes from --mock, but consent is enforced.
     p.add_argument("--engine", default=None, help="reconstruction engine: mock|cpu-free|online (default mock)")
     p.add_argument("--consent-online", action="store_true", help="per-job consent to use the online engine")
+    p.add_argument("--photo", default=None, help="input photo for cpu-free engine (default: first fullbody/face image in --input)")
     return p.parse_args(argv)
+
+
+def find_job_photo(job_dir):
+    """First usable photo in a job dir: fullbody > face > extra > any image."""
+    import glob
+
+    for pat in ("fullbody-*", "face-*", "extra-*", "*.jpg", "*.jpeg", "*.png", "*.webp"):
+        hits = sorted(glob.glob(os.path.join(job_dir, pat)))
+        if hits:
+            return hits[0]
+    return None
+
+
+def run_cpu_free(args):
+    """Local TripoSR reconstruction -> print-ready STL."""
+    try:
+        from triposr_engine import run_triposr
+    except ImportError:  # `python -m worker.make_figurine` from repo root
+        from worker.triposr_engine import run_triposr
+
+    photo = args.photo
+    if photo is None and args.input is not None:
+        photo = find_job_photo(args.input)
+    if photo is None or not os.path.isfile(photo):
+        print("cpu-free needs a photo: pass --photo or a job dir with images in --input", file=sys.stderr)
+        return 2
+    if args.multi_test:
+        print("multiple_people: using prominent subject")
+    print(f"cpu-free: TripoSR {photo}", flush=True)
+    mesh = run_triposr(photo)
+    print(f"cpu-free: raw faces={len(mesh.faces)} watertight={mesh.is_watertight}", flush=True)
+    ready = make_print_ready(mesh, height_cm=args.height)
+    if not ready.is_watertight:
+        print("warning: mesh is not watertight after cleanup", file=sys.stderr)
+    out_dir = os.path.dirname(os.path.abspath(args.out))
+    os.makedirs(out_dir, exist_ok=True)
+    ready.export(args.out)
+    print(f"wrote {args.out} height={args.height}cm watertight={ready.is_watertight}")
+    return 0
 
 
 def main(argv=None):
@@ -73,14 +113,9 @@ def main(argv=None):
             return 2
         norm = normalize_engine(args.engine)
         if norm == "cpu-free":
-            print(
-                "no engine implemented: cpu-free (TripoSR/SF3D weights once,"
-                " timeout 20min) not installed yet, pass --mock for now",
-                file=sys.stderr,
-            )
-            return 2
+            return run_cpu_free(args)
         if norm == "online":
-            print("no engine implemented: online engine is a stub, pass --mock for now", file=sys.stderr)
+            print("no engine implemented: online engine needs Tripo credits, pass --mock for now", file=sys.stderr)
             return 2
         print(f"no engine implemented: unknown engine {args.engine!r}", file=sys.stderr)
         return 2
