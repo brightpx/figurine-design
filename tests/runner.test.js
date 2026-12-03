@@ -46,6 +46,34 @@ async function main() {
   assert.ok(hy.args.includes("512"));
   assert.ok(hy.args.includes("50"));
 
+  // face photo is refined before the engine sees the image
+  const faceBody = path.join(tmpDir, "real-body.jpg");
+  const faceOnly = path.join(tmpDir, "real-face.jpg");
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+    "base64"
+  );
+  fs.writeFileSync(faceBody, png);
+  fs.writeFileSync(faceOnly, png);
+  const faceJob = jobs.createJob({ fullBodyPath: faceBody, facePath: faceOnly });
+  const calls = [];
+  const faceSpawn = (cmd, args) => {
+    calls.push(args.join(" "));
+    if (args.some((a) => String(a).includes("face_refine.py"))) {
+      const out = args[args.indexOf("--out") + 1];
+      fs.writeFileSync(out, png);
+      return { status: 0, stdout: "face_refine: copied body unchanged", stderr: "" };
+    }
+    const out = args[args.indexOf("--out") + 1];
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, "solid x endsolid x\n");
+    return { status: 0, stdout: "ok", stderr: "" };
+  };
+  const refined = runner.runNextJob({ jobs, spawn: faceSpawn });
+  assert.equal(refined.status, "done");
+  assert.ok(calls.some((c) => c.includes("face_refine.py")), "runner must preprocess face photo");
+  assert.ok(calls.some((c) => c.includes("refined.jpg")), "engine must receive refined image");
+
   console.log("figurine-runner tests PASS");
 }
 

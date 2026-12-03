@@ -81,7 +81,27 @@ function runNextJob({ jobs, spawn = spawnSync } = {}) {
 
   jobs.setStatus(job.id, "running", "runner started");
   try {
-    const { cmd, args, out, timeoutMs } = commandFor(job);
+    let { cmd, args, out, timeoutMs } = commandFor(job);
+    const photo = photoFor(job);
+    if (
+      job.facePath &&
+      photo &&
+      fs.existsSync(photo) &&
+      fs.existsSync(job.facePath)
+    ) {
+      const refined = path.join(DATA_DIR, job.id, "refined.jpg");
+      fs.mkdirSync(DATA_DIR && path.dirname(refined), { recursive: true });
+      const fr = spawn(python(), [
+        path.join(ROOT, "worker", "face_refine.py"),
+        "--body", photo, "--face", job.facePath, "--out", refined,
+      ], { encoding: "utf8", timeout: 60 * 1000, windowsHide: true, cwd: ROOT });
+      if (fr.status === 0 && fs.existsSync(refined)) {
+        args = args.map((a) => (a === photo ? refined : a));
+        jobs.setStatus(job.id, "running", "face refined from front photo");
+      } else {
+        jobs.setStatus(job.id, "running", "face refine skipped, using original photo");
+      }
+    }
     const result = spawn(cmd, args, {
       encoding: "utf8",
       timeout: timeoutMs || 20 * 60 * 1000,
