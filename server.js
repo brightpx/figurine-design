@@ -68,6 +68,7 @@ function allStaged(req) {
 // สร้างงาน: multipart fullBody (บังคับ), face/extra (เสริม), heightCm, consentOnline
 app.post("/api/jobs", uploadFields, (req, res) => {
   const staged = allStaged(req);
+  let job = null;
   try {
     const fullBody = (req.files && req.files.fullBody && req.files.fullBody[0]) || null;
     if (!fullBody) {
@@ -77,7 +78,7 @@ app.post("/api/jobs", uploadFields, (req, res) => {
     const heightCm = req.body.heightCm === undefined || req.body.heightCm === "" ? 10 : Number(req.body.heightCm);
     const consentOnline = parseConsentOnline(req.body.consentOnline);
 
-    const job = jobs.createJob({
+    job = jobs.createJob({
       fullBodyPath: fullBody.path,
       facePath: req.files.face ? req.files.face[0].path : null,
       extraPaths: req.files.extra ? req.files.extra.map((f) => f.path) : [],
@@ -96,7 +97,6 @@ app.post("/api/jobs", uploadFields, (req, res) => {
     const finalFull = moveIn(fullBody, "fullbody");
     const finalFace = req.files.face ? moveIn(req.files.face[0], "face") : null;
     const finalExtra = req.files.extra ? req.files.extra.map((f) => moveIn(f, "extra")) : [];
-    // ลบ job.json ที่ค้างใน staging ไม่มี — persist อยู่ใน jobDir แล้ว
     jobs.setFiles(job.id, { fullBodyPath: finalFull, facePath: finalFace, extraPaths: finalExtra });
 
     // เก็บไฟล์ staging ที่เหลือ (ถ้ามี)
@@ -105,6 +105,14 @@ app.post("/api/jobs", uploadFields, (req, res) => {
     return res.status(201).json(jobs.getJob(job.id));
   } catch (err) {
     cleanup(staged);
+    // ถ้าสร้าง job แล้วแต่ย้ายไฟล์ล้มเหลว ลบ record ทิ้งกัน orphan ชี้ path staging ที่หายไป
+    if (job && job.id) {
+      try {
+        jobs.removeJob(job.id);
+      } catch {
+        // ignore
+      }
+    }
     if (err && err.message && /heightCm|fullBodyPath/.test(err.message)) {
       return res.status(400).json({ error: err.message });
     }
