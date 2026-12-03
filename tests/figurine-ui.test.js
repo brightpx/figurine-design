@@ -39,6 +39,8 @@ async function main() {
     "viewer must support direct drag on both axes");
   assert.ok(html.includes("แนวนอน") && html.includes("แนวตั้ง"),
     "viewer hint must explain horizontal=Y and vertical=X drag");
+  assert.ok(html.includes("camera.up.set(0, 0, 1)") && html.includes("function cameraAngles"),
+    "viewer must compute orbit around the model's Z-up vertical axis");
 
   // Height default 10.
   assert.ok(html.includes('value="10"'), "heightCm must default to 10");
