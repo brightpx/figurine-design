@@ -42,6 +42,10 @@
 </form>
 
 <div id="status">ยังไม่มีงาน — เลือกรูปแล้วกดเริ่มได้เลย</div>
+<div id="progressWrap" hidden>
+  <progress id="uploadBar" value="0" max="100"></progress>
+  <span id="progressLabel"></span>
+</div>
 
 <div class="actions">
   <a id="downloadBtn" href="#" download hidden>Download STL</a>
@@ -146,8 +150,30 @@ const statusBox = document.getElementById("status");
 const deleteBtn = document.getElementById("deleteBtn");
 const retryBtn = document.getElementById("retryBtn");
 const downloadBtn = document.getElementById("downloadBtn");
+const progressWrap = document.getElementById("progressWrap");
+const uploadBar = document.getElementById("uploadBar");
+const progressLabel = document.getElementById("progressLabel");
 let jobId = null;
 let timer = null;
+let jobStart = 0;
+
+function setProgress(mode, text, pct) {
+  // mode: "upload" (0-100) | "working" (indeterminate) | "hide"
+  if (mode === "hide") { progressWrap.hidden = true; return; }
+  progressWrap.hidden = false;
+  if (mode === "upload") {
+    uploadBar.removeAttribute("value");
+    uploadBar.value = pct;
+    uploadBar.max = 100;
+  } else {
+    uploadBar.removeAttribute("value"); // indeterminate while the worker runs
+  }
+  progressLabel.textContent = text;
+}
+
+function elapsedSec() {
+  return jobStart ? Math.floor((Date.now() - jobStart) / 1000) : 0;
+}
 
 function modelUrl(id) {
   return "/api/jobs/" + encodeURIComponent(id) + "/model";
@@ -164,6 +190,11 @@ function show(job) {
   if (job.status === "failed") lines.push("งานล้มเหลว — ดู log แล้วกดทำใหม่ได้");
   if (job.status === "queued") {
     lines.push("งานอยู่ในคิว — อัปโหลดแล้วรัน python worker/make_figurine.py --mock เอง (ยังไม่มี auto-runner)");
+  }
+  if (job.status === "queued" || job.status === "running") {
+    setProgress("working", "กำลังทำฟิกเกอร์... (รอมาแล้ว " + elapsedSec() + " วินาที)");
+  } else {
+    setProgress("hide");
   }
   lines.push("", (job.log || []).join("\n"));
   statusBox.textContent = lines.join("\n");
@@ -202,7 +233,9 @@ async function poll() {
 function resetAll() {
   clearInterval(timer);
   jobId = null;
+  jobStart = 0;
   form.reset();
+  setProgress("hide");
   deleteBtn.hidden = true;
   retryBtn.hidden = true;
   downloadBtn.hidden = true;
@@ -222,16 +255,34 @@ form.addEventListener("submit", async (e) => {
     return;
   }
   statusBox.textContent = "กำลังส่งรูป...";
+  setProgress("upload", "กำลังอัปโหลดรูป... 0%", 0);
   let res;
   try {
-    res = await fetch("/api/jobs", { method: "POST", body: data });
+    res = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/jobs");
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable) {
+          const pct = Math.round((ev.loaded / ev.total) * 100);
+          setProgress("upload", "กำลังอัปโหลดรูป... " + pct + "%", pct);
+        }
+      };
+      xhr.onload = () => resolve(new Response(xhr.responseText, {
+        status: xhr.status, headers: { "Content-Type": "application/json" },
+      }));
+      xhr.onerror = () => reject(new Error("network"));
+      xhr.send(data);
+    });
   } catch (err) {
     statusBox.textContent = "ต่อเซิร์ฟเวอร์ไม่ได้ (เซิร์ฟเวอร์อาจยังไม่รัน) ลองใหม่นะ";
+    setProgress("hide");
     return;
   }
+  setProgress("working", "ส่งรูปเสร็จ — รอทำไฟล์...");
   const job = await res.json();
-  if (!res.ok) { statusBox.textContent = "ส่งไม่สำเร็จ: " + (job.error || res.status); return; }
+  if (!res.ok) { statusBox.textContent = "ส่งไม่สำเร็จ: " + (job.error || res.status); setProgress("hide"); return; }
   jobId = job.id;
+  jobStart = Date.now();
   show(job);
   clearInterval(timer);
   timer = setInterval(poll, 3000);
