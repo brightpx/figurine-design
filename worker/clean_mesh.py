@@ -13,6 +13,8 @@ import trimesh
 
 MIN_BASE_THICKNESS_MM = 3.0
 MIN_WALL_MM = 2.0
+MIN_HEIGHT_CM = 5
+MAX_HEIGHT_CM = 30
 # How far the figure sinks into the base so the two solids touch.
 EMBED_MM = 1.0
 
@@ -73,7 +75,10 @@ def scale_to_height(mesh, height_cm=10):
 
 def make_print_ready(mesh, height_cm=10, base_thickness_mm=MIN_BASE_THICKNESS_MM):
     """Full cleanup: watertight figure + round base, total height = height_cm."""
-    target = float(height_cm) * 10.0
+    height_cm = float(height_cm)
+    if not (MIN_HEIGHT_CM <= height_cm <= MAX_HEIGHT_CM):
+        raise ValueError(f"height_cm must be between {MIN_HEIGHT_CM} and {MAX_HEIGHT_CM}")
+    target = height_cm * 10.0
     base = max(float(base_thickness_mm), MIN_BASE_THICKNESS_MM)
     body = ensure_watertight(mesh)
     # Scale the body so body + base (minus the embed overlap) hits the target.

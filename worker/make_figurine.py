@@ -56,6 +56,12 @@ def main(argv=None):
     if not (MIN_HEIGHT_CM <= args.height <= MAX_HEIGHT_CM):
         print(f"height must be between {MIN_HEIGHT_CM} and {MAX_HEIGHT_CM} cm", file=sys.stderr)
         return 2
+    if not args.mock:
+        # No reconstruction engine is implemented yet (lands in Task 3).
+        # Refuse instead of silently building a mock so integration
+        # errors cannot pass unnoticed.
+        print("no engine implemented: pass --mock (Task 3 adds --engine support)", file=sys.stderr)
+        return 2
     if args.input is not None and not os.path.isdir(args.input):
         print(f"warning: input dir not found: {args.input} (continuing with mock)", file=sys.stderr)
     if args.engine is not None:

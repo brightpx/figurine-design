@@ -76,8 +76,92 @@ function main() {
   const mi = meshInfo(multiOut);
   assert.equal(mi.watertight, true, "expected watertight multi-person STL");
 
+  // Case 5: --engine stub is logged (passthrough for Task 3), mock still used.
+  const engOut = path.join(ROOT, "data", "_test-engine.stl");
+  if (fs.existsSync(engOut)) fs.rmSync(engOut, { force: true });
+  r = runWorker(["--mock", "--engine", "tripo", "--height", "10", "--out", engOut]);
+  assert.equal(r.status, 0, `engine-stub build failed: ${r.stderr}`);
+  assert.ok(fs.existsSync(engOut), "expected engine-stub STL to exist");
+  assert.ok(
+    (r.stdout || "").includes("engine stub: tripo"),
+    `expected engine stub log, got: ${r.stdout}`,
+  );
+
+  // Case 6: default height is 10cm when --height is omitted.
+  const defOut = path.join(ROOT, "data", "_test-default.stl");
+  if (fs.existsSync(defOut)) fs.rmSync(defOut, { force: true });
+  r = runWorker(["--mock", "--out", defOut]);
+  assert.equal(r.status, 0, `default-height build failed: ${r.stderr}`);
+  const di = meshInfo(defOut);
+  assert.ok(Math.abs(di.z - 100) < 1.0, `expected ~100mm default height, got ${di.z}`);
+
+  // Case 7: out-of-range height is rejected with exit 2 and no STL.
+  const badOut = path.join(ROOT, "data", "_test-bad.stl");
+  if (fs.existsSync(badOut)) fs.rmSync(badOut, { force: true });
+  r = runWorker(["--mock", "--height", "99", "--out", badOut]);
+  assert.equal(r.status, 2, `expected exit 2 for height 99, got ${r.status}`);
+  assert.ok(
+    (r.stderr || "").includes("height must be between"),
+    `expected height error, got: ${r.stderr}`,
+  );
+  assert.ok(!fs.existsSync(badOut), "expected no STL on height reject");
+
+  // Case 8: missing --input dir warns but mock build still succeeds.
+  const inOut = path.join(ROOT, "data", "_test-input.stl");
+  if (fs.existsSync(inOut)) fs.rmSync(inOut, { force: true });
+  r = runWorker(["--mock", "--input", path.join(ROOT, "data", "no-such-job"), "--height", "10", "--out", inOut]);
+  assert.equal(r.status, 0, `missing-input build failed: ${r.stderr}`);
+  assert.ok(fs.existsSync(inOut), "expected STL despite missing input dir");
+  assert.ok(
+    (r.stderr || "").includes("input dir not found"),
+    `expected input warning, got: ${r.stderr}`,
+  );
+
+  // Case 9: without --mock (no engine implemented) fail loudly, no silent mock.
+  const nomockOut = path.join(ROOT, "data", "_test-nomock.stl");
+  if (fs.existsSync(nomockOut)) fs.rmSync(nomockOut, { force: true });
+  r = runWorker(["--height", "10", "--out", nomockOut]);
+  assert.equal(r.status, 2, `expected exit 2 without --mock, got ${r.status}`);
+  assert.ok(
+    (r.stderr || "").includes("no engine implemented"),
+    `expected no-engine error, got: ${r.stderr}`,
+  );
+  assert.ok(!fs.existsSync(nomockOut), "expected no STL without --mock");
+
+  // Case 10: library guard — make_print_ready rejects out-of-range height.
+  const guardLines = [
+    "import trimesh",
+    "from clean_mesh import make_print_ready",
+    "box = trimesh.creation.box(extents=[10, 10, 10])",
+    "ok = True",
+    "msgs = []",
+    "try:",
+    "    make_print_ready(box, 0.5)",
+    "    msgs.append('no-raise-0.5')",
+    "    ok = False",
+    "except ValueError:",
+    "    pass",
+    "try:",
+    "    make_print_ready(box, 99)",
+    "    msgs.append('no-raise-99')",
+    "    ok = False",
+    "except ValueError:",
+    "    pass",
+    "m = make_print_ready(box, 10)",
+    "ok = ok and m.is_watertight",
+    "print('GUARDED' if ok else 'NO_GUARD ' + ' '.join(msgs))",
+  ];
+  const g = spawnSync(py, ["-c", guardLines.join("\n")], { encoding: "utf8", cwd: path.join(ROOT, "worker") });
+  assert.equal(g.status, 0, `guard probe failed: ${g.stderr}`);
+  assert.ok(g.stdout.includes("GUARDED"), `expected height guard, got: ${g.stdout} ${g.stderr}`);
+
   fs.rmSync(OUT, { force: true });
   fs.rmSync(multiOut, { force: true });
+  fs.rmSync(engOut, { force: true });
+  fs.rmSync(defOut, { force: true });
+  fs.rmSync(badOut, { force: true });
+  fs.rmSync(inOut, { force: true });
+  fs.rmSync(nomockOut, { force: true });
   console.log("figurine-mesh tests PASS");
 }
 
