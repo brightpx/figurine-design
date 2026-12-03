@@ -5,7 +5,7 @@
 const express = require("express");
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const multer = require("multer");
 
@@ -175,7 +175,7 @@ app.post("/api/jobs", uploadFields, (req, res) => {
 });
 
 // นำเข้าโมเดล GLB ที่ export จาก AI Playground -> STL พร้อมพิมพ์
-app.post("/api/import-glb", uploadGlb.single("glb"), (req, res) => {
+app.post("/api/import-glb", uploadGlb.single("glb"), async (req, res) => {
   const file = req.file;
   if (!file) return res.status(400).json({ error: "glb file required" });
   const h = req.body.heightCm === undefined || req.body.heightCm === ""
@@ -193,10 +193,17 @@ app.post("/api/import-glb", uploadGlb.single("glb"), (req, res) => {
     const src = path.join(dir, "model" + path.extname(file.originalname || ".glb").toLowerCase());
     fs.renameSync(file.path, src);
     const out = jobs.jobStlPath(job.id);
-    const r = spawnSync(process.env.PYTHON || "python", [
+    const child = spawn(process.env.PYTHON || "python", [
       path.join(ROOT, "worker", "import_glb.py"),
       "--input", src, "--height", String(h), "--out", out,
-    ], { encoding: "utf8", timeout: 10 * 60 * 1000, cwd: ROOT, windowsHide: true });
+    ], { cwd: ROOT, windowsHide: true });
+    const r = await new Promise((resolve) => {
+      let stdout = "", stderr = "";
+      if (child.stdout) child.stdout.on("data", (d) => { stdout += String(d); });
+      if (child.stderr) child.stderr.on("data", (d) => { stderr += String(d); });
+      child.on("error", (e) => resolve({ status: 1, stdout, stderr: String(e) }));
+      child.on("close", (code) => resolve({ status: code, stdout, stderr }));
+    });
     const log = `${r.stdout || ""}\n${r.stderr || ""}`.trim();
     if (r.status !== 0 || !fs.existsSync(out)) {
       jobs.setStatus(job.id, "failed", (log || `exit ${r.status}`).slice(-800));

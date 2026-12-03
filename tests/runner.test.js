@@ -1,5 +1,6 @@
 // tests/runner.test.js — serial runner flips queued -> running -> done/failed
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -24,14 +25,14 @@ async function main() {
     fs.writeFileSync(out, "solid x endsolid x\n");
     return { status: 0, stdout: "ok", stderr: "" };
   };
-  const ok = runner.runNextJob({ jobs, spawn: okSpawn });
+  const ok = await runner.runNextJob({ jobs, spawn: okSpawn });
   assert.equal(ok.id, okJob.id);
   assert.equal(ok.status, "done", "successful worker must mark job done");
   assert.ok(fs.existsSync(path.join(tmpDir, okJob.id, "model.stl")));
 
   // failure: worker exit 2 marks job failed instead of leaving it queued
   const badJob = jobs.createJob({ fullBodyPath: "body2.jpg" });
-  const bad = runner.runNextJob({ jobs, spawn: () => ({ status: 2, stdout: "", stderr: "boom" }) });
+  const bad = await runner.runNextJob({ jobs, spawn: () => ({ status: 2, stdout: "", stderr: "boom" }) });
   assert.equal(bad.id, badJob.id);
   assert.equal(bad.status, "failed", "failed worker must mark job failed");
 
@@ -71,7 +72,7 @@ async function main() {
     fs.writeFileSync(out, "solid x endsolid x\n");
     return { status: 0, stdout: "ok", stderr: "" };
   };
-  const refined = runner.runNextJob({ jobs, spawn: faceSpawn });
+  const refined = await runner.runNextJob({ jobs, spawn: faceSpawn });
   assert.equal(refined.status, "done");
   assert.ok(calls.some((c) => c.includes("face_refine.py")), "runner must preprocess face photo");
   const refineCall = calls.find((c) => c.includes("face_refine.py"));
@@ -80,6 +81,26 @@ async function main() {
   const engineCall = calls.find((c) => c.includes("make_figurine.py"));
   assert.ok(engineCall.includes("refined.jpg"), "engine must receive body-derived refined image");
   assert.ok(!engineCall.includes("real-face.jpg"), "engine must not receive face-only photo");
+
+  // async spawn: HTTP/event loop must stay responsive while a job runs
+  const slowJob = jobs.createJob({ fullBodyPath: "slow.jpg" });
+  const slowSpawn = (cmd, args) => {
+    const p = new EventEmitter();
+    setTimeout(() => {
+      const out = args[args.indexOf("--out") + 1];
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, "solid x endsolid x\n");
+      p.emit("close", 0);
+    }, 300);
+    return p;
+  };
+  const order = [];
+  const tick = new Promise((resolve) => setTimeout(() => { order.push("timer"); resolve(); }, 100));
+  const slowResult = await runner.runNextJob({ jobs, spawn: slowSpawn });
+  await tick;
+  order.push("done");
+  assert.equal(order[0], "timer", "runner must not block the event loop while a job runs");
+  assert.equal(slowResult.status, "done", "async worker completion must mark job done");
 
   console.log("figurine-runner tests PASS");
 }

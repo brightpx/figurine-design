@@ -5,7 +5,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
 
 const ROOT = __dirname;
 const PLAYGROUND_PYTHON =
@@ -75,7 +75,20 @@ function commandFor(job) {
   throw new Error(`unknown engine: ${engine}`);
 }
 
-function runNextJob({ jobs, spawn = spawnSync } = {}) {
+function waitChild(child) {
+  if (child && typeof child.on === "function") {
+    return new Promise((resolve) => {
+      let out = "", err = "";
+      if (child.stdout) child.stdout.on("data", (d) => { out += String(d); });
+      if (child.stderr) child.stderr.on("data", (d) => { err += String(d); });
+      child.on("error", (e) => resolve({ status: 1, stdout: out, stderr: String(e) }));
+      child.on("close", (code) => resolve({ status: code, stdout: out, stderr: err }));
+    });
+  }
+  return Promise.resolve(child);
+}
+
+async function runNextJob({ jobs, spawn: spawnChild = spawn } = {}) {
   if (!jobs || typeof jobs.nextQueued !== "function") throw new Error("jobs required");
   const job = jobs.nextQueued();
   if (!job) return null;
@@ -93,10 +106,10 @@ function runNextJob({ jobs, spawn = spawnSync } = {}) {
     ) {
       const refined = path.join(DATA_DIR, job.id, "refined.jpg");
       fs.mkdirSync(path.dirname(refined), { recursive: true });
-      const fr = spawn(python(), [
+      const fr = await waitChild(spawnChild(python(), [
         path.join(ROOT, "worker", "face_refine.py"),
         "--body", photo, "--face", job.facePath, "--out", refined,
-      ], { encoding: "utf8", timeout: 60 * 1000, windowsHide: true, cwd: ROOT });
+      ], { encoding: "utf8", timeout: 60 * 1000, windowsHide: true, cwd: ROOT }));
       if (fr.status === 0 && fs.existsSync(refined)) {
         args = args.map((a) => (a === photo ? refined : a));
         jobs.setStatus(job.id, "running", "face refined from front photo");
@@ -104,12 +117,14 @@ function runNextJob({ jobs, spawn = spawnSync } = {}) {
         jobs.setStatus(job.id, "running", "face refine skipped, using original photo");
       }
     }
-    const result = spawn(cmd, args, {
+    const child = spawnChild(cmd, args, {
       encoding: "utf8",
       timeout: timeoutMs || 20 * 60 * 1000,
       windowsHide: true,
       cwd: ROOT,
     });
+    // Real spawn returns a ChildProcess; injected fakes may return a plain result.
+    const result = await waitChild(child);
     const text = `${result.stdout || ""}\n${result.stderr || ""}`.trim();
     if (result.status === 0 && fs.existsSync(out)) {
       jobs.setStatus(job.id, "done", text.slice(-800) || "runner finished");
@@ -125,10 +140,10 @@ function runNextJob({ jobs, spawn = spawnSync } = {}) {
 function startRunner({ jobs, intervalMs = 2000 } = {}) {
   const j = jobs || require("./jobs");
   let busy = false;
-  const tick = () => {
+  const tick = async () => {
     if (busy) return;
     busy = true;
-    try { runNextJob({ jobs: j }); } finally { busy = false; }
+    try { await runNextJob({ jobs: j }); } finally { busy = false; }
   };
   const id = setInterval(tick, intervalMs);
   tick();
