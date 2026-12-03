@@ -335,6 +335,24 @@ let jobId = null;
 let timer = null;
 let jobStart = 0;
 
+async function resumeJob() {
+  const saved = localStorage.getItem("figurineJobId");
+  if (!saved) return;
+  try {
+    const res = await fetch("/api/jobs/" + encodeURIComponent(saved));
+    if (!res.ok) { localStorage.removeItem("figurineJobId"); return; }
+    const job = await res.json();
+    jobId = job.id;
+    show(job);
+    if (job.status === "queued" || job.status === "running") {
+      clearInterval(timer);
+      timer = setInterval(poll, 3000);
+    }
+  } catch {
+    // offline — keep the saved id for the next reload
+  }
+}
+
 function setProgress(mode, text, pct) {
   // mode: "upload" | "working" (both determinate 0-100) | "hide"
   if (mode === "hide") { progressWrap.hidden = true; return; }
@@ -368,6 +386,10 @@ function modelUrl(id) {
 }
 
 function show(job) {
+  if (!jobStart) {
+    const started = Date.parse(job.startedAt || job.createdAt || "");
+    jobStart = Number.isNaN(started) ? Date.now() : started;
+  }
   const lines = [
     "งาน " + job.id,
     "สถานะ: " + job.status + " (queued = รอคิว, running = กำลังทำ, done = เสร็จ, failed = ล้มเหลว)",
@@ -425,6 +447,7 @@ function resetAll() {
   clearInterval(timer);
   jobId = null;
   jobStart = 0;
+  localStorage.removeItem("figurineJobId");
   form.reset();
   setProgress("hide");
   deleteBtn.hidden = true;
@@ -479,6 +502,7 @@ form.addEventListener("submit", async (e) => {
   if (!res.ok) { statusBox.textContent = "ส่งไม่สำเร็จ: " + (job.error || res.status); setProgress("hide"); return; }
   jobId = job.id;
   jobStart = Date.now();
+  localStorage.setItem("figurineJobId", job.id);
   show(job);
   clearInterval(timer);
   timer = setInterval(poll, 3000);
@@ -513,6 +537,7 @@ importGlbBtn.addEventListener("click", async () => {
   clearInterval(timer);
   jobId = job.id;
   jobStart = Date.now();
+  localStorage.setItem("figurineJobId", job.id);
   show(job);
 });
 
@@ -527,6 +552,8 @@ deleteBtn.addEventListener("click", async () => {
 retryBtn.addEventListener("click", () => {
   resetAll();
 });
+
+resumeJob();
 </script>
 </body>
 </html>
