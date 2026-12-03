@@ -104,15 +104,8 @@
   <button type="button" data-view="reset">⟲ รีเซ็ตมุม</button>
   <button type="button" data-view="spin">↻ หมุนอัตโนมัติ</button>
   <button type="button" data-view="wireframe">▦ โครงลวด</button>
-  <button type="button" data-view="yleft">↶ แกน Y −15°</button>
-  <button type="button" data-view="yright">แกน Y +15° ↷</button>
 </div>
-<div class="slider-row" style="margin-top:0.6rem">
-  <span class="name">มุมแกน Y (องศา)</span>
-  <input type="range" id="yRange" min="0" max="360" step="5" value="0">
-  <output id="yOut">0</output>
-</div>
-<p class="hint">ลากเมาส์บนพรีวิวได้เลยเพื่อหมุนแกน Y — กด Shift + ลากเพื่อหมุนกล้อง (zoom ใช้ล้อเมาส์)</p>
+<p class="hint">ลากเมาส์บนพรีวิวได้เลย — แนวนอนหมุนรอบแกน Y, แนวตั้งหมุนรอบแกน X · Shift + ลากเพื่อเลื่อนกล้อง · ล้อเมาส์เพื่อซูม</p>
 <p id="viewerFallback" class="note" hidden>ยังแสดงพรีวิว 3D ไม่ได้ — ถ้าอุปกรณ์ offline หรือโหลด Three.js จาก CDN ไม่สำเร็จจะเห็นข้อความนี้แทน แต่ยังกด Download STL ได้ตามปกติ</p>
 </div>
 <div class="footer"><span>FIGURINE STUDIO · ประมวลผล local-first พร้อมพิมพ์ 3D</span><span>ทำจากรูปเก่าเพื่อตั้งโชว์ค่ะ</span></div>
@@ -158,24 +151,23 @@ let autoSpin = false;
 let wireframe = false;
 let homeCam = null;
 let homeTarget = null;
-let yAngle = 0;
-let modelBaseQuat = null;
 let yDragging = false;
 let yDragStartX = 0;
-let yDragStartAngle = 0;
+let yDragStartY = 0;
+let yDragStartTheta = 0;
+let yDragStartPhi = 0;
 
-function setYAngle(deg) {
-  if (!currentMesh || !modelBaseQuat) return;
-  yAngle = ((Number(deg) % 360) + 360) % 360;
-  currentMesh.quaternion.copy(modelBaseQuat);
-  currentMesh.rotateZ(yAngle * Math.PI / 180); // model's vertical axis
-  const r = document.getElementById("yRange"), o = document.getElementById("yOut");
-  r.value = yAngle;
-  o.textContent = yAngle;
+function cameraAngles() {
+  return new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
 }
 
-const yRange = document.getElementById("yRange");
-yRange.addEventListener("input", () => setYAngle(yRange.value));
+function applyCameraAngles(theta, phi) {
+  const sph = cameraAngles();
+  sph.theta = theta;
+  sph.phi = Math.min(Math.PI - 0.05, Math.max(0.05, phi));
+  camera.position.copy(controls.target).add(new THREE.Vector3().setFromSpherical(sph));
+  controls.update();
+}
 
 function animate() {
   requestAnimationFrame(animate);
@@ -226,13 +218,10 @@ document.querySelectorAll(".viewer-controls button").forEach((btn) => {
     else if (a === "down") orbit(0, 0.2);
     else if (a === "zoomin") zoom(0.8);
     else if (a === "zoomout") zoom(1.25);
-    else if (a === "yleft") setYAngle(yAngle - 15);
-    else if (a === "yright") setYAngle(yAngle + 15);
     else if (a === "reset" && homeCam) {
       camera.position.copy(homeCam);
       controls.target.copy(homeTarget);
       controls.update();
-      setYAngle(0);
     } else if (a === "spin") {
       autoSpin = !autoSpin;
       btn.classList.toggle("active", autoSpin);
@@ -245,19 +234,24 @@ document.querySelectorAll(".viewer-controls button").forEach((btn) => {
 });
 
 // Drag horizontally on the viewer spins the model around Y immediately.
-// Shift+drag (or right-drag) is left to OrbitControls for camera orbiting.
-renderer.domElement.style.cursor = "ew-resize";
+// Direct drag: horizontal spins around Y, vertical tilts around X.
+renderer.domElement.style.cursor = "grab";
 viewerEl.addEventListener("pointerdown", (e) => {
   if (!currentMesh || e.button !== 0 || e.shiftKey) return;
   yDragging = true;
   controls.enabled = false; // capture phase runs before OrbitControls' listener
   yDragStartX = e.clientX;
-  yDragStartAngle = yAngle;
+  yDragStartY = e.clientY;
+  const a = cameraAngles();
+  yDragStartTheta = a.theta;
+  yDragStartPhi = a.phi;
   try { renderer.domElement.setPointerCapture(e.pointerId); } catch {}
 }, true);
 renderer.domElement.addEventListener("pointermove", (e) => {
   if (!yDragging || !currentMesh) return;
-  setYAngle(yDragStartAngle + (e.clientX - yDragStartX) * 0.6);
+  const dx = e.clientX - yDragStartX;
+  const dy = e.clientY - yDragStartY;
+  applyCameraAngles(yDragStartTheta - dx * 0.01, yDragStartPhi - dy * 0.01);
 });
 function endYDrag(e) {
   if (!yDragging) return;
@@ -280,8 +274,6 @@ window.__loadViewerModel = async function (url) {
       currentMesh.geometry.dispose();
     }
     currentMesh = mesh;
-    modelBaseQuat = mesh.quaternion.clone();
-    setYAngle(0);
     scene.add(mesh);
     const box = new THREE.Box3().setFromObject(mesh);
     const size = box.getSize(new THREE.Vector3()).length();

@@ -35,10 +35,10 @@ async function main() {
 
   // Step 5 pin (Review Focus): face-zoom hint.
   assert.ok(html.includes("zoom") || html.includes("ซูม") || html.includes("face"), "html must have zoom/face hint");
-  assert.ok(html.includes('id="yRange"') && html.includes("data-view=\"yleft\"") && html.includes("data-view=\"yright\""),
-    "viewer must have Y-axis rotate controls");
-  assert.ok(html.includes("pointerdown") && html.includes("shiftKey") && html.includes("ลากเมาส์"),
-    "viewer must spin around Y on plain drag, with Shift for camera orbit");
+  assert.ok(html.includes("pointerdown") && html.includes("pointermove") && html.includes("shiftKey"),
+    "viewer must support direct drag on both axes");
+  assert.ok(html.includes("แนวนอน") && html.includes("แนวตั้ง"),
+    "viewer hint must explain horizontal=Y and vertical=X drag");
 
   // Height default 10.
   assert.ok(html.includes('value="10"'), "heightCm must default to 10");
