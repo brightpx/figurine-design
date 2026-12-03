@@ -52,7 +52,7 @@
 <div class="wrap">
 <h1>Let's Generate</h1>
 <p class="note" style="text-align:center">ประมวลผล local เป็นหลัก รูปจะไม่ถูกส่งออกนอกเครื่อง เว้นแต่คุณติ๊กยินยอม online เป็นงานๆ ไป</p>
-<p class="note" style="text-align:center">หมายเหตุ: งานจะค้างสถานะ queued จนกว่าจะรัน worker เอง (ยังไม่มี auto-runner — ดู worker/README.md)</p>
+<p class="note" style="text-align:center">งานจะรันอัตโนมัติหลังอัปโหลด (serial ทีละงาน) — ถ้าอยากได้ลาย/สี ให้ส่ง GLB จาก AI Playground เข้า <code>worker/import_glb.py</code></p>
 
 <form id="jobForm">
   <label>รูปเต็มตัว (บังคับ เห็นทั้งตัว 1 รูป) <input type="file" name="fullBody" accept="image/*"></label>
@@ -372,7 +372,7 @@ function show(job) {
   if (job.status === "done") lines.push("เสร็จแล้ว — ดูพรีวิว 3D ด้านล่าง แล้วกด Download STL ได้เลย");
   if (job.status === "failed") lines.push("งานล้มเหลว — ดู log แล้วกดทำใหม่ได้");
   if (job.status === "queued") {
-    lines.push("งานอยู่ในคิว — อัปโหลดแล้วรัน python worker/make_figurine.py --mock เอง (ยังไม่มี auto-runner)");
+    lines.push("งานอยู่ในคิว — runner จะเริ่มรันอัตโนมัติในไม่กี่วินาที");
   }
   if (job.status === "queued" || job.status === "running") {
     const pct = workingPercent(job);
