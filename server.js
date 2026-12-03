@@ -1,0 +1,152 @@
+"use strict";
+
+// เว็บรับอัปโหลดรูป + คิวงาน serial + status API (Node CommonJS + Express 5)
+
+const express = require("express");
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const multer = require("multer");
+
+const jobs = require("./jobs");
+
+const app = express();
+app.use(express.json());
+
+const ROOT = __dirname;
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data");
+const STAGING_DIR = path.join(DATA_DIR, "_staging");
+
+fs.mkdirSync(STAGING_DIR, { recursive: true });
+
+const IMAGE_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic"]);
+
+const upload = multer({
+  dest: STAGING_DIR,
+  limits: { fileSize: 15 * 1024 * 1024, files: 6 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (IMAGE_EXT.has(ext) || (file.mimetype && file.mimetype.startsWith("image/"))) {
+      cb(null, true);
+    } else {
+      cb(new Error("only image files are allowed"));
+    }
+  },
+});
+
+const uploadFields = upload.fields([
+  { name: "fullBody", maxCount: 1 },
+  { name: "face", maxCount: 1 },
+  { name: "extra", maxCount: 4 },
+]);
+
+function parseConsentOnline(value) {
+  return value === true || value === "true" || value === "1" || value === "on";
+}
+
+function safeName(prefix, original) {
+  const base = path.basename(original || "upload.jpg").replace(/[^\w.\-ก-๙]/g, "_");
+  return `${prefix}-${crypto.randomUUID().slice(0, 8)}-${base}`;
+}
+
+function cleanup(files) {
+  for (const f of files || []) {
+    try {
+      fs.rmSync(f.path, { force: true });
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function allStaged(req) {
+  const out = [];
+  for (const arr of Object.values(req.files || {})) out.push(...arr);
+  return out;
+}
+
+// สร้างงาน: multipart fullBody (บังคับ), face/extra (เสริม), heightCm, consentOnline
+app.post("/api/jobs", uploadFields, (req, res) => {
+  const staged = allStaged(req);
+  try {
+    const fullBody = (req.files && req.files.fullBody && req.files.fullBody[0]) || null;
+    if (!fullBody) {
+      cleanup(staged);
+      return res.status(400).json({ error: "fullBody is required" });
+    }
+    const heightCm = req.body.heightCm === undefined || req.body.heightCm === "" ? 10 : Number(req.body.heightCm);
+    const consentOnline = parseConsentOnline(req.body.consentOnline);
+
+    const job = jobs.createJob({
+      fullBodyPath: fullBody.path,
+      facePath: req.files.face ? req.files.face[0].path : null,
+      extraPaths: req.files.extra ? req.files.extra.map((f) => f.path) : [],
+      heightCm,
+      consentOnline,
+    });
+
+    // ย้ายไฟล์เข้า data/<jobId>/
+    const jobDir = path.join(DATA_DIR, job.id);
+    fs.mkdirSync(jobDir, { recursive: true });
+    const moveIn = (file, prefix) => {
+      const dest = path.join(jobDir, safeName(prefix, file.originalname));
+      fs.renameSync(file.path, dest);
+      return dest;
+    };
+    const finalFull = moveIn(fullBody, "fullbody");
+    const finalFace = req.files.face ? moveIn(req.files.face[0], "face") : null;
+    const finalExtra = req.files.extra ? req.files.extra.map((f) => moveIn(f, "extra")) : [];
+    // ลบ job.json ที่ค้างใน staging ไม่มี — persist อยู่ใน jobDir แล้ว
+    jobs.setFiles(job.id, { fullBodyPath: finalFull, facePath: finalFace, extraPaths: finalExtra });
+
+    // เก็บไฟล์ staging ที่เหลือ (ถ้ามี)
+    cleanup(staged.filter((f) => fs.existsSync(f.path) && f.path.startsWith(STAGING_DIR)));
+
+    return res.status(201).json(jobs.getJob(job.id));
+  } catch (err) {
+    cleanup(staged);
+    if (err && err.message && /heightCm|fullBodyPath/.test(err.message)) {
+      return res.status(400).json({ error: err.message });
+    }
+    return res.status(500).json({ error: "failed to create job" });
+  }
+});
+
+app.get("/api/jobs/:id", (req, res) => {
+  const job = jobs.getJob(req.params.id);
+  if (!job) return res.status(404).json({ error: "job not found" });
+  return res.json(job);
+});
+
+// ลบงาน + ไฟล์รูปทั้งหมดของงานนั้น
+app.delete("/api/jobs/:id", (req, res) => {
+  const ok = jobs.removeJob(req.params.id);
+  if (!ok) return res.status(404).json({ error: "job not found" });
+  return res.json({ deleted: true, id: req.params.id });
+});
+
+app.use(express.static(path.join(ROOT, "public")));
+app.get("/", (_req, res) => {
+  res.sendFile(path.join(ROOT, "public", "index.html"));
+});
+
+// multer / validation errors -> 400 ภาษาไทยสั้นๆ
+// eslint-disable-next-line no-unused-vars
+app.use((err, _req, res, _next) => {
+  return res.status(400).json({ error: err && err.message ? err.message : "คำขอไม่ถูกต้อง" });
+});
+
+const PORT = Number(process.env.PORT || 3000);
+
+function start(port = PORT) {
+  return app.listen(port, "127.0.0.1", () => {
+    // eslint-disable-next-line no-console
+    console.log(`figurine-design listening on http://127.0.0.1:${port}`);
+  });
+}
+
+if (require.main === module) {
+  start();
+}
+
+module.exports = { app, start };

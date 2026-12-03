@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ทำฟิกเกอร์จากรูปเก่า</title>
+<style>
+  body { font-family: system-ui, "Segoe UI", Tahoma, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; line-height: 1.7; }
+  label { display: block; margin-top: 1rem; font-weight: bold; }
+  input[type="number"] { width: 6rem; }
+  button { margin-top: 1rem; padding: 0.5rem 1.2rem; cursor: pointer; }
+  #status { margin-top: 1.5rem; padding: 1rem; border: 1px solid #ccc; border-radius: 8px; white-space: pre-wrap; }
+  .note { color: #555; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<h1>ทำฟิกเกอร์จากรูปเก่า</h1>
+<p class="note">ประมวลผล local เป็นหลัก รูปจะไม่ถูกส่งออกนอกเครื่อง ยกเว้นคุณจะติ๊กยินยอมเป็นงานๆ ไป</p>
+
+<form id="jobForm">
+  <label>รูปเต็มตัว (บังคับ) <input type="file" name="fullBody" accept="image/*" required></label>
+  <label>รูปหน้าตรงชัด (แนะนำ ช่วยให้หน้าเหมือน) <input type="file" name="face" accept="image/*"></label>
+  <label>รูปมุมอื่น (ถ้ามี สูงสุด 4 รูป) <input type="file" name="extra" accept="image/*" multiple></label>
+  <label>ความสูงฟิกเกอร์ (cm, 5–30) <input type="number" name="heightCm" value="10" min="5" max="30"></label>
+  <label><input type="checkbox" name="consentOnline"> ยินยอมให้ส่งรูปไปประมวลผลออนไลน์สำหรับงานนี้ (ถ้าไม่ติ๊ก จะทำในเครื่องเท่านั้น)</label>
+  <button type="submit">เริ่มทำฟิกเกอร์</button>
+</form>
+
+<div id="status">ยังไม่มีงาน — เลือกรูปแล้วกดเริ่มได้เลย</div>
+<button id="deleteBtn" type="button" hidden>ลบงานนี้</button>
+
+<script>
+const form = document.getElementById("jobForm");
+const statusBox = document.getElementById("status");
+const deleteBtn = document.getElementById("deleteBtn");
+let jobId = null;
+let timer = null;
+
+function show(job) {
+  statusBox.textContent = "งาน " + job.id + "\nสถานะ: " + job.status + "\nความสูง: " + job.heightCm + " cm\n" + (job.log || []).join("\n");
+  deleteBtn.hidden = false;
+}
+
+async function poll() {
+  if (!jobId) return;
+  const res = await fetch("/api/jobs/" + encodeURIComponent(jobId));
+  if (!res.ok) { statusBox.textContent = "ไม่พบงานนี้แล้ว"; clearInterval(timer); return; }
+  const job = await res.json();
+  show(job);
+  if (job.status === "done" || job.status === "failed") clearInterval(timer);
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = new FormData(form);
+  statusBox.textContent = "กำลังส่งรูป...";
+  const res = await fetch("/api/jobs", { method: "POST", body: data });
+  const job = await res.json();
+  if (!res.ok) { statusBox.textContent = "ส่งไม่สำเร็จ: " + (job.error || res.status); return; }
+  jobId = job.id;
+  show(job);
+  clearInterval(timer);
+  timer = setInterval(poll, 3000);
+});
+
+deleteBtn.addEventListener("click", async () => {
+  if (!jobId) return;
+  if (!confirm("ลบงานนี้พร้อมรูปทั้งหมดใช่ไหม?")) return;
+  await fetch("/api/jobs/" + encodeURIComponent(jobId), { method: "DELETE" });
+  clearInterval(timer);
+  jobId = null;
+  deleteBtn.hidden = true;
+  statusBox.textContent = "ลบงานแล้ว";
+});
+</script>
+</body>
+</html>
