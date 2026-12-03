@@ -328,21 +328,31 @@ let timer = null;
 let jobStart = 0;
 
 function setProgress(mode, text, pct) {
-  // mode: "upload" (0-100) | "working" (indeterminate) | "hide"
+  // mode: "upload" | "working" (both determinate 0-100) | "hide"
   if (mode === "hide") { progressWrap.hidden = true; return; }
   progressWrap.hidden = false;
-  if (mode === "upload") {
-    uploadBar.removeAttribute("value");
-    uploadBar.value = pct;
-    uploadBar.max = 100;
-  } else {
-    uploadBar.removeAttribute("value"); // indeterminate while the worker runs
-  }
+  uploadBar.max = 100;
+  uploadBar.value = Math.max(0, Math.min(100, Number(pct) || 0));
   progressLabel.textContent = text;
 }
 
 function elapsedSec() {
   return jobStart ? Math.floor((Date.now() - jobStart) / 1000) : 0;
+}
+
+function expectedSeconds(job) {
+  if (job.engine === "hunyuan-xpu") {
+    const stepFactor = (job.steps || 20) / 20;
+    const octreeFactor = Math.pow((job.octree || 256) / 256, 2);
+    return Math.round(390 * stepFactor * octreeFactor);
+  }
+  if (job.engine === "cpu-free") return 50;
+  if (job.engine === "online") return 120;
+  return 10;
+}
+
+function workingPercent(job) {
+  return Math.min(95, Math.round((elapsedSec() / Math.max(1, expectedSeconds(job))) * 100));
 }
 
 function modelUrl(id) {
@@ -364,7 +374,8 @@ function show(job) {
     lines.push("งานอยู่ในคิว — อัปโหลดแล้วรัน python worker/make_figurine.py --mock เอง (ยังไม่มี auto-runner)");
   }
   if (job.status === "queued" || job.status === "running") {
-    setProgress("working", "กำลังทำฟิกเกอร์... (รอมาแล้ว " + elapsedSec() + " วินาที)");
+    const pct = workingPercent(job);
+    setProgress("working", "กำลังทำฟิกเกอร์... " + pct + "% (รอมาแล้ว " + elapsedSec() + " วินาที)", pct);
   } else {
     setProgress("hide");
   }
@@ -454,7 +465,8 @@ form.addEventListener("submit", async (e) => {
     setProgress("hide");
     return;
   }
-  setProgress("working", "ส่งรูปเสร็จ — รอทำไฟล์...");
+  const pct = 0;
+  setProgress("working", "ส่งรูปเสร็จ — รอทำไฟล์... " + pct + "%", pct);
   const job = await res.json();
   if (!res.ok) { statusBox.textContent = "ส่งไม่สำเร็จ: " + (job.error || res.status); setProgress("hide"); return; }
   jobId = job.id;

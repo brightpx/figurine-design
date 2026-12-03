@@ -41,6 +41,8 @@ async function main() {
     "viewer hint must explain horizontal=Y and vertical=X drag");
   assert.ok(html.includes("camera.up.set(0, 0, 1)") && html.includes("function cameraAngles"),
     "viewer must compute orbit around the model's Z-up vertical axis");
+  assert.ok(html.includes("function workingPercent") && html.includes("uploadBar.value ="),
+    "progress bar must be determinate with a percentage");
 
   // Height default 10.
   assert.ok(html.includes('value="10"'), "heightCm must default to 10");
