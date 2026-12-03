@@ -16,7 +16,7 @@ async function main() {
   const glb = path.join(tmp, "demo.glb");
   const py = process.env.PYTHON || "python";
   const gen = spawnSync(py, ["-c",
-    "import trimesh; m=trimesh.creation.box(); m.faces=m.faces[3:]; m.export(r'" + glb + "')"],
+    "import trimesh; m=trimesh.creation.icosphere(subdivisions=4); m.faces=m.faces[5:]; m.export(r'" + glb + "')"],
     { cwd: ROOT, encoding: "utf8" });
   assert.equal(gen.status, 0, `failed to make test GLB: ${gen.stderr}`);
 
@@ -38,6 +38,11 @@ async function main() {
     "import trimesh; m=trimesh.load(r'" + stl + "'); print(m.is_watertight)"],
     { cwd: ROOT, encoding: "utf8" });
   assert.equal(check.stdout.trim(), "True", "imported STL must be watertight");
+  const faces = spawnSync(py, ["-c",
+    "import trimesh; print(len(trimesh.load(r'" + stl + "').faces))"],
+    { cwd: ROOT, encoding: "utf8" });
+  assert.ok(Number(faces.stdout.trim()) > 1000,
+    "voxel pitch must preserve detail, not collapse the model");
 
   const bad = await fetch(base + "/api/import-glb", { method: "POST", body: new FormData() });
   assert.equal(bad.status, 400, "missing GLB must be rejected");

@@ -57,7 +57,8 @@ def main():
         print("rotated upright: bounds=%s" % (mesh.bounds.tolist(),), flush=True)
 
     mesh.apply_translation([0, 0, -mesh.bounds[0][2]])
-    closed = voxel_watertight(mesh)
+    pitch = max(float(np.max(mesh.extents)) / 250.0, 1e-5)
+    closed = voxel_watertight(mesh, pitch=pitch)
     print("repaired: faces=%d watertight=%s" % (len(closed.faces), closed.is_watertight), flush=True)
     printable = make_print_ready(closed, height_cm=args.height)
     out_dir = os.path.dirname(os.path.abspath(args.out))
