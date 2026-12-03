@@ -68,7 +68,9 @@ def refine_photo(body_path, face_path, out_path):
     region = body[by:by + bh, bx:bx + bw].astype(np.float32)
     blended = crop.astype(np.float32) * mask_t + region * (1 - mask_t)
     body[by:by + bh, bx:bx + bw] = np.clip(blended, 0, 255).astype(np.uint8)
-    cv2.imwrite(out_path, body)
+    if not cv2.imwrite(out_path, body):
+        _copy(body_path, out_path)
+        return False
     return True
 
 

@@ -20,13 +20,14 @@ function python() {
 }
 
 function photoFor(job) {
-  return job.facePath || job.fullBodyPath;
+  // Full-body photo is mandatory; face photo is only a refinement hint.
+  return job.fullBodyPath;
 }
 
 function commandFor(job) {
   if (!job) throw new Error("job required");
-  const out = path.join(DATA_DIR, job.id, "model.stl");
-  const input = path.join(DATA_DIR, job.id);
+  const out = require("./jobs").jobStlPath(job.id);
+  const input = require("./jobs").jobDir(job.id);
   const photo = photoFor(job);
   const h = String(job.heightCm || 10);
   const engine = job.engine || "mock";
@@ -67,7 +68,7 @@ function commandFor(job) {
     return {
       cmd: python(),
       args: [path.join(ROOT, "worker", "tripo_online.py"),
-             "--input", photo, "--height", h, "--out", out],
+             "--input", photo, "--height", h, "--out", out, "--consent-online"],
       out,
     };
   }
@@ -84,13 +85,14 @@ function runNextJob({ jobs, spawn = spawnSync } = {}) {
     let { cmd, args, out, timeoutMs } = commandFor(job);
     const photo = photoFor(job);
     if (
+      job.engine !== "mock" &&
       job.facePath &&
       photo &&
       fs.existsSync(photo) &&
       fs.existsSync(job.facePath)
     ) {
       const refined = path.join(DATA_DIR, job.id, "refined.jpg");
-      fs.mkdirSync(DATA_DIR && path.dirname(refined), { recursive: true });
+      fs.mkdirSync(path.dirname(refined), { recursive: true });
       const fr = spawn(python(), [
         path.join(ROOT, "worker", "face_refine.py"),
         "--body", photo, "--face", job.facePath, "--out", refined,

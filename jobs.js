@@ -80,13 +80,19 @@ function appendLog(job, note) {
   job.log.push(`${new Date().toISOString()} ${note}`);
 }
 
+function timeoutFor(job) {
+  if (job && job.engine === "hunyuan-xpu") return 45 * 60 * 1000;
+  return RUN_TIMEOUT_MS;
+}
+
 function applyTimeout(job) {
   if (!job || job.status !== "running") return job;
   const since = Date.parse(job.startedAt || job.updatedAt || job.createdAt);
-  if (!Number.isNaN(since) && Date.now() - since > RUN_TIMEOUT_MS) {
+  const limit = timeoutFor(job);
+  if (!Number.isNaN(since) && Date.now() - since > limit) {
     job.status = "failed";
     job.updatedAt = new Date().toISOString();
-    appendLog(job, "timeout 20min");
+    appendLog(job, `timeout ${Math.round(limit / 60000)}min`);
     persist(job);
   }
   return job;

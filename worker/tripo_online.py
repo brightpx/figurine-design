@@ -56,9 +56,14 @@ def main():
     ap.add_argument("--input", required=True)
     ap.add_argument("--height", type=float, default=10.0)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--consent-online", action="store_true",
+                    help="required per-job consent: never upload without it")
     ap.add_argument("--model", default="v3.1-20260211")
     ap.add_argument("--texture-quality", default="standard")
     args = ap.parse_args()
+    if not args.consent_online:
+        print("consent required for online engine (pass --consent-online)", file=sys.stderr)
+        return 2
 
     from clean_mesh import make_print_ready
     import trimesh
@@ -103,4 +108,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

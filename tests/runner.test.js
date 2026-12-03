@@ -55,7 +55,9 @@ async function main() {
   );
   fs.writeFileSync(faceBody, png);
   fs.writeFileSync(faceOnly, png);
-  const faceJob = jobs.createJob({ fullBodyPath: faceBody, facePath: faceOnly });
+  const faceJob = jobs.createJob({
+    fullBodyPath: faceBody, facePath: faceOnly, engine: "cpu-free",
+  });
   const calls = [];
   const faceSpawn = (cmd, args) => {
     calls.push(args.join(" "));
@@ -72,7 +74,12 @@ async function main() {
   const refined = runner.runNextJob({ jobs, spawn: faceSpawn });
   assert.equal(refined.status, "done");
   assert.ok(calls.some((c) => c.includes("face_refine.py")), "runner must preprocess face photo");
-  assert.ok(calls.some((c) => c.includes("refined.jpg")), "engine must receive refined image");
+  const refineCall = calls.find((c) => c.includes("face_refine.py"));
+  assert.ok(refineCall.includes("--body " + faceBody), "face refine must use full-body photo as --body");
+  assert.ok(refineCall.includes("--face " + faceOnly), "face refine must use front photo as --face");
+  const engineCall = calls.find((c) => c.includes("make_figurine.py"));
+  assert.ok(engineCall.includes("refined.jpg"), "engine must receive body-derived refined image");
+  assert.ok(!engineCall.includes("real-face.jpg"), "engine must not receive face-only photo");
 
   console.log("figurine-runner tests PASS");
 }

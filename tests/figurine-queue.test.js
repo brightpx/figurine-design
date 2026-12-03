@@ -57,7 +57,15 @@ async function main() {
   await sleep(600);
   const flipped = fastJobs.getJob(auto.id);
   assert.equal(flipped.status, "failed");
-  assert.ok(flipped.log.join("\n").includes("timeout 20min"));
+  assert.ok(flipped.log.join("\n").includes("timeout"));
+
+  // Hunyuan-xpu jobs get a longer allowance and must not flip on the short timeout.
+  const hy = fastJobs.createJob({ fullBodyPath: "h.jpg", engine: "hunyuan-xpu" });
+  fastJobs.setStatus(hy.id, "running");
+  await sleep(600);
+  assert.equal(fastJobs.getJob(hy.id).status, "running",
+    "hunyuan-xpu must not use the 20-minute default timeout");
+
   // Persisted flip survives reload
   delete require.cache[require.resolve("../jobs")];
   delete process.env.JOB_TIMEOUT_MS;

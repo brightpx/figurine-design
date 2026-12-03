@@ -29,10 +29,8 @@ function isValidId(id) {
   return typeof id === "string" && ID_RE.test(id);
 }
 
-// ข้อจำกัดที่รู้แล้ว (I1): งานค้าง queued จนกว่าจะรัน worker เอง (ยังไม่มี auto-runner)
-// ส่ง hint กลับไปพร้อม status queued เพื่อให้ UI อธิบายขั้นตอน manual ต่อได้
-const QUEUED_HINT =
-  "ยังอยู่ในคิว — อัปโหลดแล้วรัน worker เอง: python worker/make_figurine.py --mock --height <cm> --input data/<jobId>/ --out data/<jobId>/model.stl (ยังไม่มี auto-runner)";
+// queued jobs are picked up by the serial runner within ~2s
+const QUEUED_HINT = "ยังอยู่ในคิว — runner จะเริ่มทำอัตโนมัติในไม่กี่วินาที";
 
 function withQueuedHint(job) {
   if (job && job.status === "queued") job.hint = QUEUED_HINT;
@@ -191,7 +189,7 @@ app.get("/api/jobs/:id/model", (req, res) => {
   if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
   const job = jobs.getJob(req.params.id);
   if (!job) return res.status(404).json({ error: "job not found" });
-  const stlPath = path.join(DATA_DIR, job.id, "model.stl");
+  const stlPath = jobs.jobStlPath(job.id);
   if (!fs.existsSync(stlPath)) return res.status(404).json({ error: "model not ready" });
   res.setHeader("Content-Type", "model/stl");
   res.setHeader("Content-Disposition", `attachment; filename="figurine-${job.id}.stl"`);
@@ -212,15 +210,18 @@ app.use((err, _req, res, _next) => {
 const PORT = Number(process.env.PORT || 3000);
 
 function start(port = PORT) {
-  return app.listen(port, "127.0.0.1", () => {
+  const runnerId = startRunner({ jobs });
+  const server = app.listen(port, "127.0.0.1", () => {
     // eslint-disable-next-line no-console
     console.log(`figurine-design listening on http://127.0.0.1:${port}`);
   });
+  server.runnerId = runnerId;
+  server.stopRunner = () => clearInterval(runnerId);
+  return server;
 }
 
 if (require.main === module) {
   start();
-  startRunner({ jobs });
 }
 
 module.exports = { app, start, startRunner };
