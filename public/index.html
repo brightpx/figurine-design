@@ -8,37 +8,170 @@
   body { font-family: system-ui, "Segoe UI", Tahoma, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; line-height: 1.7; }
   label { display: block; margin-top: 1rem; font-weight: bold; }
   input[type="number"] { width: 6rem; }
+  select { margin-top: 0.25rem; }
   button { margin-top: 1rem; padding: 0.5rem 1.2rem; cursor: pointer; }
   #status { margin-top: 1.5rem; padding: 1rem; border: 1px solid #ccc; border-radius: 8px; white-space: pre-wrap; }
+  #viewer { margin-top: 1rem; width: 100%; height: 360px; border: 1px solid #ccc; border-radius: 8px; background: #f7f7f7; }
+  #viewer canvas { width: 100%; height: 100%; display: block; }
   .note { color: #555; font-size: 0.9rem; }
+  .hint { color: #555; font-size: 0.9rem; margin-top: 0.5rem; }
+  .actions a, .actions button { margin-right: 0.5rem; }
 </style>
 </head>
 <body>
 <h1>ทำฟิกเกอร์จากรูปเก่า</h1>
-<p class="note">ประมวลผล local เป็นหลัก รูปจะไม่ถูกส่งออกนอกเครื่อง ยกเว้นคุณจะติ๊กยินยอมเป็นงานๆ ไป</p>
+<p class="note">ประมวลผล local เป็นหลัก รูปจะไม่ถูกส่งออกนอกเครื่อง ยกเว้นคุณจะติ๊กยินยอมให้ใช้เครื่อง online เป็นงานๆ ไป</p>
 
 <form id="jobForm">
-  <label>รูปเต็มตัว (บังคับ) <input type="file" name="fullBody" accept="image/*" required></label>
+  <label>รูปเต็มตัว (บังคับ เห็นทั้งตัว 1 รูป) <input type="file" name="fullBody" accept="image/*" required></label>
   <label>รูปหน้าตรงชัด (แนะนำ ช่วยให้หน้าเหมือน) <input type="file" name="face" accept="image/*"></label>
-  <label>รูปมุมอื่น (ถ้ามี สูงสุด 4 รูป) <input type="file" name="extra" accept="image/*" multiple></label>
+  <label>รูปมุมอื่น (ถ้ามี 2–4 รูป รวมสูงสุด 4 รูป) <input type="file" name="extra" accept="image/*" multiple></label>
   <label>ความสูงฟิกเกอร์ (cm, 5–30) <input type="number" name="heightCm" value="10" min="5" max="30"></label>
-  <label><input type="checkbox" name="consentOnline"> ยินยอมให้ส่งรูปไปประมวลผลออนไลน์สำหรับงานนี้ (ถ้าไม่ติ๊ก จะทำในเครื่องเท่านั้น)</label>
+  <label>เครื่องประมวลผล (engine)
+    <select name="engine">
+      <option value="mock" selected>mock — ทำในเครื่อง (ค่าเริ่ม)</option>
+      <option value="cpu-free">cpu-free — ทำในเครื่องฟรี (TripoSR / Stable Fast 3D)</option>
+      <option value="online">online — ส่งประมวลผลข้างนอก (ต้องติ๊กยินยอม)</option>
+    </select>
+  </label>
+  <label><input type="checkbox" name="consentOnline"> ยินยอมให้ส่งรูปไปประมวลผล online เฉพาะงานนี้เท่านั้น (ถ้าไม่ติ๊ก จะทำในเครื่องเท่านั้น)</label>
+  <p class="note">ความยินยอมมีผลเป็นงานๆ ไป: งานนี้ติ๊ก = ส่งได้เฉพาะงานนี้ งานหน้าต้องติ๊กใหม่</p>
   <button type="submit">เริ่มทำฟิกเกอร์</button>
 </form>
 
 <div id="status">ยังไม่มีงาน — เลือกรูปแล้วกดเริ่มได้เลย</div>
-<button id="deleteBtn" type="button" hidden>ลบงานนี้</button>
+
+<div class="actions">
+  <a id="downloadBtn" href="#" download hidden>Download STL</a>
+  <button id="deleteBtn" type="button" hidden>ลบงานนี้พร้อมรูป</button>
+  <button id="retryBtn" type="button" hidden>ทำใหม่ / เริ่มงานใหม่</button>
+</div>
+
+<h2>พรีวิว 3D</h2>
+<div id="viewer" aria-label="viewer"></div>
+<p class="hint">ลากเพื่อหมุน ใช้ล้อเมาส์หรือนิ้วเพื่อซูม (zoom) — ซูมดูใบหน้า (face) ใกล้ๆ ก่อนโหลดไฟล์ได้</p>
+<p id="viewerFallback" class="note" hidden>ยังแสดงพรีวิว 3D ไม่ได้ — ถ้าอุปกรณ์ offline หรือโหลด Three.js จาก CDN ไม่สำเร็จ จะเห็นข้อความนี้แทน แต่ยังกด Download STL ได้ตามปกติ</p>
+
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script>
+window.__viewerReady = false;
+setTimeout(function () {
+  if (!window.__viewerReady) {
+    var fb = document.getElementById("viewerFallback");
+    if (fb) fb.hidden = false;
+  }
+}, 8000);
+</script>
+<script type="module">
+import * as THREE from "three";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+window.__viewerReady = true;
+
+const viewerEl = document.getElementById("viewer");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(viewerEl.clientWidth || 600, 360);
+viewerEl.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xf7f7f7);
+const camera = new THREE.PerspectiveCamera(45, (viewerEl.clientWidth || 600) / 360, 0.1, 1000);
+camera.position.set(0, -120, 80);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+const light1 = new THREE.DirectionalLight(0xffffff, 1.2);
+light1.position.set(50, -50, 100);
+scene.add(light1);
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+let currentMesh = null;
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+
+async function loadModel(url) {
+  const loader = new STLLoader();
+  return new Promise((resolve, reject) => {
+    loader.load(url, resolve, undefined, reject);
+  });
+}
+
+window.__loadViewerModel = async function (url) {
+  try {
+    const geometry = await loadModel(url);
+    geometry.center();
+    const material = new THREE.MeshStandardMaterial({ color: 0xcccccc });
+    const mesh = new THREE.Mesh(geometry, material);
+    if (currentMesh) {
+      scene.remove(currentMesh);
+      currentMesh.geometry.dispose();
+    }
+    currentMesh = mesh;
+    scene.add(mesh);
+    const box = new THREE.Box3().setFromObject(mesh);
+    const size = box.getSize(new THREE.Vector3()).length();
+    const center = box.getCenter(new THREE.Vector3());
+    controls.target.copy(center);
+    camera.position.set(center.x, center.y - size, center.z + size * 0.6);
+  } catch (err) {
+    const fb = document.getElementById("viewerFallback");
+    if (fb) {
+      fb.hidden = false;
+      fb.textContent = "โหลดพรีวิว 3D ไม่สำเร็จ แต่ยังกด Download STL ได้ตามปกติ";
+    }
+  }
+};
+
+window.addEventListener("resize", () => {
+  const w = viewerEl.clientWidth || 600;
+  camera.aspect = w / 360;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, 360);
+});
+</script>
 
 <script>
 const form = document.getElementById("jobForm");
 const statusBox = document.getElementById("status");
 const deleteBtn = document.getElementById("deleteBtn");
+const retryBtn = document.getElementById("retryBtn");
+const downloadBtn = document.getElementById("downloadBtn");
 let jobId = null;
 let timer = null;
 
+function modelUrl(id) {
+  return "/api/jobs/" + encodeURIComponent(id) + "/model";
+}
+
 function show(job) {
-  statusBox.textContent = "งาน " + job.id + "\nสถานะ: " + job.status + "\nความสูง: " + job.heightCm + " cm\n" + (job.log || []).join("\n");
+  const lines = [
+    "งาน " + job.id,
+    "สถานะ: " + job.status + " (queued = รอคิว, running = กำลังทำ, done = เสร็จ, failed = ล้มเหลว)",
+    "ความสูง: " + job.heightCm + " cm",
+    "engine: " + (job.engine || "mock") + (job.consentOnline ? " (ยินยอม online งานนี้)" : " (ทำในเครื่อง)"),
+  ];
+  if (job.status === "done") lines.push("เสร็จแล้ว — ดูพรีวิว 3D ด้านล่าง แล้วกด Download STL ได้เลย");
+  if (job.status === "failed") lines.push("งานล้มเหลว — ดู log แล้วกดทำใหม่ได้");
+  lines.push("", (job.log || []).join("\n"));
+  statusBox.textContent = lines.join("\n");
   deleteBtn.hidden = false;
+  retryBtn.hidden = false;
+  if (job.status === "done") {
+    downloadBtn.hidden = false;
+    downloadBtn.href = modelUrl(job.id);
+    if (window.__loadViewerModel) window.__loadViewerModel(modelUrl(job.id));
+  } else {
+    downloadBtn.hidden = true;
+  }
 }
 
 async function poll() {
@@ -50,9 +183,23 @@ async function poll() {
   if (job.status === "done" || job.status === "failed") clearInterval(timer);
 }
 
+function resetAll() {
+  clearInterval(timer);
+  jobId = null;
+  form.reset();
+  deleteBtn.hidden = true;
+  retryBtn.hidden = true;
+  downloadBtn.hidden = true;
+  statusBox.textContent = "ยังไม่มีงาน — เลือกรูปแล้วกดเริ่มได้เลย";
+}
+
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const data = new FormData(form);
+  if (data.get("engine") === "online" && !form.querySelector('input[name="consentOnline"]').checked) {
+    statusBox.textContent = "ถ้าเลือก engine online ต้องติ๊กยินยอมเฉพาะงานนี้ก่อน (ไม่งั้นรูปจะถูกส่งออกโดยไม่ได้รับอนุญาต)";
+    return;
+  }
   statusBox.textContent = "กำลังส่งรูป...";
   const res = await fetch("/api/jobs", { method: "POST", body: data });
   const job = await res.json();
@@ -67,10 +214,12 @@ deleteBtn.addEventListener("click", async () => {
   if (!jobId) return;
   if (!confirm("ลบงานนี้พร้อมรูปทั้งหมดใช่ไหม?")) return;
   await fetch("/api/jobs/" + encodeURIComponent(jobId), { method: "DELETE" });
-  clearInterval(timer);
-  jobId = null;
-  deleteBtn.hidden = true;
-  statusBox.textContent = "ลบงานแล้ว";
+  resetAll();
+  statusBox.textContent = "ลบงานนี้พร้อมรูปทั้งหมดแล้ว";
+});
+
+retryBtn.addEventListener("click", () => {
+  resetAll();
 });
 </script>
 </body>

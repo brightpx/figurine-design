@@ -1,0 +1,129 @@
+"use strict";
+
+// Task 4: Preview + download + delete UI pins.
+// - HTML has upload inputs (fullBody/face/extra), heightCm default 10,
+//   unchecked consentOnline checkbox + engine picker, Three.js viewer with
+//   rotate/zoom + face hint, offline fallback text, local-first notice,
+//   Download STL + delete + retry buttons, status polling for
+//   queued/running/done/failed.
+// - Server serves GET /api/jobs/:id/model (404 until model.stl exists).
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..");
+// Isolate persistence per test run via temp DATA_DIR (must be set before requiring server).
+const tmpDir = path.join(ROOT, "data", "_test-ui-tmp");
+process.env.DATA_DIR = tmpDir;
+if (fs.existsSync(tmpDir)) {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+fs.mkdirSync(tmpDir, { recursive: true });
+
+async function main() {
+  const html = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
+
+  // Step 1 (plan): form fields present.
+  assert.ok(html.includes("fullBody"), "html must contain fullBody input");
+  assert.ok(html.includes('name="face"'), "html must contain face input");
+  assert.ok(html.includes('name="extra"'), "html must contain extra input");
+  assert.ok(html.includes("consentOnline"), "html must contain consentOnline checkbox");
+  assert.ok(html.includes("heightCm"), "html must contain heightCm input");
+  assert.ok(html.toLowerCase().includes("three") || html.includes("viewer"), "html must mention three/viewer");
+
+  // Step 5 pin (Review Focus): face-zoom hint.
+  assert.ok(html.includes("zoom") || html.includes("ซูม") || html.includes("face"), "html must have zoom/face hint");
+
+  // Height default 10.
+  assert.ok(html.includes('value="10"'), "heightCm must default to 10");
+
+  // Consent checkbox defaults to unchecked (local-only default).
+  const consentTag = html.match(/<input[^>]*name="consentOnline"[^>]*>/);
+  assert.ok(consentTag, "consent checkbox input tag must exist");
+  assert.ok(!/checked/.test(consentTag[0]), "consent checkbox must default to unchecked");
+
+  // Engine picker wires the engine field (Task 3 gate: online needs per-job consent).
+  assert.ok(html.includes('name="engine"'), "html must contain engine picker");
+  assert.ok(html.includes("mock"), "engine picker must offer mock");
+  assert.ok(html.includes("cpu-free"), "engine picker must offer cpu-free");
+  assert.ok(html.includes("online"), "engine picker must offer online");
+
+  // Viewer container + Three.js CDN + offline fallback text.
+  assert.ok(html.includes("viewer"), "html must contain viewer element");
+  assert.ok(/unpkg|cdn|three.*\.js/i.test(html), "html must load Three.js from CDN");
+  assert.ok(/offline|ออฟไลน์/i.test(html), "html must have offline fallback message");
+
+  // Local-first notice + per-job consent text (Thai).
+  assert.ok(html.toLowerCase().includes("local"), "html must state local-first processing");
+  assert.ok(/งานนี้|เป็นงาน/.test(html), "html must explain consent applies per job");
+
+  // Buttons: Download STL, delete job, retry/new.
+  assert.ok(/download/i.test(html) && html.includes("STL"), "html must have Download STL button");
+  assert.ok(html.includes("ลบงาน") || /delete/i.test(html), "html must have delete-job button");
+  assert.ok(/เริ่มงานใหม่|ทำใหม่|งานใหม่|retry|new/i.test(html), "html must have retry/new button");
+
+  // Status polling of GET /api/jobs/:id with all four statuses.
+  assert.ok(html.includes("/api/jobs/"), "html must poll GET /api/jobs/:id");
+  for (const s of ["queued", "running", "done", "failed"]) {
+    assert.ok(html.includes(s), `html must handle status ${s}`);
+  }
+  assert.ok(html.includes("/model"), "html must link the STL model endpoint");
+
+  // Server: model endpoint 404s until model.stl exists, then serves it;
+  // delete still removes the job.
+  const { app } = require("../server");
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  try {
+    const port = server.address().port;
+    const base = `http://127.0.0.1:${port}`;
+
+    const form = new FormData();
+    form.append("fullBody", new Blob([Buffer.from("fake-image-bytes")], { type: "image/jpeg" }), "full.jpg");
+    let res = await fetch(`${base}/api/jobs`, { method: "POST", body: form });
+    assert.equal(res.status, 201, `expected 201 creating job, got ${res.status}`);
+    const job = await res.json();
+
+    res = await fetch(`${base}/api/jobs/${job.id}`);
+    assert.equal(res.status, 200, `expected 200 for job status, got ${res.status}`);
+
+    res = await fetch(`${base}/api/jobs/${job.id}/model`);
+    assert.equal(res.status, 404, `expected 404 for missing model, got ${res.status}`);
+
+    fs.writeFileSync(path.join(tmpDir, job.id, "model.stl"), "solid mock\nendsolid mock\n", "utf8");
+    res = await fetch(`${base}/api/jobs/${job.id}/model`);
+    assert.equal(res.status, 200, `expected 200 for model download, got ${res.status}`);
+    assert.ok(String(res.headers.get("content-type") || "").includes("model/stl"), "model must be served as STL");
+    assert.ok(String(res.headers.get("content-disposition") || "").includes("attachment"), "model must download as attachment");
+    const stl = await res.text();
+    assert.ok(stl.includes("solid mock"), "model body must be the STL file");
+
+    res = await fetch(`${base}/api/jobs/does-not-exist/model`);
+    assert.equal(res.status, 404, `expected 404 for unknown job model, got ${res.status}`);
+
+    res = await fetch(`${base}/api/jobs/${job.id}`, { method: "DELETE" });
+    assert.equal(res.status, 200, `expected 200 deleting job, got ${res.status}`);
+    res = await fetch(`${base}/api/jobs/${job.id}/model`);
+    assert.equal(res.status, 404, `expected 404 for model of deleted job, got ${res.status}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  console.log("figurine-ui tests PASS");
+}
+
+main()
+  .then(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  })
+  .catch((err) => {
+    console.error("figurine-ui tests FAIL", err);
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+    process.exit(1);
+  });

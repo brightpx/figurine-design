@@ -154,6 +154,18 @@ app.delete("/api/jobs/:id", (req, res) => {
   return res.json({ deleted: true, id: req.params.id });
 });
 
+// ดาวน์โหลด/พรีวิว STL ของงาน: data/<jobId>/model.stl (worker ผลิตไฟล์นี้ไว้)
+// ถ้างานยังไม่เสร็จหรือยังไม่มีไฟล์ -> 404
+app.get("/api/jobs/:id/model", (req, res) => {
+  const job = jobs.getJob(req.params.id);
+  if (!job) return res.status(404).json({ error: "job not found" });
+  const stlPath = path.join(DATA_DIR, job.id, "model.stl");
+  if (!fs.existsSync(stlPath)) return res.status(404).json({ error: "model not ready" });
+  res.setHeader("Content-Type", "model/stl");
+  res.setHeader("Content-Disposition", `attachment; filename="figurine-${job.id}.stl"`);
+  return res.sendFile(stlPath);
+});
+
 app.use(express.static(path.join(ROOT, "public")));
 app.get("/", (_req, res) => {
   res.sendFile(path.join(ROOT, "public", "index.html"));

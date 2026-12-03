@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/figurine-queue.test.js && node tests/figurine-mesh.test.js && node tests/figurine-engine.test.js"
+    "test": "node tests/figurine-queue.test.js && node tests/figurine-mesh.test.js && node tests/figurine-engine.test.js && node tests/figurine-ui.test.js"
   },
   "license": "UNLICENSED",
   "dependencies": {
