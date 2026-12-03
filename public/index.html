@@ -258,7 +258,7 @@ renderer.domElement.addEventListener("pointerdown", (e) => {
   if (!yDragMode) return;
   yDragStartX = e.clientX;
   yDragStartAngle = yAngle;
-  renderer.domElement.setPointerCapture(e.pointerId);
+  try { renderer.domElement.setPointerCapture(e.pointerId); } catch {}
 });
 renderer.domElement.addEventListener("pointermove", (e) => {
   if (!yDragMode || !currentMesh) return;
