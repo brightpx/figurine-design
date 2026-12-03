@@ -106,6 +106,7 @@
   <button type="button" data-view="wireframe">▦ โครงลวด</button>
   <button type="button" data-view="yleft">↶ แกน Y −15°</button>
   <button type="button" data-view="yright">แกน Y +15° ↷</button>
+  <button type="button" data-view="ydrag">✥ ลากหมุนแกน Y</button>
 </div>
 <div class="slider-row" style="margin-top:0.6rem">
   <span class="name">มุมแกน Y (องศา)</span>
@@ -160,6 +161,9 @@ let homeCam = null;
 let homeTarget = null;
 let yAngle = 0;
 let modelBaseQuat = null;
+let yDragMode = false;
+let yDragStartX = 0;
+let yDragStartAngle = 0;
 
 function setYAngle(deg) {
   if (!currentMesh || !modelBaseQuat) return;
@@ -225,6 +229,12 @@ document.querySelectorAll(".viewer-controls button").forEach((btn) => {
     else if (a === "zoomout") zoom(1.25);
     else if (a === "yleft") setYAngle(yAngle - 15);
     else if (a === "yright") setYAngle(yAngle + 15);
+    else if (a === "ydrag") {
+      yDragMode = !yDragMode;
+      controls.enabled = !yDragMode; // let the drag rotate the model instead of the camera
+      renderer.domElement.style.cursor = yDragMode ? "ew-resize" : "grab";
+      btn.classList.toggle("active", yDragMode);
+    }
     else if (a === "reset" && homeCam) {
       camera.position.copy(homeCam);
       controls.target.copy(homeTarget);
@@ -239,6 +249,25 @@ document.querySelectorAll(".viewer-controls button").forEach((btn) => {
       btn.classList.toggle("active", wireframe);
     }
   });
+});
+
+// Drag horizontally on the viewer to spin the model around its Y axis
+// when the "ลากหมุนแกน Y" mode is active.
+renderer.domElement.style.cursor = "grab";
+renderer.domElement.addEventListener("pointerdown", (e) => {
+  if (!yDragMode) return;
+  yDragStartX = e.clientX;
+  yDragStartAngle = yAngle;
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener("pointermove", (e) => {
+  if (!yDragMode || !currentMesh) return;
+  const dx = e.clientX - yDragStartX;
+  setYAngle(yDragStartAngle + dx * 0.6); // 0.6° per pixel
+});
+renderer.domElement.addEventListener("pointerup", (e) => {
+  if (!yDragMode) return;
+  try { renderer.domElement.releasePointerCapture(e.pointerId); } catch {}
 });
 
 window.__loadViewerModel = async function (url) {
