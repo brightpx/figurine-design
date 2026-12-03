@@ -87,28 +87,10 @@
 <div class="tab-panel-root">
 <p class="note" style="text-align:center">ประมวลผล local เป็นหลัก — งานจะรันอัตโนมัติ (serial ทีละงาน) ถ้าอยากได้ลาย/สี ให้ส่ง GLB จาก AI Playground เข้า <code>worker/import_glb.py</code></p>
 <form id="jobForm">
-  <label>รูปเต็มตัว (บังคับ เห็นทั้งตัว 1 รูป) <input type="file" name="fullBody" accept="image/*"></label>
-  <label>รูปหน้าตรงชัด (แนะนำ ช่วยให้หน้าเหมือน) <input type="file" name="face" accept="image/*"></label>
-  <label>รูปมุมอื่น (ถ้ามี 2–4 รูป รวมสูงสุด 4 รูป) <input type="file" name="extra" accept="image/*" multiple></label>
-  <label>ความสูงฟิกเกอร์ (cm, 5–30) <input type="number" name="heightCm" value="10" min="5" max="30"></label>
-  <label>เครื่องประมวลผล (engine)
-    <select name="engine">
-      <option value="mock" selected>mock — ทำในเครื่อง (ค่าเริ่ม)</option>
-      <option value="cpu-free">cpu-free — ทำในเครื่องฟรี (TripoSR / Stable Fast 3D)</option>
-      <option value="hunyuan-xpu">hunyuan-xpu — ทำบน Intel Arc (ละเอียดสุด)</option>
-      <option value="online">online — ส่งประมวลผลข้างนอก (ต้องติ๊กยินยอม)</option>
-    </select>
-  </label>
-  <label><input type="checkbox" name="consentOnline"> ยินยอมให้ส่งรูปไปประมวลผล online เฉพาะงานนี้เท่านั้น (ถ้าไม่ติ๊ก จะทำในเครื่องเท่านั้น)</label>
-  <p class="note">ความยินยอมมีผลเป็นงานๆ ไป: งานนี้ติ๊ก = ส่งได้เฉพาะงานนี้ งานหน้าต้องติ๊กใหม่</p>
-  <button type="submit" class="primary">เริ่มทำฟิกเกอร์ →</button>
+  <div id="presetFormFields"></div>
+  <button type="submit" class="primary">เริ่มทำ →</button>
 </form>
-<div class="panel" id="glbPanel">
-  <h2>นำเข้าโมเดลจาก AI Playground (มีสี/ลาย)</h2>
-  <p class="note">Export เป็น .glb แล้วกดปุ่มนี้ — ระบบจะซ่อม mesh เติมฐาน แล้วทำ STL ให้พร้อมพิมพ์</p>
-  <label>ไฟล์ GLB <input type="file" id="glbFile" accept=".glb,.gltf,model/gltf-binary"></label>
-  <button type="button" class="primary" id="importGlbBtn">นำเข้า GLB → STL</button>
-</div>
+<div id="glbHost"></div>
 <div class="panel" id="tuningPanel">
   <h2 id="presetTitle">ตั้งค่าโมเดล</h2>
   <div id="dynamicSettings"></div>
@@ -127,6 +109,33 @@
 <div class="viewerSlot"></div>
 </div>
 </template>
+
+<template id="threeDFieldsTemplate">
+  <label>รูปเต็มตัว (บังคับ เห็นทั้งตัว 1 รูป) <input type="file" name="fullBody" accept="image/*"></label>
+  <label>รูปหน้าตรงชัด (แนะนำ ช่วยให้หน้าเหมือน) <input type="file" name="face" accept="image/*"></label>
+  <label>รูปมุมอื่น (ถ้ามี 2–4 รูป รวมสูงสุด 4 รูป) <input type="file" name="extra" accept="image/*" multiple></label>
+  <label>ความสูงฟิกเกอร์ (cm, 5–30) <input type="number" name="heightCm" value="10" min="5" max="30"></label>
+  <label>เครื่องประมวลผล (engine)
+    <select name="engine">
+      <option value="mock" selected>mock — ทำในเครื่อง (ค่าเริ่ม)</option>
+      <option value="cpu-free">cpu-free — ทำในเครื่องฟรี (TripoSR / Stable Fast 3D)</option>
+      <option value="hunyuan-xpu">hunyuan-xpu — ทำบน Intel Arc (ละเอียดสุด)</option>
+      <option value="online">online — ส่งประมวลผลข้างนอก (ต้องติ๊กยินยอม)</option>
+    </select>
+  </label>
+  <label><input type="checkbox" name="consentOnline"> ยินยอมให้ส่งรูปไปประมวลผล online เฉพาะงานนี้เท่านั้น (ถ้าไม่ติ๊ก จะทำในเครื่องเท่านั้น)</label>
+  <p class="note">ความยินยอมมีผลเป็นงานๆ ไป: งานนี้ติ๊ก = ส่งได้เฉพาะงานนี้ งานหน้าต้องติ๊กใหม่</p>
+</template>
+
+<template id="glbPanelTemplate">
+<div class="panel" id="glbPanel">
+  <h2>นำเข้าโมเดลจาก AI Playground (มีสี/ลาย)</h2>
+  <p class="note">Export เป็น .glb แล้วกดปุ่มนี้ — ระบบจะซ่อม mesh เติมฐาน แล้วทำ STL ให้พร้อมพิมพ์</p>
+  <label>ไฟล์ GLB <input type="file" id="glbFile" accept=".glb,.gltf,model/gltf-binary"></label>
+  <button type="button" class="primary" id="importGlbBtn">นำเข้า GLB → STL</button>
+</div>
+</template>
+
 <div class="footer"><span>FIGURINE STUDIO · ประมวลผล local-first พร้อมพิมพ์ 3D</span><span>ทำจากรูปเก่าเพื่อตั้งโชว์ค่ะ</span></div>
 
 <script type="importmap">
@@ -337,6 +346,8 @@ const tabsEl = document.getElementById("presetTabs");
 const panelsEl = document.getElementById("tabPanels");
 const viewerWrap = document.getElementById("viewerWrap");
 const tpl = document.getElementById("jobPanelTemplate");
+const threeTpl = document.getElementById("threeDFieldsTemplate");
+const glbTpl = document.getElementById("glbPanelTemplate");
 let presets = [];
 let models = [];
 let activeId = null;
@@ -611,6 +622,31 @@ async function startModelDownload(m, btn, state, panel) {
   }
 }
 
+function renderFormFields(panel, preset) {
+  const host = panel.querySelector("#presetFormFields");
+  const glbHost = panel.querySelector("#glbHost");
+  host.replaceChildren();
+  glbHost.replaceChildren();
+  if (preset.id === "3d-image-to-model") {
+    host.append(threeTpl.content.cloneNode(true));
+    glbHost.append(glbTpl.content.cloneNode(true));
+  } else {
+    for (const s of preset.settings) {
+      if (s.type !== "image" && s.type !== "inpaintMask") continue;
+      const label = document.createElement("label");
+      label.textContent = s.label + " ";
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*";
+      input.name = host.querySelectorAll('input[type="file"]').length === 0 ? "fullBody" : "extra";
+      label.append(input);
+      host.append(label);
+    }
+  }
+  const submit = panel.querySelector('form button[type="submit"]');
+  if (submit) submit.textContent = preset.mediaType === "model3d" ? "เริ่มทำฟิกเกอร์ →" : "Generate →";
+}
+
 function bindPanel(panel, preset) {
   panel._state = { jobId: null, timer: null, jobStart: 0, lastJob: null };
   panel.querySelector("#presetTitle").textContent = "ตั้งค่า: " + preset.name;
@@ -618,25 +654,29 @@ function bindPanel(panel, preset) {
   desc.className = "note";
   desc.textContent = `${preset.category || "model"} — ${preset.description || ""}`.trim();
   panel.querySelector("#tuningPanel").insertBefore(desc, panel.querySelector("#dynamicSettings"));
+  renderFormFields(panel, preset);
   renderSettings(panel, preset);
   renderModels(panel, preset);
 
   panel.querySelector("form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
-    const fullBody = form.querySelector('[name="fullBody"]');
-    if (!fullBody.files || fullBody.files.length === 0) {
-      panel.querySelector("#status").textContent = "กรุณาเลือกรูปเต็มตัวก่อนกดเริ่ม";
+    const fileInputs = [...form.querySelectorAll('input[type="file"]')];
+    if (fileInputs.length > 0 && !fileInputs.some((i) => i.files && i.files.length > 0)) {
+      panel.querySelector("#status").textContent = "กรุณาเลือกไฟล์รูปที่ต้องการก่อนกดเริ่ม";
       return;
     }
     const data = new FormData(form);
+    if (!data.get("heightCm")) data.set("heightCm", "10");
+    if (!data.get("engine")) data.set("engine", "mock");
     const params = collectParams(panel);
     data.set("params", JSON.stringify(params));
     data.set("preset", preset.id);
     for (const key of ["numChunks", "octree", "steps", "cfg", "voxelAlgo"]) {
       if (params[key] !== undefined) data.set(key, params[key]);
     }
-    if (data.get("engine") === "online" && !form.querySelector('[name="consentOnline"]').checked) {
+    const consent = form.querySelector('[name="consentOnline"]');
+    if (data.get("engine") === "online" && consent && !consent.checked) {
       panel.querySelector("#status").textContent = "เลือก online ต้องติ๊กยินยอมก่อน";
       return;
     }
@@ -670,7 +710,8 @@ function bindPanel(panel, preset) {
     st.timer = setInterval(() => poll(panel), 3000);
   });
 
-  panel.querySelector("#importGlbBtn").addEventListener("click", async () => {
+  const importBtn = panel.querySelector("#importGlbBtn");
+  if (importBtn) importBtn.addEventListener("click", async () => {
     const fileInput = panel.querySelector("#glbFile");
     if (!fileInput.files || fileInput.files.length === 0) {
       panel.querySelector("#status").textContent = "เลือกไฟล์ .glb ก่อน";

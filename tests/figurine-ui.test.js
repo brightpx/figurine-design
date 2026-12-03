@@ -60,6 +60,8 @@ async function main() {
     "each tab must own a cloned, independent panel");
   assert.ok(html.includes("cat-") && html.includes("p.description"),
     "tabs must be color-coded by category and carry descriptions");
+  assert.ok(html.includes("function renderFormFields") && html.includes('id="glbHost"'),
+    "forms must be generated per preset instead of cloned identically");
   assert.ok(html.includes('id="presetTabs"') && html.includes('id="dynamicSettings"') &&
     html.includes("/api/presets"), "UI must render model-specific settings from preset catalog");
   assert.ok(html.includes('id="presetTabs"') && html.includes("requiredModels"),
