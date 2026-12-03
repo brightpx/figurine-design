@@ -1,0 +1,211 @@
+"use strict";
+
+// คิวงานแบบ serial ทีละงาน: เก็บใน memory + persist เป็น JSON ใต้ data/<jobId>/job.json
+// ใช้ path.join เสมอ (รันบน Windows ได้)
+
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+
+const { normalizeEngine } = require("./worker/engines");
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+const RUN_TIMEOUT_MS = Number(process.env.JOB_TIMEOUT_MS || 20 * 60 * 1000);
+
+const STATUSES = ["queued", "running", "done", "failed"];
+const MIN_HEIGHT_CM = 5;
+const MAX_HEIGHT_CM = 30;
+
+// Allowlist กัน path traversal: job id ต้องเป็น UUID (hex + ขีด) เท่านั้น
+// ใช้ก่อนแตะ fs ทุกครั้ง (jobPath / getJob / removeJob / setStatus / setFiles)
+const ID_RE = /^[0-9a-f-]{8,36}$/i;
+
+function isValidId(id) {
+  return typeof id === "string" && ID_RE.test(id);
+}
+
+function assertValidId(id) {
+  if (!isValidId(id)) {
+    throw new Error(`invalid id: ${id}`);
+  }
+}
+
+const cache = new Map();
+
+function dataDir() {
+  return process.env.DATA_DIR || DATA_DIR;
+}
+
+function jobPath(id) {
+  assertValidId(id);
+  return path.join(dataDir(), id, "job.json");
+}
+
+function ensureDataDir() {
+  fs.mkdirSync(dataDir(), { recursive: true });
+}
+
+function persist(job) {
+  const dir = path.join(dataDir(), job.id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(jobPath(job.id), JSON.stringify(job, null, 2) + "\n", "utf8");
+}
+
+function loadFromDisk(id) {
+  if (!isValidId(id)) return undefined;
+  const file = jobPath(id);
+  if (!fs.existsSync(file)) return undefined;
+  try {
+    const job = JSON.parse(fs.readFileSync(file, "utf8"));
+    cache.set(id, job);
+    return job;
+  } catch (err) {
+    // ไฟล์เสีย (JSON พัง): เก็บ log ไว้ debug แต่คงพฤติกรรมเดิมคือทำเหมือนไม่เจองาน (404)
+    // eslint-disable-next-line no-console
+    console.error(`corrupt job.json for id ${id}: ${err && err.message ? err.message : err}`);
+    return undefined;
+  }
+}
+
+function appendLog(job, note) {
+  job.log = job.log || [];
+  job.log.push(`${new Date().toISOString()} ${note}`);
+}
+
+function applyTimeout(job) {
+  if (!job || job.status !== "running") return job;
+  const since = Date.parse(job.startedAt || job.updatedAt || job.createdAt);
+  if (!Number.isNaN(since) && Date.now() - since > RUN_TIMEOUT_MS) {
+    job.status = "failed";
+    job.updatedAt = new Date().toISOString();
+    appendLog(job, "timeout 20min");
+    persist(job);
+  }
+  return job;
+}
+
+function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, consentOnline = false, engine = "mock" } = {}) {
+  if (!fullBodyPath || typeof fullBodyPath !== "string") {
+    throw new Error("fullBodyPath is required");
+  }
+  const height = Number(heightCm);
+  if (!Number.isFinite(height) || height < MIN_HEIGHT_CM || height > MAX_HEIGHT_CM) {
+    throw new Error(`heightCm must be between ${MIN_HEIGHT_CM} and ${MAX_HEIGHT_CM}`);
+  }
+  const normalizedEngine = normalizeEngine(engine);
+  if (!["mock", "cpu-free", "online"].includes(normalizedEngine)) {
+    throw new Error(`unknown engine: ${engine}`);
+  }
+  if (normalizedEngine === "online" && consentOnline !== true) {
+    throw new Error("consent required for online engine (pass consentOnline=true per job)");
+  }
+  ensureDataDir();
+  const now = new Date().toISOString();
+  const job = {
+    id: crypto.randomUUID(),
+    status: "queued",
+    fullBodyPath,
+    facePath: facePath || null,
+    extraPaths: Array.isArray(extraPaths) ? extraPaths : [],
+    heightCm: height,
+    consentOnline: consentOnline === true,
+    engine: normalizedEngine,
+    createdAt: now,
+    updatedAt: now,
+    startedAt: null,
+    log: [],
+  };
+  cache.set(job.id, job);
+  persist(job);
+  return { ...job };
+}
+
+function getJob(id) {
+  if (!isValidId(id)) return undefined;
+  let job = cache.get(id) || loadFromDisk(id);
+  if (!job) return undefined;
+  job = applyTimeout(job);
+  if (!job.engine) job.engine = "mock"; // งานเก่าก่อน Task 3 ไม่มีฟิลด์ engine
+  return { ...job, extraPaths: [...(job.extraPaths || [])], log: [...(job.log || [])] };
+}
+
+function listJobs() {
+  ensureDataDir();
+  const ids = new Set(cache.keys());
+  for (const entry of fs.readdirSync(dataDir(), { withFileTypes: true })) {
+    if (entry.isDirectory() && fs.existsSync(path.join(dataDir(), entry.name, "job.json"))) {
+      ids.add(entry.name);
+    }
+  }
+  const out = [];
+  for (const id of ids) {
+    if (id.startsWith("_")) continue;
+    const job = getJob(id);
+    if (job) out.push(job);
+  }
+  out.sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+  return out;
+}
+
+function setStatus(id, status, note) {
+  assertValidId(id);
+  if (!STATUSES.includes(status)) {
+    throw new Error(`unknown status: ${status}`);
+  }
+  const job = cache.get(id) || loadFromDisk(id);
+  if (!job) {
+    throw new Error(`job not found: ${id}`);
+  }
+  applyTimeout(job);
+  job.status = status;
+  const now = new Date().toISOString();
+  job.updatedAt = now;
+  if (status === "running" && !job.startedAt) {
+    job.startedAt = now;
+  }
+  if (note) {
+    appendLog(job, note);
+  }
+  persist(job);
+  return getJob(id);
+}
+
+// งาน queued เก่าสุด สำหรับ worker แบบ serial ทีละงาน
+function nextQueued() {
+  return listJobs().find((j) => j.status === "queued");
+}
+
+// อัปเดต path ไฟล์หลังย้ายอัปโหลดจาก staging เข้า data/<jobId>/
+function setFiles(id, { fullBodyPath, facePath, extraPaths } = {}) {
+  assertValidId(id);
+  const job = cache.get(id) || loadFromDisk(id);
+  if (!job) {
+    throw new Error(`job not found: ${id}`);
+  }
+  if (fullBodyPath) job.fullBodyPath = fullBodyPath;
+  if (facePath !== undefined) job.facePath = facePath || null;
+  if (extraPaths !== undefined) job.extraPaths = Array.isArray(extraPaths) ? extraPaths : [];
+  job.updatedAt = new Date().toISOString();
+  persist(job);
+  return getJob(id);
+}
+
+function removeJob(id) {
+  assertValidId(id);
+  cache.delete(id);
+  const dir = path.join(dataDir(), id);
+  if (!fs.existsSync(dir)) return false;
+  fs.rmSync(dir, { recursive: true, force: true });
+  return true;
+}
+
+module.exports = {
+  createJob,
+  getJob,
+  listJobs,
+  setStatus,
+  nextQueued,
+  setFiles,
+  removeJob,
+  RUN_TIMEOUT_MS,
+};
