@@ -15,12 +15,15 @@ Needs `trimesh` + `numpy` only.
 ```sh
 python worker/make_figurine.py --mock --height 10 --out data/out.stl
 python worker/make_figurine.py --mock --multi-test --height 10 --out data/out.stl
-python worker/make_figurine.py --mock --engine tripo --height 10 --out data/out.stl
+python worker/make_figurine.py --mock --engine cpu-free --height 10 --out data/out.stl
+python worker/make_figurine.py --mock --engine online --consent-online --height 10 --out data/out.stl
 ```
 
 Options: `--input <data/<jobId>/ dir>` (optional for `--mock`),
 `--height <cm>` (5–30, default 10, includes base),
-`--engine <name>` (Task 3 stub: logged, mock geometry still used).
+`--engine mock|cpu-free|online` (default mock; `cpu-free` = local
+TripoSR/SF3D stub, weights once, timeout 20min; `online` needs
+`--consent-online` per job or the run exits 2).
 
 Output is a watertight STL, total height = `--height`, on a round base
 min 3 mm thick.

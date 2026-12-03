@@ -1,8 +1,9 @@
 """Build a print-ready figurine STL.
 
-Local-only mock pipeline (Task 2). Real reconstruction engine lands in
-Task 3 — `--engine` is accepted now as a passthrough stub so the CLI
-shape stays stable.
+Engine selection (Task 3): Node owns the decision via worker/engines.js,
+this CLI mirrors + revalidates via worker/engines.py. Default is local
+mock; --engine cpu-free is a local TripoSR/SF3D stub (weights once,
+timeout 20min); --engine online needs --consent-online per job.
 """
 
 import argparse
@@ -15,6 +16,11 @@ try:
     from clean_mesh import make_print_ready
 except ImportError:  # `python -m worker.make_figurine` from repo root
     from worker.clean_mesh import make_print_ready
+
+try:
+    from engines import normalize_engine, select_engine
+except ImportError:  # `python -m worker.make_figurine` from repo root
+    from worker.engines import normalize_engine, select_engine
 
 MIN_HEIGHT_CM = 5
 MAX_HEIGHT_CM = 30
@@ -46,8 +52,10 @@ def parse_args(argv=None):
     p.add_argument("--out", required=True, help="output .stl path")
     p.add_argument("--mock", action="store_true", help="build local mock figurine")
     p.add_argument("--multi-test", action="store_true", help="simulate multi-person photo input")
-    # Task 3 stub: accepted and logged, geometry still comes from --mock.
-    p.add_argument("--engine", default=None, help="reconstruction engine (stub for Task 3)")
+    # Task 3: engine selector (mirrors Node). cpu-free/online are stubs for
+    # now — geometry still comes from --mock, but consent is enforced.
+    p.add_argument("--engine", default=None, help="reconstruction engine: mock|cpu-free|online (default mock)")
+    p.add_argument("--consent-online", action="store_true", help="per-job consent to use the online engine")
     return p.parse_args(argv)
 
 
@@ -57,15 +65,39 @@ def main(argv=None):
         print(f"height must be between {MIN_HEIGHT_CM} and {MAX_HEIGHT_CM} cm", file=sys.stderr)
         return 2
     if not args.mock:
-        # No reconstruction engine is implemented yet (lands in Task 3).
-        # Refuse instead of silently building a mock so integration
-        # errors cannot pass unnoticed.
-        print("no engine implemented: pass --mock (Task 3 adds --engine support)", file=sys.stderr)
+        if args.engine is None:
+            # No reconstruction engine is implemented yet (kept from Task 2).
+            # Refuse instead of silently building a mock so integration
+            # errors cannot pass unnoticed.
+            print("no engine implemented: pass --mock (Task 3 adds --engine support)", file=sys.stderr)
+            return 2
+        norm = normalize_engine(args.engine)
+        if norm == "cpu-free":
+            print(
+                "no engine implemented: cpu-free (TripoSR/SF3D weights once,"
+                " timeout 20min) not installed yet, pass --mock for now",
+                file=sys.stderr,
+            )
+            return 2
+        if norm == "online":
+            print("no engine implemented: online engine is a stub, pass --mock for now", file=sys.stderr)
+            return 2
+        print(f"no engine implemented: unknown engine {args.engine!r}", file=sys.stderr)
         return 2
+    if args.engine is not None:
+        # Revalidate the selector (Node owns the decision, Python mirrors).
+        try:
+            selected = select_engine(consent_online=args.consent_online, engine=args.engine)
+        except ValueError as err:
+            print(str(err), file=sys.stderr)
+            return 2
+        print(f"engine stub: {args.engine} (mock geometry used)")
+        if selected == "cpu-free":
+            print("cpu-free stub: TripoSR/SF3D weights once, timeout 20min (mock geometry used)")
+        elif selected == "online":
+            print("online engine: per-job consent given (mock geometry used)")
     if args.input is not None and not os.path.isdir(args.input):
         print(f"warning: input dir not found: {args.input} (continuing with mock)", file=sys.stderr)
-    if args.engine is not None:
-        print(f"engine stub: {args.engine} (mock geometry used)")
     if args.multi_test:
         # Multi-person photo: keep a single prominent subject, warn loudly.
         print("multiple_people: using prominent subject")

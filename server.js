@@ -9,6 +9,7 @@ const crypto = require("node:crypto");
 const multer = require("multer");
 
 const jobs = require("./jobs");
+const { select_engine } = require("./worker/engines");
 
 const app = express();
 app.use(express.json());
@@ -77,6 +78,25 @@ app.post("/api/jobs", uploadFields, (req, res) => {
     }
     const heightCm = req.body.heightCm === undefined || req.body.heightCm === "" ? 10 : Number(req.body.heightCm);
     const consentOnline = parseConsentOnline(req.body.consentOnline);
+    // Engine selector (Task 3): default local mock; engine=online ต้องมี
+    // consentOnline===true เป็นงานๆ ไม่งั้น 400 consent required (กันรูปหลุดขึ้นคลาวด์)
+    const rawEngine = req.body.engine === undefined || req.body.engine === "" ? "mock" : req.body.engine;
+    let engine = "mock";
+    try {
+      engine = select_engine({
+        hasFace: !!(req.files && req.files.face),
+        extraCount: req.files && req.files.extra ? req.files.extra.length : 0,
+        consentOnline,
+        engine: rawEngine,
+      });
+    } catch (err) {
+      cleanup(staged);
+      const msg = err && err.message ? err.message : "invalid engine";
+      if (/consent required/.test(msg)) {
+        return res.status(400).json({ error: "consent required for online engine" });
+      }
+      return res.status(400).json({ error: msg });
+    }
 
     job = jobs.createJob({
       fullBodyPath: fullBody.path,
@@ -84,6 +104,7 @@ app.post("/api/jobs", uploadFields, (req, res) => {
       extraPaths: req.files.extra ? req.files.extra.map((f) => f.path) : [],
       heightCm,
       consentOnline,
+      engine,
     });
 
     // ย้ายไฟล์เข้า data/<jobId>/
@@ -113,7 +134,7 @@ app.post("/api/jobs", uploadFields, (req, res) => {
         // ignore
       }
     }
-    if (err && err.message && /heightCm|fullBodyPath/.test(err.message)) {
+    if (err && err.message && /heightCm|fullBodyPath|engine|consent/.test(err.message)) {
       return res.status(400).json({ error: err.message });
     }
     return res.status(500).json({ error: "failed to create job" });

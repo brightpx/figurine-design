@@ -7,6 +7,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
+const { normalizeEngine } = require("./worker/engines");
+
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const RUN_TIMEOUT_MS = Number(process.env.JOB_TIMEOUT_MS || 20 * 60 * 1000);
 
@@ -63,13 +65,20 @@ function applyTimeout(job) {
   return job;
 }
 
-function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, consentOnline = false } = {}) {
+function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, consentOnline = false, engine = "mock" } = {}) {
   if (!fullBodyPath || typeof fullBodyPath !== "string") {
     throw new Error("fullBodyPath is required");
   }
   const height = Number(heightCm);
   if (!Number.isFinite(height) || height < MIN_HEIGHT_CM || height > MAX_HEIGHT_CM) {
     throw new Error(`heightCm must be between ${MIN_HEIGHT_CM} and ${MAX_HEIGHT_CM}`);
+  }
+  const normalizedEngine = normalizeEngine(engine);
+  if (!["mock", "cpu-free", "online"].includes(normalizedEngine)) {
+    throw new Error(`unknown engine: ${engine}`);
+  }
+  if (normalizedEngine === "online" && consentOnline !== true) {
+    throw new Error("consent required for online engine (pass consentOnline=true per job)");
   }
   ensureDataDir();
   const now = new Date().toISOString();
@@ -81,6 +90,7 @@ function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, con
     extraPaths: Array.isArray(extraPaths) ? extraPaths : [],
     heightCm: height,
     consentOnline: consentOnline === true,
+    engine: normalizedEngine,
     createdAt: now,
     updatedAt: now,
     startedAt: null,
@@ -95,6 +105,7 @@ function getJob(id) {
   let job = cache.get(id) || loadFromDisk(id);
   if (!job) return undefined;
   job = applyTimeout(job);
+  if (!job.engine) job.engine = "mock"; // งานเก่าก่อน Task 3 ไม่มีฟิลด์ engine
   return { ...job, extraPaths: [...(job.extraPaths || [])], log: [...(job.log || [])] };
 }
 
