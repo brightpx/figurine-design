@@ -1,0 +1,26 @@
+# worker
+
+Local-only mesh pipeline. No network, no GPU, no Blender.
+
+## Setup
+
+```sh
+pip install -r worker/requirements.txt
+```
+
+Needs `trimesh` + `numpy` only.
+
+## Usage
+
+```sh
+python worker/make_figurine.py --mock --height 10 --out data/out.stl
+python worker/make_figurine.py --mock --multi-test --height 10 --out data/out.stl
+python worker/make_figurine.py --mock --engine tripo --height 10 --out data/out.stl
+```
+
+Options: `--input <data/<jobId>/ dir>` (optional for `--mock`),
+`--height <cm>` (5–30, default 10, includes base),
+`--engine <name>` (Task 3 stub: logged, mock geometry still used).
+
+Output is a watertight STL, total height = `--height`, on a round base
+min 3 mm thick.
