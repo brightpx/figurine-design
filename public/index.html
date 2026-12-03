@@ -106,14 +106,13 @@
   <button type="button" data-view="wireframe">▦ โครงลวด</button>
   <button type="button" data-view="yleft">↶ แกน Y −15°</button>
   <button type="button" data-view="yright">แกน Y +15° ↷</button>
-  <button type="button" data-view="ydrag">✥ ลากหมุนแกน Y</button>
 </div>
 <div class="slider-row" style="margin-top:0.6rem">
   <span class="name">มุมแกน Y (องศา)</span>
   <input type="range" id="yRange" min="0" max="360" step="5" value="0">
   <output id="yOut">0</output>
 </div>
-<p class="hint">ลากเพื่อหมุน ใช้ล้อเมาส์หรือนิ้วเพื่อซูม (zoom) — ซูมดูใบหน้า (face) ใกล้ๆ ก่อนโหลดไฟล์ได้</p>
+<p class="hint">ลากเมาส์บนพรีวิวได้เลยเพื่อหมุนแกน Y — กด Shift + ลากเพื่อหมุนกล้อง (zoom ใช้ล้อเมาส์)</p>
 <p id="viewerFallback" class="note" hidden>ยังแสดงพรีวิว 3D ไม่ได้ — ถ้าอุปกรณ์ offline หรือโหลด Three.js จาก CDN ไม่สำเร็จจะเห็นข้อความนี้แทน แต่ยังกด Download STL ได้ตามปกติ</p>
 </div>
 <div class="footer"><span>FIGURINE STUDIO · ประมวลผล local-first พร้อมพิมพ์ 3D</span><span>ทำจากรูปเก่าเพื่อตั้งโชว์ค่ะ</span></div>
@@ -161,7 +160,7 @@ let homeCam = null;
 let homeTarget = null;
 let yAngle = 0;
 let modelBaseQuat = null;
-let yDragMode = false;
+let yDragging = false;
 let yDragStartX = 0;
 let yDragStartAngle = 0;
 
@@ -229,12 +228,6 @@ document.querySelectorAll(".viewer-controls button").forEach((btn) => {
     else if (a === "zoomout") zoom(1.25);
     else if (a === "yleft") setYAngle(yAngle - 15);
     else if (a === "yright") setYAngle(yAngle + 15);
-    else if (a === "ydrag") {
-      yDragMode = !yDragMode;
-      controls.enabled = !yDragMode; // let the drag rotate the model instead of the camera
-      renderer.domElement.style.cursor = yDragMode ? "ew-resize" : "grab";
-      btn.classList.toggle("active", yDragMode);
-    }
     else if (a === "reset" && homeCam) {
       camera.position.copy(homeCam);
       controls.target.copy(homeTarget);
@@ -251,24 +244,29 @@ document.querySelectorAll(".viewer-controls button").forEach((btn) => {
   });
 });
 
-// Drag horizontally on the viewer to spin the model around its Y axis
-// when the "ลากหมุนแกน Y" mode is active.
-renderer.domElement.style.cursor = "grab";
-renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (!yDragMode) return;
+// Drag horizontally on the viewer spins the model around Y immediately.
+// Shift+drag (or right-drag) is left to OrbitControls for camera orbiting.
+renderer.domElement.style.cursor = "ew-resize";
+viewerEl.addEventListener("pointerdown", (e) => {
+  if (!currentMesh || e.button !== 0 || e.shiftKey) return;
+  yDragging = true;
+  controls.enabled = false; // capture phase runs before OrbitControls' listener
   yDragStartX = e.clientX;
   yDragStartAngle = yAngle;
   try { renderer.domElement.setPointerCapture(e.pointerId); } catch {}
-});
+}, true);
 renderer.domElement.addEventListener("pointermove", (e) => {
-  if (!yDragMode || !currentMesh) return;
-  const dx = e.clientX - yDragStartX;
-  setYAngle(yDragStartAngle + dx * 0.6); // 0.6° per pixel
+  if (!yDragging || !currentMesh) return;
+  setYAngle(yDragStartAngle + (e.clientX - yDragStartX) * 0.6);
 });
-renderer.domElement.addEventListener("pointerup", (e) => {
-  if (!yDragMode) return;
+function endYDrag(e) {
+  if (!yDragging) return;
+  yDragging = false;
+  controls.enabled = true;
   try { renderer.domElement.releasePointerCapture(e.pointerId); } catch {}
-});
+}
+renderer.domElement.addEventListener("pointerup", endYDrag);
+renderer.domElement.addEventListener("pointercancel", endYDrag);
 
 window.__loadViewerModel = async function (url) {
   try {
