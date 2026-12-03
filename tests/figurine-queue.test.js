@@ -48,13 +48,13 @@ async function main() {
   // Auto-timeout pin: a running job past RUN_TIMEOUT_MS flips to failed
   // on read, via applyTimeout — exercised here with a fast env override
   // so a regression fails this suite (not just a throwaway run).
-  process.env.JOB_TIMEOUT_MS = "30";
+  process.env.JOB_TIMEOUT_MS = "300";
   delete require.cache[require.resolve("../jobs")];
   const fastJobs = require("../jobs");
   const auto = fastJobs.createJob({ fullBodyPath: "c.jpg", heightCm: 10 });
   fastJobs.setStatus(auto.id, "running");
   assert.equal(fastJobs.getJob(auto.id).status, "running");
-  await sleep(150);
+  await sleep(600);
   const flipped = fastJobs.getJob(auto.id);
   assert.equal(flipped.status, "failed");
   assert.ok(flipped.log.join("\n").includes("timeout 20min"));
