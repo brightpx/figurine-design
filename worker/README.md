@@ -42,3 +42,21 @@ python worker/make_figurine.py --mock --height 10 --input data/<jobId>/ --out da
 เธเนเธญเธเธณเธเธฑเธ”เธ—เธตเนเธฃเธนเนเนเธฅเนเธง: เธเธฒเธเธเธฐเธเนเธฒเธเธชเธ–เธฒเธเธฐ `queued` เธเธเธเธงเนเธฒเธเธฐเธฃเธฑเธเธเธณเธชเธฑเนเธเธเนเธฒเธเธ•เนเธเน€เธญเธ โ€”
 เธญเธฑเธเนเธซเธฅเธ”เนเธฅเนเธงเธฃเธฑเธ `python worker/make_figurine.py --mock` เน€เธญเธเธ—เธธเธเธเธฃเธฑเนเธ
 (เธซเธเนเธฒเน€เธงเนเธเธเนเธกเธตเธเนเธญเธเธงเธฒเธกเน€เธ•เธทเธญเธเนเธงเนเนเธฅเนเธง) เธเธเธเธงเนเธฒ P1 auto-runner เธเธฐเธกเธฒเนเธ—เธ.
+
+## Hunyuan3D-2 บน Intel Arc (ใช้ torch+XPU จาก AI Playground)
+
+ machines ที่มี AI Playground ติดตั้งแล้ว สามารถนำ venv ของเขามาใช้ได้เลยโดยไม่ต้องรันแอป:
+
+```sh
+& 'C:\Users\Public\AI Playground\resources\ComfyUI\.venv\Scripts\python.exe' \
+  worker/hunyuan_spike.py --input <photo.jpg> --height 10 \
+  --steps 20 --octree 256 --cfg 8 --chunks 8000 --voxel 'surface net' \
+  --xpu --model-path 'C:\Users\Possawee\figurine-design\data\models\Hunyuan3D-2' \
+  --out data/hunyuan-xpu.stl
+```
+
+ต้องมี `data/models/Hunyuan3D-2/hunyuan3d-dit-v2-0/{config.yaml,model.fp16.safetensors}`
+(ก็อปปี้มาจากโฟลเดอร์โมเดลของ Playground หรือโหลดจาก HF) — weights อยู่ใน `data/` ที่ git ignore แล้ว.
+ใช้เวลาราว 6-8 นาทีต่อตัว ผลเป็น geometry ล้วน (watertight + ฐาน) ไม่มี texture —
+ถ้าต้องการลายละเอียดแบบมีสี ให้ใช้ฟังก์ชัน 2D-to-3D ใน AI Playground แล้ว export GLB
+เข้ามาทาง `worker/import_glb.py` แทน (คมกว่าเพราะรอบ texture ด้วย).

@@ -50,19 +50,10 @@ def main():
     else:
         dev = "cpu"
     model_path = args.model_path or "tencent/Hunyuan3D-2"
-    weight_file = (r"C:\Users\Public\AI Playground\resources\models\ComfyUI"
-                   r"\checkpoints\tencent---Hunyuan3D-2\hunyuan3d-dit-v2-0\model.fp16.safetensors")
     print(f"loading Hunyuan3D-2 DiT ({dev}) from {model_path}...", flush=True)
-    pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(model_path)
-    if args.xpu:
-        import os
-        from safetensors.torch import load_file
-
-        if os.path.isfile(weight_file):
-            sd = load_file(weight_file)
-            pipe.model.load_state_dict(sd, strict=False)
-            print("loaded Playground fp16 weights", flush=True)
-        pipe.to(dev)
+    pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
+        model_path, device=dev, dtype=torch.float16
+    )
     print("model loaded in %.1fs" % (time.time() - t0), flush=True)
 
     image = Image.open(args.input).convert("RGB")
@@ -84,8 +75,12 @@ def main():
           % (len(mesh.faces), mesh.is_watertight, mesh.bounds.tolist()), flush=True)
 
     spans = mesh.bounds[1] - mesh.bounds[0]
-    if spans[0] >= spans[2]:
+    tallest = int(np.argmax(spans))
+    if tallest == 0:
         mesh.apply_transform(tra.rotation_matrix(-np.pi / 2, [0, 1, 0]))
+    elif tallest == 1:
+        mesh.apply_transform(tra.rotation_matrix(np.pi / 2, [1, 0, 0]))
+    if tallest != 2:
         print("rotated upright: bounds=%s" % (mesh.bounds.tolist(),), flush=True)
 
     printable = make_print_ready(mesh, height_cm=args.height)
