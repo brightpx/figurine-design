@@ -108,6 +108,21 @@ function buildWorkflow(preset, opts) {
       if (Number(node.inputs.seed) < 0) node.inputs.seed = Math.floor(Math.random() * 2 ** 53);
     }
   }
+  // SafetyChecker returns a black image on false positives (e.g. "astronaut").
+  // Bypass it by reconnecting its consumers to the original image source.
+  const bypass = new Map();
+  for (const [id, node] of Object.entries(wf)) {
+    if (node.class_type === "SafetyChecker" && node.inputs && node.inputs.image) {
+      bypass.set(id, node.inputs.image);
+    }
+  }
+  for (const node of Object.values(wf)) {
+    for (const [key, value] of Object.entries(node.inputs || {})) {
+      if (Array.isArray(value) && bypass.has(String(value[0]))) {
+        node.inputs[key] = bypass.get(String(value[0]));
+      }
+    }
+  }
   if (!changed) throw new Error("workflow has no CLIPTextEncode prompt node");
   return wf;
 }

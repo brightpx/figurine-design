@@ -5,6 +5,7 @@
 // already on disk — same idea as Intel's Model Manager.
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const ROOT = __dirname;

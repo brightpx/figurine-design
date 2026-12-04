@@ -8,8 +8,14 @@ const presets = JSON.parse(fs.readFileSync(path.join(ROOT, "preset-catalog.json"
 const comfy = require("../comfy");
 
 const ernie = presets.find((p) => p.name === "Pro 3 Image");
-const wf = comfy.buildWorkflow(ernie, { prompt: "test", steps: 8, cfg: 1 });
-const unet = Object.values(wf).find((n) => n.class_type === "UNETLoader");
+const ernieWf = comfy.buildWorkflow(ernie, { prompt: "test", steps: 8, cfg: 1 });
+const unet = Object.values(ernieWf).find((n) => n.class_type === "UNETLoader");
 assert.ok(unet, "ERNIE workflow must have UNETLoader");
 assert.equal(unet.inputs.weight_dtype, "fp16", "UNET must load as fp16 on XPU");
+
+const sdxl = presets.find((p) => p.name === "HD Image");
+const wf = comfy.buildWorkflow(sdxl, { prompt: "astronaut", steps: 20, cfg: 7 });
+const save = Object.values(wf).find((n) => n.class_type === "SaveImage");
+assert.ok(save && save.inputs.images[0] !== "98",
+  "SaveImage must bypass the black-output SafetyChecker node");
 console.log("figurine-workflow tests PASS");
