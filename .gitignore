@@ -6,3 +6,4 @@ vendor/
 __pycache__/
 .env
 .venv-hy3d/
+.worktrees/
