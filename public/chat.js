@@ -110,6 +110,14 @@
         caption.textContent = "รูปนี้ Gen จาก " + String(msg.modelName);
         el.appendChild(caption);
       }
+      if (role === "assistant" && /^\/api\/jobs\//.test(url)) {
+        const link = doc.createElement("a");
+        link.className = "chatBubbleDownload";
+        link.href = url;
+        link.setAttribute("download", "");
+        link.textContent = "ดาวน์โหลดภาพ";
+        el.appendChild(link);
+      }
     }
 
     const busy = role === "assistant" && !url &&
