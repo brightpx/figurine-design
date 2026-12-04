@@ -33,8 +33,9 @@ async function main() {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text: "นักบินอวกาศ" }),
   });
-  assert.equal(res.status, 200);
-  const body = await res.json();
+  const text = await res.text();
+  assert.equal(res.status, 200, text);
+  const body = JSON.parse(text);
   assert.equal(body.text, "astronaut");
 
   await new Promise((resolve) => listener.close(resolve));
