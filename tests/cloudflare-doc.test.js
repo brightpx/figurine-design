@@ -6,4 +6,9 @@ for (const s of ["cloudflared tunnel create", "cloudflared tunnel run", "hostnam
   assert.ok(doc.includes(s), `README must document ${s}`);
 }
 
+assert.ok(
+  doc.includes("Set-Content $cfg -Encoding utf8"),
+  "README must write config.yml as UTF-8 for cloudflared"
+);
+
 console.log("cloudflare-doc tests PASS");

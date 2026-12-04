@@ -79,7 +79,7 @@ New-Item -ItemType Directory -Force -Path $svcDir | Out-Null
 Copy-Item "$env:USERPROFILE\.cloudflared\config.yml" "$svcDir\config.yml" -Force
 Copy-Item "$env:USERPROFILE\.cloudflared\<TUNNEL-UUID>.json" "$svcDir\<TUNNEL-UUID>.json" -Force
 $cfg = "$svcDir\config.yml"
-(Get-Content $cfg).Replace("C:\Users\<ชื่อผู้ใช้>\.cloudflared\<TUNNEL-UUID>.json", "$svcDir\<TUNNEL-UUID>.json") | Set-Content $cfg
+(Get-Content $cfg).Replace("C:\Users\<ชื่อผู้ใช้>\.cloudflared\<TUNNEL-UUID>.json", "$svcDir\<TUNNEL-UUID>.json") | Set-Content $cfg -Encoding utf8
 cloudflared service install
 $exe = (Get-Command cloudflared).Source
 Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Cloudflared" -Name ImagePath -Value "`"$exe`" --config `"$cfg`" tunnel run"
