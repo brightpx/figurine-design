@@ -45,3 +45,5 @@ assert.ok(js.includes("/api/comfy/stop"),
   "retry must clear a stuck ComfyUI prompt and free XPU memory before resending");
 assert.ok(/hasActive[\s\S]*api\/comfy\/stop/.test(js),
   "retry must not interrupt another job that is still running");
+assert.ok(/assistant\.status !== "failed"/.test(js),
+  "retry must ignore a second click once the message is no longer failed");

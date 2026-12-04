@@ -662,7 +662,8 @@
   async function retryMessage(messageId) {
     const assistant = getMessage(messageId);
     const source = assistant && getMessage(assistant.sourceMessageId);
-    if (!source) return;
+    if (!source || !assistant || assistant.status !== "failed") return;
+    updateMessage(assistant.id, { status: "checking", error: "" });
     // A failed job can leave a stuck prompt holding XPU memory, but a global
     // interrupt would also kill another job that is still running.
     const hasActive = messages.some((m) => m && m.jobId &&
