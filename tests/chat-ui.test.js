@@ -11,6 +11,8 @@ const js = fs.readFileSync("public/chat.js", "utf8");
 new Function(js); // must parse
 assert.ok(html.includes("chatModelPicker") && html.includes("chatMessages"));
 assert.ok(html.includes("chatTranslate"), "chat composer must expose a TH→EN translate button");
+assert.ok(html.includes("chatAttachPreview") && js.includes("createObjectURL"),
+  "selected gallery image must show a local thumbnail before sending");
 assert.ok(/chatClear[^>]*>[^<]*\+/.test(html) && /aria-label="แชทใหม่"/.test(html),
   "new-chat control must be a plus icon with an accessible label");
 assert.ok(/chatControls[\s\S]*id="chatClear"/.test(html),

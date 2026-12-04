@@ -26,6 +26,7 @@
   let presetsSettled = false;
   let initialRenderDone = false;
   let batching = false;
+  let attachObjectUrl = null;
 
   function byId(id) {
     return doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null;
@@ -884,6 +885,30 @@
     else label.classList.remove("hasImage");
   }
 
+  function showAttachPreview(file) {
+    const wrap = byId("chatAttachPreviewWrap");
+    const img = byId("chatAttachPreview");
+    if (!wrap || !img) return;
+    if (attachObjectUrl && root && root.URL && typeof root.URL.revokeObjectURL === "function") {
+      root.URL.revokeObjectURL(attachObjectUrl);
+      attachObjectUrl = null;
+    }
+    if (!file) {
+      wrap.hidden = true;
+      if (typeof img.removeAttribute === "function") img.removeAttribute("src");
+      return;
+    }
+    if (root && root.URL && typeof root.URL.createObjectURL === "function") {
+      attachObjectUrl = root.URL.createObjectURL(file);
+      img.src = attachObjectUrl;
+      wrap.hidden = false;
+    } else if (typeof FileReader !== "undefined") {
+      const reader = new FileReader();
+      reader.onload = () => { img.src = String(reader.result || ""); wrap.hidden = false; };
+      reader.readAsDataURL(file);
+    }
+  }
+
   async function copyText(value) {
     const text = String(value || "");
     if (!text) return;
@@ -968,6 +993,7 @@
     const attach = byId("chatAttach");
     if (attach) {
       attach.value = "";
+      showAttachPreview(null);
       refreshAttach(attach);
     }
     const prompt = byId("chatPrompt");
@@ -1054,6 +1080,13 @@
     if (lightbox) lightbox.addEventListener("click", (event) => {
       if (event.target === lightbox) closeImageViewer();
     });
+    const attachRemove = byId("chatAttachRemove");
+    if (attachRemove) attachRemove.addEventListener("click", () => {
+      pendingFile = null;
+      attach.value = "";
+      showAttachPreview(null);
+      refreshAttach(attach);
+    });
     const translate = byId("chatTranslate");
     if (translate) translate.addEventListener("click", () => translatePrompt(input));
     const picker = byId("chatModelPicker");
@@ -1063,22 +1096,26 @@
       const file = attach.files && attach.files[0] ? attach.files[0] : null;
       pendingFile = null;
       if (!file) {
+        showAttachPreview(null);
         refreshAttach(attach);
         return;
       }
       if (!/^image\//i.test(String(file.type || ""))) {
         showNotice("แนบได้เฉพาะภาพ");
         attach.value = "";
+        showAttachPreview(null);
         refreshAttach(attach);
         return;
       }
       if (Number(file.size) > MAX_UPLOAD_BYTES) {
         showNotice("ภาพมีขนาดเกิน 15MB");
         attach.value = "";
+        showAttachPreview(null);
         refreshAttach(attach);
         return;
       }
       pendingFile = file;
+      showAttachPreview(file);
       refreshAttach(attach);
     });
 

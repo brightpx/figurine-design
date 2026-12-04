@@ -29,6 +29,10 @@
 
   <main id="chatMessages" role="log" aria-live="polite"></main>
 
+  <div id="chatAttachPreviewWrap" class="chatAttachPreviewWrap" hidden>
+    <img id="chatAttachPreview" class="chatAttachPreview" alt="ภาพที่เลือก">
+    <button id="chatAttachRemove" type="button" class="chatAttachRemove" aria-label="ลบภาพที่เลือก">×</button>
+  </div>
   <form id="chatComposer">
     <label class="chatAttach" for="chatAttach" aria-label="แนบภาพ">＋
       <input id="chatAttach" name="attach" type="file" accept="image/*" hidden>

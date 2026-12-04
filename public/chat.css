@@ -107,6 +107,10 @@ body {
   margin-top: 0.6rem; min-height: 40px; padding: 0.4rem 0.9rem; border: 0; border-radius: 10px;
   background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; font: inherit; font-weight: 600; cursor: pointer;
 }
+.chatAttachPreviewWrap { display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.9rem 0; background: var(--glass); }
+.chatAttachPreviewWrap[hidden] { display: none; }
+.chatAttachPreview { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); box-shadow: var(--shadow); }
+.chatAttachRemove { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 50%; background: #fff; color: #b3261e; font-size: 1.1rem; line-height: 1; cursor: pointer; }
 #chatComposer {
   display: flex; align-items: flex-end; gap: 0.5rem; padding: 0.7rem 0.9rem calc(0.5rem + env(safe-area-inset-bottom));
   border-top: 1px solid var(--line); background: var(--glass);
