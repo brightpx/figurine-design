@@ -70,8 +70,11 @@ async function main() {
     html.includes("/api/presets"), "UI must render model-specific settings from preset catalog");
   assert.ok(html.includes('id="presetTabs"') && html.includes("requiredModels"),
     "UI must render one tab per preset with its own model downloads");
-  assert.ok(html.includes("Acer VisionArt") && html.includes("AICO"),
-    "unsupported Acer-only preset must be explained, not offered as a broken tab");
+  const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, "preset-catalog.json"), "utf8"));
+  const acer = catalog.find((p) => p.name === "Acer VisionArt");
+  assert.ok(acer && acer.unsupported === true && /AICO/.test(acer.unsupportedReason),
+    "unsupported Acer-only preset must be flagged with a clear reason");
+  assert.ok(html.includes("AICO"), "UI must explain why the Acer preset is unavailable");
 
   // Height default 10.
   assert.ok(html.includes('value="10"'), "heightCm must default to 10");
