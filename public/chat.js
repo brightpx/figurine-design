@@ -599,6 +599,11 @@
       picker.value = lastPreset.presetId;
       refreshModelStrength();
     }
+    const resolutionSelect = byId("chatResolution");
+    const savedResolution = lastPreset && String(lastPreset.resolution);
+    if (resolutionSelect && ["512", "768", "1024", "1536"].includes(savedResolution)) {
+      resolutionSelect.value = savedResolution;
+    }
     for (const message of messages) {
       if (!message || !message.jobId) continue;
       if (message.status === "done" && !message.imageUrl) {
