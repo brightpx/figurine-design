@@ -1,4 +1,4 @@
-// tests/workflow.test.js — image workflows force fp16 UNET so XPU 16GB can fit
+// tests/workflow.test.js — image workflows keep a UNET dtype ComfyUI accepts
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -7,11 +7,17 @@ const ROOT = path.join(__dirname, "..");
 const presets = JSON.parse(fs.readFileSync(path.join(ROOT, "preset-catalog.json"), "utf8"));
 const comfy = require("../comfy");
 
+const zimage = presets.find((p) => p.name === "Pro 2 Image");
+const zWf = comfy.buildWorkflow(zimage, { prompt: "test", steps: 9, cfg: 1 });
+const zUnet = Object.values(zWf).find((n) => n.class_type === "UNETLoader");
+assert.equal(zUnet.inputs.weight_dtype, "default",
+  "UNETLoader must use a dtype ComfyUI accepts (fp16 is not in the allowed list)");
+
 const ernie = presets.find((p) => p.name === "Pro 3 Image");
 const ernieWf = comfy.buildWorkflow(ernie, { prompt: "test", steps: 8, cfg: 1 });
 const unet = Object.values(ernieWf).find((n) => n.class_type === "UNETLoader");
 assert.ok(unet, "ERNIE workflow must have UNETLoader");
-assert.equal(unet.inputs.weight_dtype, "fp16", "UNET must load as fp16 on XPU");
+assert.equal(unet.inputs.weight_dtype, "default", "UNET must keep a valid dtype on XPU");
 
 const sdxl = presets.find((p) => p.name === "HD Image");
 const wf = comfy.buildWorkflow(sdxl, { prompt: "astronaut", steps: 20, cfg: 7 });
