@@ -2,22 +2,69 @@
 
 Each chunk is a separate file <out>.partN, so an interrupted download resumes
 from what was already written. Progress is printed in the same format the web
-UI parses: "NN% ... X MB/s".
+UI parses: "NN% ... X MB/s". A transient connection drop retries that chunk
+only; the assembled file is checked against the HF LFS sha256 before success.
 """
 import argparse
+import hashlib
 import os
-import sys
-import threading
+import re
 import time
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
+
+CHUNK = 1024 * 1024
+RETRIES = 6
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def split_ranges(total, parts):
     step = (total + parts - 1) // parts
     return [(i * step, min((i + 1) * step - 1, total - 1))
             for i in range(parts) if i * step < total]
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(4 * CHUNK)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def expected_sha256(repo_id, filename, head=None):
+    """HF LFS sha256 from the metadata API; fall back to the HEAD response."""
+    try:
+        r = requests.get(f"https://huggingface.co/api/models/{repo_id}?blobs=true", timeout=30)
+        r.raise_for_status()
+        for s in r.json().get("siblings", []):
+            if s.get("rfilename") == filename:
+                oid = (s.get("lfs") or {}).get("sha256")
+                if oid and SHA_RE.match(oid):
+                    return oid
+    except Exception:
+        pass
+    if head:
+        for key in ("X-Linked-ETag", "ETag"):
+            value = (head.headers.get(key) or "").strip('"')
+            if SHA_RE.match(value):
+                return value
+    return None
+
+
+def verify_file(path, total, expected_sha):
+    if os.path.getsize(path) != total:
+        raise RuntimeError(f"size mismatch: expected {total}, got {os.path.getsize(path)}")
+    if expected_sha:
+        actual = sha256_file(path)
+        if actual != expected_sha:
+            raise RuntimeError(f"sha256 mismatch: expected {expected_sha}, got {actual}")
+    return True
 
 
 def main():
@@ -37,60 +84,91 @@ def main():
         raise RuntimeError("no content-length from HF CDN")
     if head.headers.get("accept-ranges", "").lower() != "bytes":
         raise RuntimeError("CDN does not support byte ranges")
+    expected_sha = expected_sha256(args.repo_id, args.filename, head)
 
     ranges = split_ranges(total, args.parts)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     lock = threading.Lock()
-    done_bytes = 0
+    chunk_bytes = {}
     start = time.time()
     last_report = 0
 
+    def report():
+        nonlocal last_report
+        now = time.time()
+        if now - last_report < 1:
+            return
+        last_report = now
+        done = sum(chunk_bytes.values())
+        pct = int(done * 100 / total)
+        speed = done / max(0.1, now - start) / 1e6
+        print(f"Downloading: {pct}%|{done/1e9:.2f}G/{total/1e9:.2f}G [{speed:.1f}MB/s]", flush=True)
+
     def fetch(index, begin, end):
-        nonlocal done_bytes, last_report
         part_path = f"{args.out}.part{index}"
         expected = end - begin + 1
-        have = os.path.getsize(part_path) if os.path.exists(part_path) else 0
-        if have >= expected:
+        for attempt in range(RETRIES):
+            have = os.path.getsize(part_path) if os.path.exists(part_path) else 0
+            if have >= expected:
+                with lock:
+                    chunk_bytes[index] = expected
+                    report()
+                return
             with lock:
-                done_bytes += expected
-            return
-        headers = {"Range": f"bytes={begin + have}-{end}"}
-        with requests.get(final_url, headers=headers, stream=True, timeout=(30, 120)) as r:
-            r.raise_for_status()
-            mode = "ab" if have else "wb"
-            with open(part_path, mode) as f:
-                for chunk in r.iter_content(chunk_size=1024 * 1024):
-                    if not chunk:
-                        continue
-                    f.write(chunk)
+                chunk_bytes[index] = have
+            headers = {"Range": f"bytes={begin + have}-{end}"}
+            try:
+                with requests.get(final_url, headers=headers, stream=True, timeout=(30, 120)) as r:
+                    r.raise_for_status()
+                    with open(part_path, "ab" if have else "wb") as f:
+                        for chunk in r.iter_content(chunk_size=CHUNK):
+                            if not chunk:
+                                continue
+                            f.write(chunk)
+                            have += len(chunk)
+                            with lock:
+                                chunk_bytes[index] = have
+                                report()
+                if os.path.getsize(part_path) >= expected:
                     with lock:
-                        done_bytes += len(chunk)
-                        now = time.time()
-                        if now - last_report >= 1:
-                            last_report = now
-                            pct = int(done_bytes * 100 / total)
-                            speed = done_bytes / max(0.1, now - start) / 1e6
-                            print(f"Downloading: {pct}%|{done_bytes/1e9:.2f}G/{total/1e9:.2f}G [{speed:.1f}MB/s]", flush=True)
+                        chunk_bytes[index] = expected
+                        report()
+                    return
+                raise RuntimeError(f"chunk {index} incomplete: {os.path.getsize(part_path)}/{expected}")
+            except Exception as e:
+                if attempt == RETRIES - 1:
+                    raise
+                print(f"retry {attempt + 1}/{RETRIES - 1} chunk {index}: {str(e)[:160]}", flush=True)
+                time.sleep(min(2 ** attempt, 10))
 
     with ThreadPoolExecutor(max_workers=args.parts) as pool:
         futures = [pool.submit(fetch, i, b, e) for i, (b, e) in enumerate(ranges)]
         for f in as_completed(futures):
             f.result()
 
-    with open(args.out, "wb") as out:
+    try:
+        with open(args.out, "wb") as out:
+            for i in range(len(ranges)):
+                part_path = f"{args.out}.part{i}"
+                with open(part_path, "rb") as p:
+                    while True:
+                        chunk = p.read(4 * CHUNK)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+        verify_file(args.out, total, expected_sha)
+    except Exception:
+        if os.path.exists(args.out):
+            os.remove(args.out)
         for i in range(len(ranges)):
             part_path = f"{args.out}.part{i}"
-            with open(part_path, "rb") as p:
-                while True:
-                    chunk = p.read(4 * 1024 * 1024)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-            os.remove(part_path)
+            if os.path.exists(part_path):
+                os.remove(part_path)
+        raise
 
-    if os.path.getsize(args.out) != total:
-        raise RuntimeError("assembled size mismatch")
-    print(f"installed {args.out} ({total} bytes)", flush=True)
+    for i in range(len(ranges)):
+        os.remove(f"{args.out}.part{i}")
+    print(f"installed {args.out} ({total} bytes, sha256 verified: {bool(expected_sha)})", flush=True)
 
 
 if __name__ == "__main__":
