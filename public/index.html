@@ -414,6 +414,71 @@ function settingKey(label) {
 function renderSettings(panel, preset) {
   const host = panel.querySelector("#dynamicSettings");
   host.replaceChildren();
+
+  const addRow = (labelText, input, extra) => {
+    const row = document.createElement("div");
+    row.className = "slider-row";
+    const label = document.createElement("span");
+    label.className = "name";
+    label.textContent = labelText;
+    row.append(label, input);
+    if (extra) row.append(extra);
+    host.append(row);
+    return row;
+  };
+
+  const kind = mediaKind(preset);
+  if (kind !== "3d" && kind !== "none") {
+    if (preset.variants && preset.variants.length) {
+      const sel = document.createElement("select");
+      sel.id = "variantSelect";
+      sel.dataset.settingLabel = "Variant";
+      for (const v of preset.variants) {
+        const opt = document.createElement("option");
+        opt.value = v.name; opt.textContent = v.name;
+        sel.append(opt);
+      }
+      addRow("Variant", sel);
+    }
+    const dev = document.createElement("select");
+    dev.dataset.settingLabel = "Device";
+    const dopt = document.createElement("option");
+    dopt.value = "xpu"; dopt.textContent = "Intel(R) Arc(TM) 130T GPU (16GB)";
+    dev.append(dopt);
+    addRow("Device", dev);
+
+    const mp = document.createElement("select");
+    mp.id = "megapixels";
+    mp.dataset.settingLabel = "Megapixels";
+    for (const v of ["0.5", "1.0", "1.5", "2.0"]) {
+      const o = document.createElement("option");
+      o.value = v; o.textContent = v + " MP"; o.selected = v === "1.0";
+      mp.append(o);
+    }
+    addRow("Megapixels", mp);
+
+    const ar = document.createElement("select");
+    ar.id = "aspectRatio";
+    ar.dataset.settingLabel = "Aspect Ratio";
+    for (const v of ["2/9", "16/9", "3/2", "4/3", "1/1", "3/4", "2/3", "9/16", "9/21"]) {
+      const o = document.createElement("option");
+      o.value = v; o.textContent = v; o.selected = v === "1/1";
+      ar.append(o);
+    }
+    addRow("Aspect Ratio", ar);
+
+    const syncResolution = () => {
+      const [rw, rh] = (ar.value || "1/1").split("/").map(Number);
+      const base = 1024 * Math.sqrt(Number(mp.value) || 1);
+      const w = Math.round(base * Math.sqrt(rw / rh) / 64) * 64;
+      const h = Math.round(base * Math.sqrt(rh / rw) / 64) * 64;
+      const res = host.querySelector('[data-setting-label="Resolution"]');
+      if (res) res.value = `${w}x${h}`;
+    };
+    mp.addEventListener("change", syncResolution);
+    ar.addEventListener("change", syncResolution);
+  }
+
   for (const s of preset.settings) {
     if (s.type === "image" || s.type === "inpaintMask") continue;
     const row = document.createElement("div");
@@ -457,6 +522,15 @@ function renderSettings(panel, preset) {
       input.dataset.settingLabel = s.label;
       input.style.flex = "none";
       row.append(input);
+      if (s.label === "Seed") {
+        const dice = document.createElement("button");
+        dice.type = "button"; dice.id = "seedRandom"; dice.textContent = "🎲";
+        dice.addEventListener("click", () => { input.value = String(Math.floor(Math.random() * 2 ** 31)); });
+        const reset = document.createElement("button");
+        reset.type = "button"; reset.textContent = "↺";
+        reset.addEventListener("click", () => { input.value = String(s.defaultValue); });
+        row.append(dice, reset);
+      }
     } else if (s.label === "Prompt" || s.label === "Negative Prompt") {
       input = document.createElement("textarea");
       input.value = s.defaultValue || "";

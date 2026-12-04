@@ -72,6 +72,8 @@ async function main() {
     "image/video tabs must show original and result previews and hide the 3D viewer");
   assert.ok(html.includes("/api/jobs/") && html.includes("/media"),
     "generated media must be served from the job media endpoint");
+  assert.ok(html.includes("variantSelect") && html.includes("aspectRatio") && html.includes("megapixels") && html.includes("seedRandom"),
+    "all tabs must expose variant, device, megapixels, aspect ratio and seed controls");
   assert.ok(html.includes("installedGB") && !html.includes("sizeMB} MB"),
     "installed model sizes must be displayed in GB");
   assert.ok(html.includes("SETTING_HELP") && html.includes('"Seed"'),
