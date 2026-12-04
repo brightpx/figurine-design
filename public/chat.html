@@ -12,6 +12,7 @@
     <a class="chatBack" href="/" aria-label="กลับหน้าหลัก">←</a>
     <strong class="chatBrand"><span class="chatAccent">AI</span> PLAYGROUND <span class="chatStudio">studio</span></strong>
     <div class="chatControls">
+      <button id="chatClear" type="button" class="chatClear" aria-label="ล้างแชท เริ่มใหม่">ล้างแชท</button>
       <label class="chatLabel" for="chatModelPicker">โมเดล
         <select id="chatModelPicker" name="model"></select>
       </label>
@@ -23,6 +24,7 @@
           <option value="1536">1536</option>
         </select>
       </label>
+      <p id="chatModelStrength" class="chatModelStrength" aria-live="polite"></p>
     </div>
   </header>
 
@@ -32,7 +34,7 @@
     <label class="chatAttach" for="chatAttach" aria-label="แนบภาพ">＋
       <input id="chatAttach" name="attach" type="file" accept="image/*" hidden>
     </label>
-    <textarea id="chatPrompt" name="prompt" rows="1" placeholder="พิมพ์ข้อความ..." required></textarea>
+    <textarea id="chatPrompt" name="prompt" rows="1" placeholder="พิมพ์ข้อความ..."></textarea>
     <button id="chatSend" type="submit">ส่ง</button>
   </form>
   <p class="chatNote">แนบได้เฉพาะภาพ ขนาดไม่เกิน 15MB · ประมวลผลในเครื่อง</p>

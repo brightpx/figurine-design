@@ -62,4 +62,20 @@ assert.notEqual(reconciled, msgs, "reconcileJobs returns a copy");
 assert.deepEqual(reconciled, msgs, "missing jobs leave messages untouched");
 assert.equal(C.reconcileJobs(msgs, { j1: { status: "failed" } })[1].status, "failed");
 
+// Model strengths: every chat-selectable preset must expose a Thai standout line.
+const catalog = require("../preset-catalog.json");
+const selectable = catalog.filter((p) => !p.unsupported &&
+  (p.category === "create-images" || p.category === "edit-images") &&
+  !["video", "audio", "chat"].includes(p.mediaType));
+assert.ok(selectable.length > 0);
+for (const p of selectable) {
+  const strength = C.presetStrength(p.id);
+  assert.ok(typeof strength === "string" && strength.trim(),
+    `${p.id} must have a standout strength`);
+  assert.match(strength, /[\u0E00-\u0E7F]/, `${p.id} strength must be Thai`);
+}
+assert.equal(C.presetStrength("no-such-model"), "", "unknown presets get no strength line");
+assert.equal(C.presetStrength(""), "");
+assert.equal(C.presetStrength(null), "");
+
 console.log("figurine-chat-context tests PASS");

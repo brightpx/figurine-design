@@ -9,8 +9,11 @@ body { font-family: system-ui, "Segoe UI", Tahoma, sans-serif; color: var(--ink)
 .chatAccent { color: var(--accent); }
 .chatStudio { color: var(--muted); font-size: 0.8rem; font-weight: 400; }
 .chatControls { display: flex; gap: 0.5rem; margin-left: auto; flex-wrap: wrap; }
+.chatClear { min-height: 44px; padding: 0.3rem 0.9rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: #b3261e; font: inherit; font-size: 0.85rem; cursor: pointer; }
 .chatLabel { font-size: 0.75rem; color: var(--muted); display: flex; align-items: center; gap: 0.3rem; }
 .chatLabel select { max-width: 9rem; min-height: 44px; padding: 0.3rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-size: 0.85rem; }
+.chatModelStrength { flex-basis: 100%; margin: 0; font-size: 0.75rem; color: var(--muted); }
+.chatModelStrength:empty { display: none; }
 #chatMessages { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 1rem; background: var(--soft); }
 .chatBubble { max-width: 82%; margin: 0.5rem 0; padding: 0.6rem 0.8rem; border: 1px solid var(--line); border-radius: 14px; background: #fff; word-break: break-word; overflow-wrap: anywhere; }
 .chatBubble--user { margin-left: auto; background: #e7f2ff; border-color: #b9d7ff; }

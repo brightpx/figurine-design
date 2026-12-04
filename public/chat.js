@@ -236,7 +236,12 @@
       throw new Error("ไม่พบข้อมูลบริบทของแชท");
     }
     const source = getMessage(message.id) || message;
-    const context = contextApi.buildContext(messages, message.presetId, message.resolution);
+    // Retry / post-download continuation must reuse the original request's
+    // context, not the conversation tail that grew after it: cut the list at
+    // the source message so later prompts and images cannot leak in.
+    const index = messages.findIndex((item) => item && item.id === source.id);
+    const uptoSource = index >= 0 ? messages.slice(0, index + 1) : messages;
+    const context = contextApi.buildContext(uptoSource, message.presetId, message.resolution);
     const preset = localPreset(String(message.presetId || ""));
     const needsSourceImage = outputType(String(message.presetId || "")) === "model3d" ||
       !!(preset && preset.category === "edit-images");
@@ -250,6 +255,34 @@
     const preset = localPreset(presetId);
     if (preset && String(preset.mediaType || "").toLowerCase() === "model3d") return "model3d";
     return "image";
+  }
+
+  function workflowHasLoadImage(preset) {
+    const workflow = preset && preset.workflow && typeof preset.workflow === "object" ? preset.workflow : {};
+    return Object.values(workflow).some((node) => node && node.class_type === "LoadImage");
+  }
+
+  // Ruling: chat 3D jobs run the Hunyuan worker (/api/jobs). ComfyUI-only 3D
+  // pipelines such as pixel3d-trellis cannot run there, so they stay out of
+  // the chat picker; the desktop catalog is unchanged.
+  function chatSupports3d(preset) {
+    if (!preset) return false;
+    if (String(preset.mediaType || "").toLowerCase() !== "model3d") return true;
+    if (/hunyuan/i.test(String(preset.id || ""))) return true;
+    const workflow = preset.workflow && typeof preset.workflow === "object" ? preset.workflow : null;
+    if (!workflow) return true; // worker-driven preset (e.g. hunyuan3d-21)
+    return Object.values(workflow).some((node) => node && /hunyuan/i.test(String(node.class_type || "")));
+  }
+
+  function refreshModelStrength() {
+    const el = byId("chatModelStrength");
+    if (!el) return;
+    const picker = byId("chatModelPicker");
+    const presetId = picker ? String(picker.value || "") : "";
+    const contextApi = root && root.ChatContext;
+    el.textContent = contextApi && typeof contextApi.presetStrength === "function"
+      ? String(contextApi.presetStrength(presetId) || "")
+      : "";
   }
 
   function assistantFor(message, presetId) {
@@ -369,10 +402,14 @@
     const preset = localPreset(message.presetId);
     const type = outputType(message.presetId);
     const edit = !!(preset && preset.category === "edit-images");
+    // Ruling: a create-images preset whose workflow consumes a source image
+    // (LoadImage, e.g. faceswaphd) must upload the attachment through
+    // /api/generate-edit — the JSON path would silently drop the file.
+    const uploadGen = !!file && type !== "model3d" && !edit && workflowHasLoadImage(preset);
     let endpoint;
     let options;
 
-    if (type === "model3d" || edit) {
+    if (type === "model3d" || edit || uploadGen) {
       const blob = await sourceBlob(file, context);
       const form = new FormData();
       addUpload(form, blob, file && file.name ? file.name : "chat-image.png");
@@ -615,8 +652,13 @@
           if (preset && preset.id) presetsById.set(String(preset.id), preset);
         }
         // Register categories before any buildContext call depends on them.
+        if (root.ChatContext && typeof root.ChatContext.setPresets === "function") {
+          root.ChatContext.setPresets(presets);
+        }
+        // Non-Hunyuan 3D pipelines cannot run via the chat job worker.
+        const chatPresets = presets.filter(chatSupports3d);
         const groups = root.ChatContext && typeof root.ChatContext.groupPresets === "function"
-          ? root.ChatContext.groupPresets(presets) : [];
+          ? root.ChatContext.groupPresets(chatPresets) : [];
         // Zero supported groups still needs the unsupported rows and their reasons.
         const previous = picker.value;
         const available = new Set();
@@ -639,7 +681,7 @@
 
         // Unsupported presets stay visible as non-selectable rows carrying their reason.
         const hiddenMediaTypes = new Set(["video", "audio", "chat"]);
-        for (const preset of presets) {
+        for (const preset of chatPresets) {
           if (!preset || !preset.unsupported || !preset.unsupportedReason) continue;
           const mediaType = String(preset.mediaType || "").toLowerCase();
           if (hiddenMediaTypes.has(mediaType)) continue;
@@ -672,6 +714,7 @@
           optgroup.appendChild(option);
         }
         if (previous && available.has(previous)) picker.value = previous;
+        refreshModelStrength();
       })
       .catch(() => {
         // Keep the loading option; an empty preset id is ignored by the composer.
@@ -694,15 +737,32 @@
     }
   }
 
+  function clearChat() {
+    for (const timer of activeJobs.values()) clearTimeout(timer);
+    activeJobs.clear();
+    activeDownloads.clear();
+    sourceFiles.clear();
+    pendingFile = null;
+    const attach = byId("chatAttach");
+    if (attach) {
+      attach.value = "";
+      refreshAttach(attach);
+    }
+    messages = [];
+    try { localStorage.removeItem("figurineChat"); } catch (_) { /* storage disabled */ }
+    render(messages);
+  }
+
   function submitComposer() {
     const input = byId("chatPrompt");
     if (!input) return;
     const text = String(input.value || "").trim();
-    if (!text) return;
+    const file = pendingFile;
+    // Prompt-less sends are valid when an image is attached (e.g. the 3D flow).
+    if (!text && !file) return;
 
     const picker = byId("chatModelPicker");
     const resolution = byId("chatResolution");
-    const file = pendingFile;
     const requested = Number(resolution ? resolution.value : 768);
     const msg = {
       id: newId(),
@@ -737,6 +797,11 @@
 
     loadPresets();
     restore();
+
+    const clear = byId("chatClear");
+    if (clear) clear.addEventListener("click", clearChat);
+    const picker = byId("chatModelPicker");
+    if (picker) picker.addEventListener("change", refreshModelStrength);
 
     attach.addEventListener("change", () => {
       const file = attach.files && attach.files[0] ? attach.files[0] : null;
@@ -781,6 +846,7 @@
     load,
     send,
     restore,
+    clearChat,
     setSendHandler(fn) { onSend = typeof fn === "function" ? fn : null; },
     getMessages() { return messages.slice(); },
     getAttachment() { return pendingFile; },

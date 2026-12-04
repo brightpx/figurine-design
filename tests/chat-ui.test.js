@@ -44,6 +44,15 @@ assert.ok(js.includes(".disabled = true"), "unsupported preset rows must be disa
 assert.ok(!/if\s*\(\s*!groups\.length\s*\)\s*return\s*;/.test(js),
   "unsupported rows must render even when groupPresets returns zero groups");
 
+// Final-fix pins: clear control, model strength line, prompt-less sends.
+assert.ok(html.includes('id="chatClear"'), "header must expose a clear/new-chat control");
+assert.ok(html.includes('id="chatModelStrength"'), "picker must expose a model strength line");
+assert.ok(!/id="chatPrompt"[^>]*\srequired/.test(html),
+  "prompt must not be required — the 3D flow sends without text");
+assert.ok(js.includes("if (!text && !file) return;"),
+  "empty prompt must still send when an image is attached");
+assert.ok(js.includes("presetStrength"), "chat must render the preset strength map");
+
 function fakeEl(tag) {
   const el = {
     tagName: String(tag || "").toUpperCase(),
@@ -107,6 +116,7 @@ async function main() {
   for (const id of [
     "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
     "chatComposer", "chatAttach", "chatPrompt", "chatSend",
+    "chatClear", "chatModelStrength",
   ]) {
     elements[id] = fakeEl("div");
   }
@@ -115,6 +125,9 @@ async function main() {
   const reason = "ComfyUI 0.34 bundled with AI Playground lacks the TextEncodeQwenImage21 node that Qwen-Image-2.1 workflows require; no local node is available.";
   const presets = [
     { id: "3d-image-to-model", name: "Image To 3D Model", category: "edit-images", mediaType: "model3d", unsupported: false },
+    { id: "hunyuan3d-21", name: "Hunyuan3D 2.1", category: "edit-images", mediaType: "model3d", unsupported: false },
+    { id: "pixel3d-trellis", name: "Pixel3D-Trellis", category: "edit-images", mediaType: "model3d", unsupported: false,
+      workflow: { t: { class_type: "Trellis2ShapeStage", inputs: {} } } },
     { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
     { id: "colorize", name: "Colorize", category: "edit-images", mediaType: "image", unsupported: false },
     { id: "qwen-image-21", name: "Qwen-Image-2.1", category: "create-images", mediaType: "image", unsupported: true, unsupportedReason: reason },
@@ -146,12 +159,33 @@ async function main() {
   assert.equal(unsupported.title, reason, "full reason available on hover");
   assert.ok(options.some((o) => o.value === "krea2-turbo" && !o.disabled), "supported rows stay selectable");
   assert.ok(!options.some((o) => o.value === "ltx-video"), "video presets stay hidden");
+  assert.ok(!options.some((o) => o.value === "pixel3d-trellis"),
+    "non-Hunyuan 3D pipelines must stay out of the chat picker");
+  assert.ok(options.some((o) => o.value === "3d-image-to-model" && !o.disabled),
+    "Hunyuan worker 3D presets stay selectable");
+  assert.ok(options.some((o) => o.value === "hunyuan3d-21" && !o.disabled),
+    "Hunyuan3D 2.1 stays selectable");
+
+  // Model strength line: rendered below the picker, refreshed on selection change.
+  const contextApi = require("../public/chat-context");
+  const strengthEl = elements.chatModelStrength;
+  assert.equal(strengthEl.textContent, "", "no strength line before a model is selected");
+  assert.equal(typeof picker.listeners.change, "function", "picker change must refresh the strength line");
+  picker.value = "krea2-turbo";
+  picker.listeners.change();
+  assert.equal(strengthEl.textContent, contextApi.presetStrength("krea2-turbo"),
+    "selected model must show its standout strength");
+  assert.match(strengthEl.textContent, /[\u0E00-\u0E7F]/, "strength line must be Thai");
+  picker.value = "no-such-model";
+  picker.listeners.change();
+  assert.equal(strengthEl.textContent, "", "unknown selection clears the strength line");
 
   // Empty-groups case: a catalog with only unsupported presets must still show their reason.
   const emptyElements = {};
   for (const id of [
     "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
     "chatComposer", "chatAttach", "chatPrompt", "chatSend",
+    "chatClear", "chatModelStrength",
   ]) {
     emptyElements[id] = fakeEl("div");
   }
@@ -183,6 +217,211 @@ async function main() {
   assert.match(emptyOptions[0].textContent, /TextEncodeQwenImage21/);
   assert.ok(!emptyOptions.some((o) => o.value === "unsupported-video"),
     "video presets stay hidden even when unsupported");
+
+  // Behavioral final-fix checks: retry context, prompt-less sends, attachment
+  // routing for LoadImage gen presets, and the clear control.
+  const okJson = (data) => Promise.resolve({ ok: true, json: () => Promise.resolve(data) });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  function chatSandbox({ presets, history, fetchImpl }) {
+    const els = {};
+    for (const id of [
+      "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
+      "chatComposer", "chatAttach", "chatPrompt", "chatSend",
+      "chatClear", "chatModelStrength",
+    ]) {
+      els[id] = fakeEl("div");
+    }
+    els.chatResolution.value = "768";
+    els.chatAttach.parentElement = fakeEl("label");
+    const store = new Map();
+    if (history) store.set("figurineChat", JSON.stringify(history));
+    const calls = [];
+    const sandbox = {
+      window: { ChatContext: require("../public/chat-context") },
+      document: {
+        getElementById: (id) => els[id] || null,
+        createElement: (tag) => fakeEl(tag),
+        querySelector: () => null,
+      },
+      localStorage: {
+        getItem: (key) => (store.has(key) ? store.get(key) : null),
+        setItem: (key, value) => { store.set(key, String(value)); },
+        removeItem: (key) => { store.delete(key); },
+      },
+      fetch: (url, options) => {
+        calls.push({ url: String(url), options });
+        return fetchImpl(String(url), options);
+      },
+      Promise, setTimeout, clearTimeout, console, FormData, Blob,
+    };
+    vm.runInNewContext(js, sandbox);
+    return { els, calls, store, ui: sandbox.window.ChatUI };
+  }
+  function retryButton(els) {
+    const bubble = els.chatMessages.children.find((b) => b.attrs["data-status"] === "failed");
+    assert.ok(bubble, "failed assistant bubble must render");
+    const button = bubble.children.find((c) => c.className === "chatRetry");
+    assert.ok(button, "failed assistant must offer a retry action");
+    return button;
+  }
+
+  // 1. Retry must regenerate with the ORIGINAL request's prompt, not the live tail.
+  const textPresets = [
+    { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
+  ];
+  const retryText = chatSandbox({
+    presets: textPresets,
+    history: [
+      { id: "mA", role: "user", type: "text", text: "prompt A", presetId: "krea2-turbo", resolution: 768 },
+      { id: "mAf", role: "assistant", type: "image", status: "failed", sourceMessageId: "mA", error: "boom" },
+      { id: "mB", role: "user", type: "text", text: "prompt B", presetId: "krea2-turbo", resolution: 768 },
+      { id: "mC", role: "user", type: "text", text: "prompt C", presetId: "krea2-turbo", resolution: 768 },
+      { id: "mD", role: "user", type: "text", text: "prompt D", presetId: "krea2-turbo", resolution: 768 },
+    ],
+    fetchImpl: (url) => {
+      if (url === "/api/presets") return okJson({ presets: textPresets });
+      if (url.includes("/requirements")) return okJson({ missing: [] });
+      if (url === "/api/generate-image") return okJson({ id: "job-retry", status: "done" });
+      throw new Error("unexpected fetch " + url);
+    },
+  });
+  await flush(); await flush(); await flush();
+  retryButton(retryText.els).listeners.click();
+  await flush(); await flush(); await flush(); await flush();
+  const retryGen = retryText.calls.find((c) => c.url === "/api/generate-image");
+  assert.ok(retryGen, "retry must resubmit generation");
+  const retryBody = JSON.parse(retryGen.options.body);
+  assert.equal(retryBody.prompt, "prompt A",
+    "retry must use the original prompt, not the conversation tail");
+  assert.equal(retryBody.resolution, 768, "retry must keep the original resolution");
+
+  // 2. Edit retry must use the ORIGINAL source image, not the newest attachment.
+  const editPresets = [
+    { id: "flux2-klein-4b-edit", name: "FLUX.2 Klein 4B Edit", category: "edit-images", mediaType: "image", unsupported: false },
+  ];
+  const retryEdit = chatSandbox({
+    presets: editPresets,
+    history: [
+      { id: "eA", role: "user", type: "image", text: "edit A", imageUrl: "/uploads/a.png", presetId: "flux2-klein-4b-edit", resolution: 1024 },
+      { id: "eAf", role: "assistant", type: "image", status: "failed", sourceMessageId: "eA", error: "boom" },
+      { id: "eB", role: "user", type: "text", text: "edit B", presetId: "flux2-klein-4b-edit", resolution: 1024 },
+      { id: "eC", role: "user", type: "image", text: "edit C", imageUrl: "/uploads/new.png", presetId: "flux2-klein-4b-edit", resolution: 1024 },
+    ],
+    fetchImpl: (url) => {
+      if (url === "/api/presets") return okJson({ presets: editPresets });
+      if (url.includes("/requirements")) return okJson({ missing: [] });
+      if (url === "/uploads/a.png") {
+        return Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(["img"])) });
+      }
+      if (url === "/api/generate-edit") return okJson({ id: "job-edit", status: "done" });
+      throw new Error("unexpected fetch " + url);
+    },
+  });
+  await flush(); await flush(); await flush();
+  retryButton(retryEdit.els).listeners.click();
+  await flush(); await flush(); await flush(); await flush();
+  const editGen = retryEdit.calls.find((c) => c.url === "/api/generate-edit");
+  assert.ok(editGen, "edit retry must resubmit through generate-edit");
+  assert.equal(editGen.options.body.get("presetId"), "flux2-klein-4b-edit");
+  const editParams = JSON.parse(editGen.options.body.get("params"));
+  assert.equal(editParams.prompt, "edit A", "edit retry must use the original prompt");
+  assert.equal(editParams.resolution, 1024);
+  assert.ok(retryEdit.calls.some((c) => c.url === "/uploads/a.png"),
+    "edit retry must fetch the original source image");
+  assert.ok(!retryEdit.calls.some((c) => c.url === "/uploads/new.png"),
+    "edit retry must not pick up a newer attachment");
+
+  // 3. Prompt-less send: blocked without a file, allowed with one (3D flow).
+  const threeDPresets = [
+    { id: "3d-image-to-model", name: "Image To 3D Model", category: "edit-images", mediaType: "model3d", unsupported: false },
+  ];
+  const promptless = chatSandbox({
+    presets: threeDPresets,
+    history: null,
+    fetchImpl: (url) => {
+      if (url === "/api/presets") return okJson({ presets: threeDPresets });
+      if (url.includes("/requirements")) return okJson({ missing: [] });
+      if (url === "/api/jobs") return okJson({ id: "job-3d", status: "done" });
+      throw new Error("unexpected fetch " + url);
+    },
+  });
+  await flush(); await flush();
+  promptless.els.chatPrompt.value = "   ";
+  promptless.els.chatComposer.listeners.submit({ preventDefault() {} });
+  await flush();
+  assert.equal(promptless.ui.getMessages().length, 0, "empty composer without a file must not send");
+  const figureFile = new Blob(["img"], { type: "image/png" });
+  figureFile.name = "figure.png";
+  promptless.els.chatAttach.files = [figureFile];
+  promptless.els.chatAttach.listeners.change();
+  promptless.els.chatModelPicker.value = "3d-image-to-model";
+  promptless.els.chatPrompt.value = "";
+  promptless.els.chatComposer.listeners.submit({ preventDefault() {} });
+  await flush(); await flush(); await flush(); await flush();
+  const sent = promptless.ui.getMessages();
+  assert.equal(sent.length, 2, "prompt-less attachment must create user + assistant messages");
+  assert.equal(sent[0].text, "");
+  assert.equal(sent[0].type, "image");
+  const jobCall = promptless.calls.find((c) => c.url === "/api/jobs");
+  assert.ok(jobCall, "prompt-less 3D send must create a job");
+  assert.equal(jobCall.options.body.get("preset"), "3d-image-to-model");
+  assert.equal(jobCall.options.body.get("engine"), "hunyuan-xpu");
+
+  // 4. faceswaphd (create-images + LoadImage) must upload the attachment via generate-edit.
+  const facePresets = [
+    { id: "faceswaphd", name: "Control Face", category: "create-images", mediaType: "image", unsupported: false,
+      workflow: { l: { class_type: "LoadImage", inputs: { image: "" } } } },
+  ];
+  const face = chatSandbox({
+    presets: facePresets,
+    history: null,
+    fetchImpl: (url) => {
+      if (url === "/api/presets") return okJson({ presets: facePresets });
+      if (url.includes("/requirements")) return okJson({ missing: [] });
+      if (url === "/api/generate-edit") return okJson({ id: "job-face", status: "done" });
+      throw new Error("unexpected fetch " + url);
+    },
+  });
+  await flush(); await flush();
+  const faceFile = new Blob(["img"], { type: "image/png" });
+  faceFile.name = "face.png";
+  face.els.chatAttach.files = [faceFile];
+  face.els.chatAttach.listeners.change();
+  face.els.chatModelPicker.value = "faceswaphd";
+  face.els.chatPrompt.value = "hero face";
+  face.els.chatComposer.listeners.submit({ preventDefault() {} });
+  await flush(); await flush(); await flush(); await flush();
+  const faceGen = face.calls.find((c) => c.url === "/api/generate-edit");
+  assert.ok(faceGen, "LoadImage gen preset with attachment must use generate-edit");
+  assert.equal(faceGen.options.body.get("presetId"), "faceswaphd");
+  assert.equal(JSON.parse(faceGen.options.body.get("params")).prompt, "hero face");
+  assert.ok(faceGen.options.body.get("fullBody"), "the attached file must be uploaded");
+  assert.ok(!face.calls.some((c) => c.url === "/api/generate-image"),
+    "the JSON path must not silently drop the attachment");
+
+  // 5. Clear control: wipes history, storage and pending attachment, re-renders.
+  const clearBox = chatSandbox({
+    presets: [],
+    history: [{ id: "old", role: "user", type: "text", text: "เก่า" }],
+    fetchImpl: (url) => {
+      if (url === "/api/presets") return okJson({ presets: [] });
+      return Promise.reject(new Error("offline"));
+    },
+  });
+  await flush(); await flush();
+  assert.equal(clearBox.ui.getMessages().length, 1, "history must restore before clearing");
+  assert.equal(clearBox.els.chatMessages.children.length, 1);
+  const pendingFile = new Blob(["img"], { type: "image/png" });
+  pendingFile.name = "x.png";
+  clearBox.els.chatAttach.files = [pendingFile];
+  clearBox.els.chatAttach.listeners.change();
+  assert.ok(clearBox.ui.getAttachment(), "attachment pending before clear");
+  assert.equal(typeof clearBox.els.chatClear.listeners.click, "function", "clear button must be wired");
+  clearBox.els.chatClear.listeners.click();
+  assert.equal(JSON.stringify(clearBox.ui.getMessages()), "[]", "clear must reset messages");
+  assert.equal(clearBox.els.chatMessages.children.length, 0, "clear must re-render an empty list");
+  assert.equal(clearBox.store.has("figurineChat"), false, "clear must remove figurineChat");
+  assert.equal(clearBox.ui.getAttachment(), null, "clear must drop the pending attachment");
 
   console.log("figurine-chat-ui tests PASS");
 }

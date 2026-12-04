@@ -64,6 +64,40 @@ const save = Object.values(wf).find((n) => n.class_type === "SaveImage");
 assert.ok(save && save.inputs.images[0] !== "98",
   "SaveImage must bypass the black-output SafetyChecker node");
 
+// EmptySD3LatentImage presets (z-image, flux-kontext) must honor chat resolution.
+const sd3Wf = comfy.buildWorkflow(
+  { workflow: { n: { class_type: "EmptySD3LatentImage", inputs: { width: 1024, height: 1024, batch_size: 1 } } } },
+  { resolution: 1536 },
+);
+assert.equal(sd3Wf.n.inputs.width, 1536,
+  "chat resolution must override EmptySD3LatentImage width");
+assert.equal(sd3Wf.n.inputs.height, 1536,
+  "chat resolution must override EmptySD3LatentImage height");
+
+const sd3BadWf = comfy.buildWorkflow(
+  { workflow: { n: { class_type: "EmptySD3LatentImage", inputs: { width: 1024, height: 1024, batch_size: 1 } } } },
+  { resolution: 640 },
+);
+assert.equal(sd3BadWf.n.inputs.width, 1024,
+  "unsupported resolution must keep the SD3 latent's original width");
+assert.equal(sd3BadWf.n.inputs.height, 1024,
+  "unsupported resolution must keep the SD3 latent's original height");
+
+const zResWf = comfy.buildWorkflow(zimage, { prompt: "test", resolution: 1024 });
+const zLatent = Object.values(zResWf).find((n) => n.class_type === "EmptySD3LatentImage");
+assert.ok(zLatent, "z-image must use an EmptySD3LatentImage node");
+assert.equal(zLatent.inputs.width, 1024, "z-image resolution must reach the latent width");
+assert.equal(zLatent.inputs.height, 1024, "z-image resolution must reach the latent height");
+
+const kontext = presets.find((p) => p.id === "flux-kontext");
+const kResWf = comfy.buildWorkflow(kontext, { prompt: "test", resolution: 512 });
+const kLatents = Object.values(kResWf).filter((n) => n.class_type === "EmptySD3LatentImage");
+assert.ok(kLatents.length > 0, "flux-kontext must use EmptySD3LatentImage nodes");
+for (const node of kLatents) {
+  assert.equal(node.inputs.width, 512, "flux-kontext resolution must reach every latent width");
+  assert.equal(node.inputs.height, 512, "flux-kontext resolution must reach every latent height");
+}
+
 for (const p of presets) {
   if (!p.workflow) continue;
   const built = comfy.buildWorkflow(p, { prompt: "test", steps: 8, cfg: 1 });

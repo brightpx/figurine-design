@@ -131,7 +131,7 @@ function buildWorkflow(preset, opts) {
     const resolution = Number(opts.resolution);
     if ([512, 768, 1024, 1536].includes(resolution)) {
       for (const node of Object.values(wf)) {
-        if (!["EmptyLatentImage", "EmptyFlux2LatentImage",
+        if (!["EmptyLatentImage", "EmptyFlux2LatentImage", "EmptySD3LatentImage",
           "EmptyHiDreamO1LatentImage", "Flux2Scheduler"].includes(node.class_type)) continue;
         if (!node.inputs) continue;
         if (Object.hasOwn(node.inputs, "width")) node.inputs.width = resolution;

@@ -117,7 +117,39 @@
       .map((name) => ({ name, presets: buckets[name] }));
   }
 
-  const api = { buildContext, reconcileJobs, groupPresets, setPresets };
+  // Standout strength of each chat model (Thai), shown under the model picker.
+  // Static map keyed by preset id — the desktop catalog stays untouched.
+  const MODEL_STRENGTHS = {
+    "3d-image-to-model": "เด่นเรื่องเปลี่ยนภาพ 2D เป็นโมเดล 3D พร้อมพิมพ์หรือใช้กับ Blender",
+    "hunyuan3d-21": "เด่นเรื่องรูปทรงโมเดล 3D เนียน คุณภาพสูง เหมาะกับงานฟิกเกอร์",
+    "pixel3d-trellis": "เด่นเรื่องโมเดล 3D พร้อมเท็กซ์เจอร์ PBR จากภาพเดียว",
+    "colorize": "เด่นเรื่องเติมสีให้ภาพขาวดำดูสมจริง",
+    "copyface": "เด่นเรื่องเปลี่ยนใบหน้าตามภาพอ้างอิงที่เลือกเอง",
+    "ernie-image": "เด่นเรื่องภาพคุณภาพสูง ตรงพรอมป์ต์ ใส่ตัวอักษรแม่น ใน 8 สเต็ป",
+    "faceswaphd": "เด่นเรื่องคุมใบหน้าตัวละครด้วยภาพอ้างอิง แล้วบรรยายฉากที่ต้องการ",
+    "flux": "เด่นเรื่องภาพตรงพรอมป์ต์และใส่ข้อความในภาพได้ ด้วย Flux.2-Klein",
+    "flux-kontext": "เด่นเรื่องเพิ่ม ลบ แก้ หรือรวมองค์ประกอบในภาพด้วยข้อความ",
+    "flux2-klein-edit": "เด่นเรื่องแก้ภาพตามคำบรรยาย เพิ่ม/ลบ/รวมองค์ประกอบด้วย Flux.2 Klein",
+    "flux2-klein-4b": "เด่นเรื่องเร็วที่สุด 4 สเต็ป แสงสวย เหมาะกับภาพสินค้า",
+    "flux2-klein-4b-edit": "เด่นเรื่องแก้ภาพเดิมด้วย FLUX.2 Klein 4B แบบ 4 สเต็ปบน Intel Arc",
+    "hidream-o1": "เด่นเรื่องภาพสมจริงคุณภาพสูง 20 สเต็ปบน Intel Arc",
+    "inpaint": "เด่นเรื่องสร้างใหม่เฉพาะส่วนที่มาร์กไว้บนภาพ",
+    "krea2-turbo": "เด่นเรื่องภาพสมจริงแบบงาน editorial รายละเอียดผิวคม 8 สเต็ปบน Intel Arc",
+    "manual": "เด่นเรื่องปรับแต่งเองทุกอย่าง ทั้งโมเดล CFG และ sampler",
+    "outpaint": "เด่นเรื่องขยายภาพออกนอกขอบเดิม แล้วสร้างเนื้อหาต่อให้กลมกลืน",
+    "sd15": "เด่นเรื่องสร้างภาพร่างเร็วด้วย Stable Diffusion 1.5",
+    "sdxl": "เด่นเรื่องภาพคุณภาพสูงความละเอียดดีด้วย SDXL",
+    "sketchtophoto-hd": "เด่นเรื่องเปลี่ยนสเก็ตช์เป็นภาพถ่าย พร้อมบรรยายสถานที่และบรรยากาศ",
+    "upscale": "เด่นเรื่องเพิ่มความละเอียดภาพสูงสุด 4 เท่า",
+    "z-image": "เด่นเรื่องภาพตรงพรอมป์ต์ ใส่ข้อความได้ ด้วย Z-Image-Turbo",
+  };
+
+  function presetStrength(presetId) {
+    const id = typeof presetId === "string" ? presetId : String(presetId || "");
+    return MODEL_STRENGTHS[id] || "";
+  }
+
+  const api = { buildContext, reconcileJobs, groupPresets, setPresets, presetStrength, MODEL_STRENGTHS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.ChatContext = api;
 })(typeof window !== "undefined" ? window : null);
