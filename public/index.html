@@ -110,6 +110,18 @@
   <button id="deleteBtn" type="button" hidden>ลบงานนี้พร้อมรูป</button>
   <button id="retryBtn" type="button" hidden>ทำใหม่ / เริ่มงานใหม่</button>
 </div>
+<div class="mediaPreview" hidden style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:1rem">
+  <div style="flex:1;min-width:12rem">
+    <h3 style="font-size:0.9rem">ต้นฉบับ</h3>
+    <img id="originalImage" alt="ภาพต้นฉบับ" style="max-width:100%;max-height:260px;border-radius:8px;display:none">
+    <video id="originalVideo" controls style="max-width:100%;max-height:260px;border-radius:8px;display:none"></video>
+  </div>
+  <div style="flex:1;min-width:12rem">
+    <h3 style="font-size:0.9rem">ผลลัพธ์</h3>
+    <img id="resultImage" alt="ภาพผลลัพธ์" style="max-width:100%;max-height:260px;border-radius:8px;display:none">
+    <video id="resultVideo" controls style="max-width:100%;max-height:260px;border-radius:8px;display:none"></video>
+  </div>
+</div>
 <div class="viewerSlot"></div>
 </div>
 </template>
@@ -583,19 +595,26 @@ function showInPanel(job, panel) {
   panel.querySelector("#status").textContent = lines.join("\n");
 
   const dl = panel.querySelector("#downloadBtn");
-  const img = panel.querySelector("#generatedImage");
+  const img = panel.querySelector("#resultImage");
+  const vid = panel.querySelector("#resultVideo");
+  img.style.display = "none"; vid.style.display = "none";
+  const media = panel.querySelector(".mediaPreview");
+  const p = presets.find((x) => x.id === (job.preset || panel.dataset.presetId));
+  const kind = mediaKind(p);
+  media.hidden = kind === "3d" || kind === "none";
   panel.querySelector("#deleteBtn").hidden = false;
   panel.querySelector("#retryBtn").hidden = false;
   if (job.status === "done") {
     dl.hidden = false;
     dl.href = "/api/jobs/" + encodeURIComponent(job.id) + "/model";
-    if (job.preset && job.preset !== "3d-image-to-model") {
-      img.style.display = "block";
+    if (kind === "image") {
       img.src = "/api/jobs/" + encodeURIComponent(job.id) + "/image";
-    } else {
-      img.style.display = "none";
+      img.style.display = "block";
+    } else if (kind === "video") {
+      vid.src = "/api/jobs/" + encodeURIComponent(job.id) + "/media";
+      vid.style.display = "block";
     }
-    if (activeId === panel.dataset.presetId) {
+    if (activeId === panel.dataset.presetId && kind === "3d") {
       if (window.__loadViewerModel) window.__loadViewerModel(dl.href);
       else window.__pendingModelUrl = dl.href;
     }
@@ -680,6 +699,14 @@ async function startModelDownload(m, btn, state, panel) {
   }
 }
 
+function mediaKind(preset) {
+  if (!preset) return "none";
+  if (preset.mediaType === "model3d") return "3d";
+  if (preset.mediaType === "video" || preset.category === "create-videos") return "video";
+  if (preset.mediaType === "image" || preset.category === "create-images" || preset.category === "edit-images") return "image";
+  return "none";
+}
+
 function renderFormFields(panel, preset) {
   const host = panel.querySelector("#presetFormFields");
   const glbHost = panel.querySelector("#glbHost");
@@ -713,6 +740,21 @@ function bindPanel(panel, preset) {
   desc.textContent = `${preset.category || "model"} — ${preset.description || ""}`.trim();
   panel.querySelector("#tuningPanel").insertBefore(desc, panel.querySelector("#dynamicSettings"));
   renderFormFields(panel, preset);
+  const kind = mediaKind(preset);
+  const media = panel.querySelector(".mediaPreview");
+  media.hidden = kind === "3d" || kind === "none";
+  for (const input of panel.querySelectorAll('input[type="file"]')) {
+    input.addEventListener("change", () => {
+      const file = input.files && input.files[0];
+      const img = media.querySelector("#originalImage");
+      const vid = media.querySelector("#originalVideo");
+      img.style.display = "none"; vid.style.display = "none";
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      if (file.type.startsWith("video/")) { vid.src = url; vid.style.display = "block"; }
+      else { img.src = url; img.style.display = "block"; }
+    });
+  }
   renderSettings(panel, preset);
   renderModels(panel, preset);
 
@@ -829,7 +871,9 @@ function activatePreset(id) {
   for (const btn of tabsEl.querySelectorAll("button")) btn.classList.toggle("active", btn.dataset.presetId === id);
   for (const panel of panels.values()) panel.hidden = panel.dataset.presetId !== id;
   const panel = panels.get(id);
-  panel.querySelector(".viewerSlot").appendChild(viewerWrap);
+  const kind = mediaKind(preset);
+  viewerWrap.hidden = kind !== "3d";
+  if (kind === "3d") panel.querySelector(".viewerSlot").appendChild(viewerWrap);
   if (!panel._state.jobId) resumePanel(panel);
   else if (panel._state.lastJob) showInPanel(panel._state.lastJob, panel);
 }

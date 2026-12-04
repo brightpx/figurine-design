@@ -68,6 +68,10 @@ async function main() {
     "model buttons must show approximate per-model and total download size");
   assert.ok(html.includes('createElement("textarea")') && html.includes("s.label === \"Prompt\""),
     "prompt fields must be textareas on every tab");
+  assert.ok(html.includes("originalImage") && html.includes("resultVideo") && html.includes("mediaType"),
+    "image/video tabs must show original and result previews and hide the 3D viewer");
+  assert.ok(html.includes("/api/jobs/") && html.includes("/media"),
+    "generated media must be served from the job media endpoint");
   assert.ok(html.includes("installedGB") && !html.includes("sizeMB} MB"),
     "installed model sizes must be displayed in GB");
   assert.ok(html.includes("SETTING_HELP") && html.includes('"Seed"'),

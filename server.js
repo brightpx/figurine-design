@@ -250,14 +250,26 @@ app.post("/api/generate-image", async (req, res) => {
   (async () => {
     try {
       const out = await comfy.generate(preset, req.body, (msg) => jobs.setStatus(job.id, "running", msg));
+      const outPath = path.join(jobs.jobDir(job.id),
+        /\.(mp4|webm|gif|mov)$/i.test(out.filename) ? "video." + out.filename.split(".").pop() : "image.png");
       fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });
-      fs.writeFileSync(path.join(jobs.jobDir(job.id), "image.png"), out.buffer);
+      fs.writeFileSync(outPath, out.buffer);
       jobs.setStatus(job.id, "done", `image saved: ${out.filename}`);
     } catch (err) {
       jobs.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
     }
   })();
   return res.status(202).json({ id: job.id, status: "running" });
+});
+
+app.get("/api/jobs/:id/media", (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+  const job = jobs.getJob(req.params.id);
+  if (!job) return res.status(404).json({ error: "job not found" });
+  const dir = jobs.jobDir(job.id);
+  const found = fs.readdirSync(dir).find((f) => /^(image|video)\.(png|jpg|jpeg|gif|mp4|webm|mov)$/i.test(f));
+  if (!found) return res.status(404).json({ error: "media not ready" });
+  return res.sendFile(path.join(dir, found));
 });
 
 app.get("/api/jobs/:id/image", (req, res) => {
