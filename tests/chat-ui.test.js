@@ -12,7 +12,11 @@ new Function(js); // must parse
 assert.ok(html.includes("chatModelPicker") && html.includes("chatMessages"));
 assert.ok(html.includes("chatTranslate"), "chat composer must expose a TH→EN translate button");
 assert.ok(/chatClear[^>]*>[^<]*−/.test(html) && /aria-label="ล้างแชท"/.test(html),
-  "clear-chat control must be a minus icon at the top right with an accessible label");
+  "clear-chat control must be a minus icon with an accessible label");
+assert.ok(/chatControls[\s\S]*id="chatClear"/.test(html),
+  "clear button must sit in the controls row, not on an empty top strip");
+assert.ok(!/\.chatClear\s*\{[^}]*position:\s*absolute/.test(css),
+  "clear button must not reserve empty header space by absolute positioning");
 assert.ok(js.includes("Gen จาก"), "finished images must be captioned with the generating model");
 assert.ok(js.includes("chatBubbleDownload"), "finished images must have an explicit download link");
 assert.ok(js.includes("presetStrength("), "dropdown options must append each model's standout description");
