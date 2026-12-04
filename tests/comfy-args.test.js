@@ -8,6 +8,7 @@ const prev = process.env.COMFY_LOWVRAM;
 delete process.env.COMFY_LOWVRAM;
 let args = comfy.comfyArgs(49001);
 assert.ok(args.includes("main.py") && args.includes("49001"));
+assert.ok(args.includes("--input-directory"), "edit workflows need a local input directory");
 assert.ok(!args.includes("--lowvram"), "default must not force lowvram");
 
 process.env.COMFY_LOWVRAM = "1";

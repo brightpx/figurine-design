@@ -9203,5 +9203,295 @@
     "workflow": null,
     "unsupported": true,
     "unsupportedReason": "ComfyUI 0.34 bundled with AI Playground lacks the TextEncodeQwenImage21 node that Qwen-Image-2.1 workflows require; no local node is available. Use Krea 2 Turbo / FLUX.2 Klein / HiDream O1 instead."
+  },
+  {
+    "id": "flux2-klein-4b-edit",
+    "name": "FLUX.2 Klein 4B Edit",
+    "category": "edit-images",
+    "mediaType": "image",
+    "description": "Edit an existing photo with FLUX.2 Klein 4B distilled (4 steps) on Intel Arc.",
+    "extendedDescription": "Upload a photo and describe the change. Uses the same FLUX.2 Klein 4B models as the text-to-image tab — no extra download.",
+    "settings": [
+      {
+        "type": "image",
+        "label": "Input Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      },
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 4,
+        "settingName": "steps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "black-forest-labs/FLUX.2-klein-4b-fp8/flux-2-klein-4b-fp8.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/vae/flux2-vae.safetensors"
+      }
+    ],
+    "uploadImage": true,
+    "workflow": {
+      "1": {
+        "class_type": "UNETLoader",
+        "inputs": {
+          "unet_name": "black-forest-labs---FLUX.2-klein-4b-fp8\\flux-2-klein-4b-fp8.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "2": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "Comfy-Org---vae-text-encorder-for-flux-klein-4b\\split_files\\text_encoders\\qwen_3_4b_fp4_flux2.safetensors",
+          "type": "flux2",
+          "device": "default"
+        }
+      },
+      "3": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "Comfy-Org---vae-text-encorder-for-flux-klein-4b\\split_files\\vae\\flux2-vae.safetensors"
+        }
+      },
+      "4": {
+        "class_type": "LoadImage",
+        "inputs": {
+          "image": ""
+        }
+      },
+      "5": {
+        "class_type": "ImageScaleToTotalPixels",
+        "inputs": {
+          "image": [
+            "4",
+            0
+          ],
+          "upscale_method": "nearest-exact",
+          "megapixels": 1,
+          "resolution_steps": 1
+        }
+      },
+      "6": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "text": "change the scene",
+          "clip": [
+            "2",
+            0
+          ]
+        }
+      },
+      "7": {
+        "class_type": "ConditioningZeroOut",
+        "inputs": {
+          "conditioning": [
+            "6",
+            0
+          ]
+        }
+      },
+      "8": {
+        "class_type": "VAEEncode",
+        "inputs": {
+          "pixels": [
+            "5",
+            0
+          ],
+          "vae": [
+            "3",
+            0
+          ]
+        }
+      },
+      "9": {
+        "class_type": "ReferenceLatent",
+        "inputs": {
+          "conditioning": [
+            "7",
+            0
+          ],
+          "latent": [
+            "8",
+            0
+          ]
+        }
+      },
+      "10": {
+        "class_type": "ReferenceLatent",
+        "inputs": {
+          "conditioning": [
+            "6",
+            0
+          ],
+          "latent": [
+            "8",
+            0
+          ]
+        }
+      },
+      "11": {
+        "class_type": "Flux2Scheduler",
+        "inputs": {
+          "steps": 4,
+          "width": 1024,
+          "height": 1024
+        }
+      },
+      "12": {
+        "class_type": "CFGGuider",
+        "inputs": {
+          "model": [
+            "1",
+            0
+          ],
+          "positive": [
+            "10",
+            0
+          ],
+          "negative": [
+            "9",
+            0
+          ],
+          "cfg": 1
+        }
+      },
+      "13": {
+        "class_type": "EmptyFlux2LatentImage",
+        "inputs": {
+          "width": 1024,
+          "height": 1024,
+          "batch_size": 1
+        }
+      },
+      "14": {
+        "class_type": "KSamplerSelect",
+        "inputs": {
+          "sampler_name": "euler"
+        }
+      },
+      "15": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 0
+        }
+      },
+      "16": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "noise": [
+            "15",
+            0
+          ],
+          "guider": [
+            "12",
+            0
+          ],
+          "sampler": [
+            "14",
+            0
+          ],
+          "sigmas": [
+            "11",
+            0
+          ],
+          "latent_image": [
+            "13",
+            0
+          ]
+        }
+      },
+      "17": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "16",
+            0
+          ],
+          "vae": [
+            "3",
+            0
+          ]
+        }
+      },
+      "18": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "images": [
+            "17",
+            0
+          ],
+          "filename_prefix": "AIPG_Image"
+        }
+      }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   }
 ]

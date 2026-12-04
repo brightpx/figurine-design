@@ -14,6 +14,13 @@ const noiseWf = comfy.buildWorkflow(
 assert.equal(noiseWf.n.inputs.noise_seed, 123,
   "seed setting must apply to SamplerCustom/RandomNoise workflows too");
 
+const imgWf = comfy.buildWorkflow(
+  { workflow: { n: { class_type: "LoadImage", inputs: { image: "" } } } },
+  { inputImage: "edit-source.png" },
+);
+assert.equal(imgWf.n.inputs.image, "edit-source.png",
+  "edit workflows must receive the uploaded image filename");
+
 const stepsWf = comfy.buildWorkflow(
   { workflow: { n: { class_type: "Flux2Scheduler", inputs: { steps: 4, width: 1024, height: 1024 } } } },
   { steps: 9 },

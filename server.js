@@ -291,6 +291,57 @@ app.post("/api/generate-image", async (req, res) => {
   return res.status(202).json({ id: job.id, status: "running" });
 });
 
+// Image-to-image edit: upload a source photo, run a ComfyUI edit workflow,
+// save the result like a normal generated image.
+app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
+  const id = req.body && req.body.presetId;
+  const preset = id ? presetCatalog.get(id) : undefined;
+  const staged = req.file ? [req.file] : [];
+  if (!preset || !preset.workflow) { cleanup(staged); return res.status(404).json({ error: "edit preset not found" }); }
+  if (!req.file) return res.status(400).json({ error: "source image required" });
+  const missing = missingModels(preset).missing;
+  if (missing.length) {
+    cleanup(staged);
+    return res.status(409).json({ error: "missing models", missing });
+  }
+  if (!(await comfy.ensure())) { cleanup(staged); return res.status(503).json({ error: "ComfyUI ไม่สามารถสตาร์ทได้" }); }
+  const inputDir = path.join(DATA_DIR, "comfy", "input");
+  fs.mkdirSync(inputDir, { recursive: true });
+  const ext = path.extname(req.file.originalname || ".png").toLowerCase() || ".png";
+  const inputName = safeName("edit", "source" + ext);
+  let params = {};
+  try { params = JSON.parse(req.body.params || "{}"); } catch { /* empty */ }
+  try {
+    fs.copyFileSync(req.file.path, path.join(inputDir, inputName));
+  } catch (err) {
+    cleanup(staged);
+    return res.status(500).json({ error: "cannot stage source image" });
+  }
+  cleanup(staged);
+  let job;
+  try {
+    job = jobs.createJob({
+      fullBodyPath: "edited-image", heightCm: 10, engine: "mock", preset: preset.id, params,
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  jobs.setStatus(job.id, "running", "image edit started");
+  (async () => {
+    try {
+      const out = await comfy.generate(preset, { ...params, inputImage: inputName },
+        (msg) => jobs.setStatus(job.id, "running", msg));
+      const outPath = path.join(jobs.jobDir(job.id), "image.png");
+      fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });
+      fs.writeFileSync(outPath, out.buffer);
+      jobs.setStatus(job.id, "done", `image saved: ${out.filename}`);
+    } catch (err) {
+      jobs.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
+    }
+  })();
+  return res.status(202).json({ id: job.id, status: "running" });
+});
+
 app.get("/api/jobs/:id/media", (req, res) => {
   if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
   const job = jobs.getJob(req.params.id);
@@ -310,9 +361,7 @@ app.get("/api/jobs/:id/image", (req, res) => {
   return res.sendFile(p);
 });
 
-app.get("/api/presets/:id/requirements", (req, res) => {
-  const preset = presetCatalog.get(req.params.id);
-  if (!preset) return res.status(404).json({ error: "preset not found" });
+function missingModels(preset) {
   const installed = modelCatalog.list();
   const missing = [];
   const seen = new Set();
@@ -325,7 +374,13 @@ app.get("/api/presets/:id/requirements", (req, res) => {
     }
   }
   const totalGB = Math.round(missing.reduce((s, m) => s + (m.gb || 0), 0) * 10) / 10;
-  return res.json({ presetId: preset.id, missing, totalGB });
+  return { presetId: preset.id, missing, totalGB };
+}
+
+app.get("/api/presets/:id/requirements", (req, res) => {
+  const preset = presetCatalog.get(req.params.id);
+  if (!preset) return res.status(404).json({ error: "preset not found" });
+  return res.json(missingModels(preset));
 });
 
 app.get("/api/presets", (_req, res) => {

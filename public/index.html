@@ -874,10 +874,23 @@ async function runImageGeneration(panel, preset, params) {
   setProgress(panel, "working", "กำลัง gen รูปภาพ... 50%", 50);
   let gr;
   try {
-    gr = await fetch("/api/generate-image", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ presetId: preset.id, ...params }),
-    });
+    if (preset.uploadImage) {
+      const file = panel.querySelector('input[name="fullBody"]')?.files?.[0];
+      if (!file) {
+        panel.querySelector("#status").textContent = "เลือกภาพที่จะแก้ก่อน";
+        setProgress(panel, "hide"); return;
+      }
+      const fd = new FormData();
+      fd.append("fullBody", file);
+      fd.append("presetId", preset.id);
+      fd.append("params", JSON.stringify(params));
+      gr = await fetch("/api/generate-edit", { method: "POST", body: fd });
+    } else {
+      gr = await fetch("/api/generate-image", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ presetId: preset.id, ...params }),
+      });
+    }
   } catch {
     panel.querySelector("#status").textContent = "ต่อเซิร์ฟเวอร์ไม่ได้";
     setProgress(panel, "hide"); return;

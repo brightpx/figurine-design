@@ -49,7 +49,8 @@ function comfyArgs(port) {
   if (process.env.COMFY_LOWVRAM === "1") args.push("--lowvram", "--reserve-vram", "6");
   args.push("--output-directory", path.join(ROOT, "output"),
     "--user-directory", path.join(ROOT, "user"),
-    "--temp-directory", path.join(ROOT, "temp"));
+    "--temp-directory", path.join(ROOT, "temp"),
+    "--input-directory", path.join(ROOT, "input"));
   return args;
 }
 
@@ -57,7 +58,7 @@ async function ensure() {
   if (await alive()) return true;
   if (!fs.existsSync(PY) || !fs.existsSync(path.join(DIR, "main.py"))) return false;
   fs.mkdirSync(ROOT, { recursive: true });
-  for (const d of ["output", "user", "temp"]) fs.mkdirSync(path.join(ROOT, d), { recursive: true });
+  for (const d of ["output", "user", "temp", "input"]) fs.mkdirSync(path.join(ROOT, d), { recursive: true });
   const env = {
     ...process.env,
     PYTHONNOUSERSITE: "true",
@@ -103,6 +104,9 @@ function buildWorkflow(preset, opts) {
   const negative = String(opts.negativePrompt ?? "nsfw");
   let changed = 0;
   for (const node of Object.values(wf)) {
+    if (node.class_type === "LoadImage" && node.inputs && opts.inputImage) {
+      node.inputs.image = String(opts.inputImage);
+    }
     if (node.class_type === "CLIPTextEncode" && node.inputs && typeof node.inputs.text === "string") {
       const isNegative = /nsfw|worst quality|low quality|blurry/i.test(node.inputs.text);
       node.inputs.text = isNegative ? negative : prompt;

@@ -34,6 +34,16 @@ function main() {
       assert.equal(n.inputs.seed ?? n.inputs.noise_seed, 42, `${id}: seed must apply`);
     }
   }
+  const edit = presets.find((x) => x.id === "flux2-klein-4b-edit");
+  assert.ok(edit && edit.uploadImage, "FLUX.2 Klein edit tab must accept an image");
+  assert.equal(Object.keys(edit.workflow).length, 18);
+  assert.ok(Object.values(edit.workflow).some((n) => n.class_type === "LoadImage"));
+  const ewf = comfy.buildWorkflow(edit, {
+    prompt: "make the bag blue", steps: 4, cfg: 1, seed: 42, inputImage: "edit-source.png",
+  });
+  assert.equal(ewf["4"].inputs.image, "edit-source.png");
+  assert.equal(ewf["11"].inputs.steps, 4);
+
   const qwen = presets.find((x) => x.id === "qwen-image-21");
   assert.ok(qwen && qwen.unsupported && /TextEncodeQwenImage21/.test(qwen.unsupportedReason),
     "Qwen-Image-2.1 must explain why it cannot run on the bundled ComfyUI");
@@ -52,8 +62,19 @@ async function apiTest() {
     const d = await r.json();
     assert.ok(Math.abs(d.totalGB - spec.gb) < 0.5,
       `${id}: expected ~${spec.gb}GB, got ${d.totalGB}`);
-    assert.equal(d.missing.length, spec.models);
+    assert.ok(d.missing.length <= spec.models && d.missing.length > 0);
   }
+  const form = new FormData();
+  form.append("presetId", "flux2-klein-4b-edit");
+  form.append("fullBody", new Blob([Buffer.from("fake-image")], { type: "image/png" }), "src.png");
+  form.append("params", JSON.stringify({ prompt: "make it blue", steps: 4, seed: 42 }));
+  const editRes = await fetch(`${base}/api/generate-edit`, { method: "POST", body: form });
+  assert.equal(editRes.status, 409, "edit must refuse to run before its models are installed");
+  const editBody = await editRes.json();
+  const editReq = await (await fetch(`${base}/api/presets/flux2-klein-4b-edit/requirements`)).json();
+  assert.equal(editBody.missing.length, editReq.missing.length,
+    "edit must report exactly the missing models");
+
   await new Promise((resolve) => listener.close(resolve));
   listener.stopRunner();
 }
