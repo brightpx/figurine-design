@@ -97,7 +97,10 @@ async function api(pathname, { method = "GET", body } = {}) {
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  if (!res.ok) throw new Error(`ComfyUI ${res.status} ${pathname}`);
+  if (!res.ok) {
+    const detail = (await res.text().catch(() => "")).trim().slice(0, 500);
+    throw new Error(`ComfyUI ${res.status} ${pathname}${detail ? ": " + detail : ""}`);
+  }
   return res;
 }
 
@@ -295,6 +298,7 @@ async function generate(preset, opts, onLog = () => {}) {
   })).json();
   const id = created.prompt_id;
   if (!id) throw new Error("ComfyUI did not return prompt_id: " + JSON.stringify(created));
+  onLog(`ComfyUI prompt ${id}`);
   lastProgress = null;
   startProgressWatch();
 
