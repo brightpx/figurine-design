@@ -39,6 +39,20 @@ async function alive() {
   } catch { return false; }
 }
 
+function comfyArgs(port) {
+  const args = [
+    "main.py", "--port", String(port || new URL(BASE).port || 49001),
+    "--preview-method", "auto",
+  ];
+  // --lowvram pushes large text encoders onto CPU in this XPU build and
+  // triggers an access violation. Normal VRAM + ComfyUI offloading works.
+  if (process.env.COMFY_LOWVRAM === "1") args.push("--lowvram", "--reserve-vram", "6");
+  args.push("--output-directory", path.join(ROOT, "output"),
+    "--user-directory", path.join(ROOT, "user"),
+    "--temp-directory", path.join(ROOT, "temp"));
+  return args;
+}
+
 async function ensure() {
   if (await alive()) return true;
   if (!fs.existsSync(PY) || !fs.existsSync(path.join(DIR, "main.py"))) return false;
@@ -53,13 +67,8 @@ async function ensure() {
     ONEAPI_DEVICE_SELECTOR: "level_zero:0",
     AIPG_LOOPBACK_TOKEN: TOKEN,
   };
-  child = spawn(PY, [
-    "main.py", "--port", String(new URL(BASE).port || 49001),
-    "--preview-method", "auto", "--lowvram", "--reserve-vram", "6",
-    "--output-directory", path.join(ROOT, "output"),
-    "--user-directory", path.join(ROOT, "user"),
-    "--temp-directory", path.join(ROOT, "temp"),
-  ], { cwd: DIR, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  child = spawn(PY, comfyArgs(new URL(BASE).port || 49001),
+    { cwd: DIR, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   const log = fs.createWriteStream(path.join(ROOT, "comfy.log"), { flags: "a" });
   child.stdout.on("data", (d) => log.write(String(d)));
   child.stderr.on("data", (d) => log.write(String(d)));
@@ -156,4 +165,4 @@ async function generate(preset, opts, onLog = () => {}) {
   throw new Error("ComfyUI generation timed out");
 }
 
-module.exports = { BASE, alive, ensure, stop, buildWorkflow, generate };
+module.exports = { BASE, alive, ensure, stop, comfyArgs, buildWorkflow, generate };
