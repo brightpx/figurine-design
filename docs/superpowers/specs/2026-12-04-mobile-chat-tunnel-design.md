@@ -11,6 +11,7 @@ The web app currently works well on the PC but its tab grid is unusable on a pho
 - A grouped model picker (same category order as the PC UI) lets the user choose 3D / Image Gen / Image Edit / Video / Audio / Chat models.
 - Resolution is chosen **before** generation and applied to the workflow.
 - Uploaded images and generated images appear as chat bubbles in order, with progress bars, percentage, download speed and download buttons.
+- Closing and reopening the page restores the previous chat and any in-flight jobs: `running`/`queued` jobs resume polling, `done` jobs re-show their image/STL, `failed` jobs get a retry button, and pending model downloads continue from their persisted state.
 - The app is reachable from outside the house through a Cloudflare Tunnel pointing at the existing server on `127.0.0.1:3000`.
 - Local-first: history lives in the browser, photos never go to a paid API, the Playground desktop app is never launched.
 
@@ -24,9 +25,9 @@ The web app currently works well on the PC but its tab grid is unusable on a pho
 
 ## Anti-goals
 
-- Do not expose unauthenticated generate/download endpoints to the public internet without an explicit auth decision.
 - Do not upload user photos to any cloud service.
 - Do not break the existing desktop tests/flows.
+- Do not assume the public tunnel is private: anyone with the link can call generate/download endpoints. This risk was explicitly accepted by the user.
 
 ## Constraints
 
@@ -43,7 +44,9 @@ The web app currently works well on the PC but its tab grid is unusable on a pho
 - ChatGPT-style context behavior: remember earlier turns; use the last image as edit source automatically.
 - Choose resolution before generation.
 - Uploaded image and generated result both appear in the chat as a conversation.
-- Model picker is grouped by category like the PC UI.
+- Model picker is grouped by category, but only the runnable groups **3D / Image Gen / Image Edit** are shown; Video / Audio / Chat groups are hidden for now.
+- Public access is intentionally open: no Cloudflare Access and no app-level password.
+- Chat history and in-flight job state live in this browser's `localStorage` only — not synced across devices.
 
 ## Builder calls (recorded explicitly)
 
@@ -51,8 +54,12 @@ The web app currently works well on the PC but its tab grid is unusable on a pho
 - Keep chat history in `localStorage`; no new database.
 - Build the grouped picker from `preset-catalog.json` fields `category` / `mediaType`, hiding `unsupported` presets but keeping their reason visible in a disabled row.
 - Resolution options: 512 / 768 / 1024 / 1536 px, written into the workflow's latent/scheduler width and height.
-- Context window: recent text prompts plus the most recent image (uploaded or generated). A new attachment overrides the remembered image. For text-to-image presets the remembered text is appended to the new prompt; for edit presets the remembered image is passed as `inputImage`.
+- Context window: recent text prompts plus the most recent **image** (uploaded or generated). Generated 3D models are shown in chat but are not auto-attached as image context. A new attachment overrides the remembered image. For text-to-image presets the remembered text is appended to the new prompt; for edit presets the remembered image is passed as `inputImage`.
+- Resolution applies to image / image-edit presets only. 3D keeps its own octree/latent-resolution setting; video presets are hidden for now.
+- The in-chat progress card tracks **model downloads** via `/api/models/:id/status` (percent/speed); generation jobs show their existing status note and a spinner, without inventing a new percentage field.
+- A placeholder hostname `figurine.example.com` is used in the tunnel README until the real domain is supplied.
 - Generation endpoints stay the existing ones: `/api/generate-image`, `/api/generate-edit`, `/api/jobs` (3D). The client assembles context before calling them.
+- On load, hydrate from `localStorage`, then call `/api/jobs/:id` for every unfinished job: resume polling when still running/queued, restore the saved image/STL when done, offer retry when failed. Model-download status continues from `data/model-downloads/*.json`.
 - Document `cloudflared` setup commands in `README.md` rather than adding a dependency to the Node app.
 
 ## Parts of the implementation
@@ -66,9 +73,7 @@ The web app currently works well on the PC but its tab grid is unusable on a pho
 
 ## Left to the human partner
 
-- Public access control: Cloudflare Access, a shared password, or fully open. This changes the server/tunnel setup materially and has not been answered yet.
-- The hostname/subdomain to use for the tunnel.
-- Whether “remember context” should include generated **3D** models as well, or only images/text.
+Nothing blocking. The real tunnel hostname can be substituted for the placeholder at deployment time.
 
 ## Left to the builder
 
