@@ -401,6 +401,9 @@ function missingModels(preset) {
   const missing = [];
   const seen = new Set();
   for (const reqModel of preset.requiredModels || []) {
+    // OpenVINO repackagings have no downloadable file and are not used by
+    // the ComfyUI workflows this web app runs.
+    if (reqModel.type === "openvino-image") continue;
     const m = installed.find((x) => x.name === reqModel.model && x.type === reqModel.type) ||
       installed.find((x) => x.name === reqModel.model);
     if (m && !m.installed && !seen.has(m.id)) {

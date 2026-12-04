@@ -28,6 +28,11 @@ async function main() {
   assert.ok(sdxl, "SDXL must be in the catalog from preset requiredModels");
   assert.equal(sdxl.installed, true, "installed SDXL weights must be detected");
 
+  // ComfyUI never uses the OpenVINO repackaging; it has no filename to download.
+  const hdReq = await (await fetch(base + "/api/presets/sdxl/requirements")).json();
+  assert.ok(!hdReq.missing.some((m) => m.type === "openvino-image"),
+    "OpenVINO entries must not be requested by the ComfyUI model popup");
+
   const flux2 = data.models.find((m) => m.name.includes("FLUX.2-klein-4b"));
   assert.ok(flux2, "Flux2 Klein must be in the catalog even if not installed");
   assert.equal(flux2.installed, false);
