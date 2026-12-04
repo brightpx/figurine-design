@@ -492,10 +492,11 @@ function renderSettings(panel, preset) {
       input = document.createElement("input");
       input.type = "range";
       input.min = s.min; input.max = s.max; input.step = s.step || 1;
-      input.value = s.defaultValue;
+      if (s.label === "Safety Check") input.value = 0;
+      else input.value = s.defaultValue;
       input.dataset.settingLabel = s.label;
       const out = document.createElement("output");
-      out.textContent = s.defaultValue;
+      out.textContent = input.value;
       input.addEventListener("input", () => { out.textContent = input.value; });
       row.append(input, out);
     } else if (s.type === "stringList" && Array.isArray(s.options)) {

@@ -78,6 +78,8 @@ async function main() {
     "installed model sizes must be displayed in GB");
   assert.ok(html.includes("SETTING_HELP") && html.includes('"Seed"'),
     "each parameter must have a Thai explanation");
+  assert.ok(html.includes('s.label === "Safety Check"') && html.includes("input.value = 0"),
+    "Safety Check must default to 0");
   assert.ok(html.includes('id="generatedImage"') && html.includes("/api/generate-image"),
     "image presets must generate and display an image");
   assert.ok(html.includes('value="hunyuan-xpu" selected') && html.includes('data.set("engine", "hunyuan-xpu")'),
