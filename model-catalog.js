@@ -19,6 +19,47 @@ function all() {
 }
 
 // HF path -> installed flat path: owner/repo/file -> type/owner---repo/file
+const HF_CACHE = process.env.HF_HUB_CACHE ||
+  path.join(os.homedir(), ".cache", "huggingface", "hub");
+
+function cacheDir(entry) {
+  return path.join(HF_CACHE, "models--" + entry.repoId.replace("/", "--"));
+}
+
+function cacheFile(entry) {
+  const snaps = path.join(cacheDir(entry), "snapshots");
+  try {
+    for (const hash of fs.readdirSync(snaps)) {
+      const candidate = path.join(snaps, hash, entry.filename);
+      if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) {
+        return fs.realpathSync(candidate);
+      }
+    }
+  } catch { /* no cache */ }
+  return null;
+}
+
+function cleanJunk(entry) {
+  const blobs = path.join(cacheDir(entry), "blobs");
+  try {
+    for (const f of fs.readdirSync(blobs)) {
+      const p = path.join(blobs, f);
+      if (fs.existsSync(p) && fs.statSync(p).size === 0) fs.rmSync(p, { force: true });
+    }
+  } catch { /* no blobs */ }
+}
+
+function importFromCache(entry) {
+  const src = cacheFile(entry);
+  if (!src) return false;
+  const target = installedPath(entry);
+  if (fs.existsSync(target) && fs.statSync(target).size > 0) return true;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  try { fs.linkSync(src, target); }
+  catch { fs.copyFileSync(src, target); }
+  return true;
+}
+
 function installedPath(entry) {
   const parts = entry.name.split("/");
   const flat = parts.slice(0, 2).join("---");
@@ -28,6 +69,10 @@ function installedPath(entry) {
 function list() {
   return all().map((e) => {
     const localPath = installedPath(e);
+    if (!fs.existsSync(localPath) || fs.statSync(localPath).size === 0) {
+      cleanJunk(e);
+      importFromCache(e);
+    }
     let size = 0;
     if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
       size = fs.statSync(localPath).size;
@@ -45,4 +90,4 @@ function get(id) {
   return list().find((m) => m.id === id);
 }
 
-module.exports = { all, list, get, installedPath, PLAYGROUND_MODELS };
+module.exports = { all, list, get, installedPath, PLAYGROUND_MODELS, cacheFile, cleanJunk, importFromCache };

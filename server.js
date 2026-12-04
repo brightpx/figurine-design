@@ -363,7 +363,8 @@ function startDownload(m) {
     const s = String(d);
     downloads.log(m.id, s);
     const pct = s.match(/(\d{1,3})%/);
-    if (pct) downloads.progress(m.id, Number(pct[1]));
+    const speed = s.match(/([\d.]+)\s*(MB|KB|GB)\/s/i);
+    if (pct || speed) downloads.progress(m.id, pct ? Number(pct[1]) : undefined, speed ? speed[0] : undefined);
   };
   child.stdout.on("data", consume);
   child.stderr.on("data", consume);

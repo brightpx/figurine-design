@@ -917,7 +917,7 @@ async function checkAndGenerate(panel, preset, params) {
     bar.max = 100; bar.value = 0; bar.style.flex = "1";
     const pct = document.createElement("output");
     pct.id = "downloadPercentText-" + m.id.replace(/[^A-Za-z0-9_-]/g, "_");
-    pct.textContent = "0%";
+    pct.textContent = `0% · ${m.gb ? "~" + m.gb + " GB" : "?"}`;
     row.append(name, bar, pct);
     missingListEl.append(row);
   }
@@ -938,6 +938,7 @@ async function startMissingDownloads() {
     } catch { /* retry later */ }
   }
   const ids = (need.missing || []).map((m) => m.id);
+  const gbById = Object.fromEntries((need.missing || []).map((m) => [m.id, m.gb]));
   const timer = setInterval(async () => {
     const states = await Promise.all(ids.map((id) =>
       fetch(`/api/models/${encodeURIComponent(id)}/status`).then((r) => r.json()).catch(() => ({ status: "failed" }))));
@@ -946,7 +947,9 @@ async function startMissingDownloads() {
       const bar = document.getElementById("downloadPercent-" + key);
       const out = document.getElementById("downloadPercentText-" + key);
       if (bar) bar.value = s.percent || 0;
-      if (out) out.textContent = (s.percent || 0) + "%";
+      if (out) out.textContent = `${s.percent || 0}%` +
+        (s.speed ? ` · ${s.speed}` : "") +
+        (gbById[ids[i]] ? ` · ~${gbById[ids[i]]} GB` : "");
     });
     if (states.every((s) => s.status === "done" || s.status === "failed")) {
       clearInterval(timer);

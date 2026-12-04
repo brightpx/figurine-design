@@ -39,10 +39,11 @@ function start(id, meta = {}) {
   return s;
 }
 
-function progress(id, pct) {
+function progress(id, pct, speed) {
   const s = load()[id];
   if (!s) return;
   s.percent = Math.max(0, Math.min(100, Number(pct) || 0));
+  if (speed) s.speed = String(speed);
   persist(s);
 }
 

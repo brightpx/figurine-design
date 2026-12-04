@@ -11,8 +11,9 @@ function main() {
   fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true });
   let downloads = require("../model-downloads");
   downloads.start("model-x", { name: "x", repoId: "o/r", filename: "f", localPath: "x" });
-  downloads.progress("model-x", 42);
+  downloads.progress("model-x", 42, "7.39MB/s");
   assert.equal(downloads.get("model-x").percent, 42);
+  assert.equal(downloads.get("model-x").speed, "7.39MB/s");
 
   delete require.cache[require.resolve("../model-downloads")];
   downloads = require("../model-downloads");
