@@ -87,7 +87,7 @@
     "repoId": "AdamCodd/vit-base-nsfw-detector",
     "filename": "config.json",
     "preset": "Change Face",
-    "gb": 0.0
+    "gb": 0
   },
   {
     "id": "bnNmd2RldGVjdG9yOjpBZGFtQ29kZC92aXQtYmFzZS1uc2Z3LWRldGVjdG9yL21vZGVsLnNhZmV0ZW5zb3Jz",
@@ -107,7 +107,7 @@
     "repoId": "AdamCodd/vit-base-nsfw-detector",
     "filename": "preprocessor_config.json",
     "preset": "Change Face",
-    "gb": 0.0
+    "gb": 0
   },
   {
     "id": "dW5ldDo6Q29tZnktT3JnL0VSTklFLUltYWdlL2RpZmZ1c2lvbl9tb2RlbHMvZXJuaWUtaW1hZ2UtdHVyYm8uc2FmZXRlbnNvcnM",
@@ -317,7 +317,7 @@
     "repoId": "lllyasviel/fooocus_inpaint",
     "filename": "fooocus_inpaint_head.pth",
     "preset": "Inpaint",
-    "gb": 0.0
+    "gb": 0
   },
   {
     "id": "aW5wYWludDo6bGxseWFzdmllbC9mb29vY3VzX2lucGFpbnQvaW5wYWludF92MjYuZm9vb2N1cy5wYXRjaA",
@@ -337,7 +337,7 @@
     "repoId": "OpenVINO/dreamshaper-8-inpainting-int8-ov",
     "filename": "",
     "preset": "Inpaint",
-    "gb": 0.0
+    "gb": 0
   },
   {
     "id": "b3BlbnZpbm8taW1hZ2U6Ok9wZW5WSU5PL0p1Z2dlcm5hdXQtWEwtdjktaW50OC1vdg",
@@ -347,7 +347,7 @@
     "repoId": "OpenVINO/Juggernaut-XL-v9-int8-ov",
     "filename": "",
     "preset": "Inpaint",
-    "gb": 0.0
+    "gb": 0
   },
   {
     "id": "dW5ldDo6dW5zbG90aC9MVFgtMi4zLUdHVUYvZGlzdGlsbGVkLTEuMS9sdHgtMi4zLTIyYi1kaXN0aWxsZWQtMS4xLVE0X0tfUy5nZ3Vm",
@@ -527,7 +527,7 @@
     "repoId": "OpenVINO/LCM_Dreamshaper_v7-int8-ov",
     "filename": "",
     "preset": "Draft Image",
-    "gb": 0.0
+    "gb": 0
   },
   {
     "id": "Y29udHJvbE5ldDo6c3RhYmlsaXR5YWkvY29udHJvbC1sb3JhL2NvbnRyb2wtTG9SQXMtcmFuazEyOC9jb250cm9sLWxvcmEtY2FubnktcmFuazEyOC5zYWZldGVuc29ycw",
@@ -667,6 +667,46 @@
     "repoId": "tencent/Hunyuan3D-2.1",
     "filename": "hunyuan3d-dit-v2-1/config.yaml",
     "preset": "Hunyuan3D 2.1",
-    "gb": 0.0
+    "gb": 0
+  },
+  {
+    "id": "dW5ldDo6Q29tZnktT3JnL0tyZWEtMi9kaWZmdXNpb25fbW9kZWxzL2tyZWEyX3R1cmJvX2ludDhfY29udnJvdC5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/Krea-2/diffusion_models/krea2_turbo_int8_convrot.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Krea-2",
+    "filename": "diffusion_models/krea2_turbo_int8_convrot.safetensors",
+    "preset": "Krea 2 Turbo",
+    "gb": 13.49
+  },
+  {
+    "id": "Y2xpcDo6Q29tZnktT3JnL0tyZWEtMi90ZXh0X2VuY29kZXJzL3F3ZW4zdmxfNGJfaW50OF9jb252cm90LnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/Krea-2/text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Krea-2",
+    "filename": "text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+    "preset": "Krea 2 Turbo",
+    "gb": 4.86
+  },
+  {
+    "id": "dmFlOjpDb21meS1PcmcvS3JlYS0yL3ZhZS9xd2VuX2ltYWdlX3ZhZS5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/Krea-2/vae/qwen_image_vae.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Krea-2",
+    "filename": "vae/qwen_image_vae.safetensors",
+    "preset": "Krea 2 Turbo",
+    "gb": 0.25
+  },
+  {
+    "id": "Y2hlY2twb2ludHM6OkNvbWZ5LU9yZy9IaURyZWFtLU8xLUltYWdlL2NoZWNrcG9pbnRzL2hpZHJlYW1fbzFfaW1hZ2VfZnA4X3NjYWxlZC5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/HiDream-O1-Image/checkpoints/hidream_o1_image_fp8_scaled.safetensors",
+    "type": "checkpoints",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/HiDream-O1-Image",
+    "filename": "checkpoints/hidream_o1_image_fp8_scaled.safetensors",
+    "preset": "HiDream-O1 Image",
+    "gb": 8.07
   }
 ]

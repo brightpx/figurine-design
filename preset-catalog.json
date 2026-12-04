@@ -8500,7 +8500,10 @@
         "defaultValue": "surface net",
         "nodeTitle": "VoxelToMesh",
         "nodeInput": "algorithm",
-        "options": ["surface net", "basic"]
+        "options": [
+          "surface net",
+          "basic"
+        ]
       }
     ],
     "variants": [],
@@ -8517,5 +8520,688 @@
     "workflow": null,
     "unsupported": false,
     "unsupportedReason": null
+  },
+  {
+    "id": "krea2-turbo",
+    "name": "Krea 2 Turbo",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "Krea 2 Turbo — natural editorial photorealism with fine skin detail, 8 steps on Intel Arc.",
+    "extendedDescription": "Krea 2 Turbo — natural editorial photorealism with fine skin detail, 8 steps on Intel Arc.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 8,
+        "settingName": "steps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Comfy-Org/Krea-2/diffusion_models/krea2_turbo_int8_convrot.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/Krea-2/text_encoders/qwen3vl_4b_int8_convrot.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Krea-2/vae/qwen_image_vae.safetensors"
+      }
+    ],
+    "workflow": {
+      "1": {
+        "class_type": "UNETLoader",
+        "inputs": {
+          "unet_name": "Comfy-Org---Krea-2\\diffusion_models\\krea2_turbo_int8_convrot.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "2": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "Comfy-Org---Krea-2\\text_encoders\\qwen3vl_4b_int8_convrot.safetensors",
+          "type": "krea2",
+          "device": "default"
+        }
+      },
+      "3": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "Comfy-Org---Krea-2\\vae\\qwen_image_vae.safetensors"
+        }
+      },
+      "4": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "text": "a natural editorial photograph",
+          "clip": [
+            "2",
+            0
+          ]
+        }
+      },
+      "5": {
+        "class_type": "ConditioningZeroOut",
+        "inputs": {
+          "conditioning": [
+            "4",
+            0
+          ]
+        }
+      },
+      "6": {
+        "class_type": "EmptyLatentImage",
+        "inputs": {
+          "width": 1024,
+          "height": 1024,
+          "batch_size": 1
+        }
+      },
+      "7": {
+        "class_type": "KSampler",
+        "inputs": {
+          "seed": 0,
+          "steps": 8,
+          "cfg": 1,
+          "sampler_name": "euler",
+          "scheduler": "simple",
+          "denoise": 1,
+          "model": [
+            "1",
+            0
+          ],
+          "positive": [
+            "4",
+            0
+          ],
+          "negative": [
+            "5",
+            0
+          ],
+          "latent_image": [
+            "6",
+            0
+          ]
+        }
+      },
+      "8": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "7",
+            0
+          ],
+          "vae": [
+            "3",
+            0
+          ]
+        }
+      },
+      "9": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "images": [
+            "8",
+            0
+          ],
+          "filename_prefix": "AIPG_Image"
+        }
+      }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
+  },
+  {
+    "id": "flux2-klein-4b",
+    "name": "FLUX.2 Klein 4B",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "FLUX.2 klein 4B — fastest local model, 4 steps, good lighting and product shots.",
+    "extendedDescription": "FLUX.2 klein 4B — fastest local model, 4 steps, good lighting and product shots.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 4,
+        "settingName": "steps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "black-forest-labs/FLUX.2-klein-4b-fp8/flux-2-klein-4b-fp8.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/vae/flux2-vae.safetensors"
+      }
+    ],
+    "workflow": {
+      "1": {
+        "class_type": "UNETLoader",
+        "inputs": {
+          "unet_name": "black-forest-labs---FLUX.2-klein-4b-fp8\\flux-2-klein-4b-fp8.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "2": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "Comfy-Org---vae-text-encorder-for-flux-klein-4b\\split_files\\text_encoders\\qwen_3_4b_fp4_flux2.safetensors",
+          "type": "flux2",
+          "device": "default"
+        }
+      },
+      "3": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "Comfy-Org---vae-text-encorder-for-flux-klein-4b\\split_files\\vae\\flux2-vae.safetensors"
+        }
+      },
+      "4": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "text": "a photograph",
+          "clip": [
+            "2",
+            0
+          ]
+        }
+      },
+      "5": {
+        "class_type": "ConditioningZeroOut",
+        "inputs": {
+          "conditioning": [
+            "4",
+            0
+          ]
+        }
+      },
+      "6": {
+        "class_type": "Flux2Scheduler",
+        "inputs": {
+          "steps": 4,
+          "width": 1024,
+          "height": 1024
+        }
+      },
+      "7": {
+        "class_type": "CFGGuider",
+        "inputs": {
+          "model": [
+            "1",
+            0
+          ],
+          "positive": [
+            "4",
+            0
+          ],
+          "negative": [
+            "5",
+            0
+          ],
+          "cfg": 1
+        }
+      },
+      "8": {
+        "class_type": "EmptyFlux2LatentImage",
+        "inputs": {
+          "width": 1024,
+          "height": 1024,
+          "batch_size": 1
+        }
+      },
+      "9": {
+        "class_type": "KSamplerSelect",
+        "inputs": {
+          "sampler_name": "euler"
+        }
+      },
+      "10": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 0
+        }
+      },
+      "11": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "noise": [
+            "10",
+            0
+          ],
+          "guider": [
+            "7",
+            0
+          ],
+          "sampler": [
+            "9",
+            0
+          ],
+          "sigmas": [
+            "6",
+            0
+          ],
+          "latent_image": [
+            "8",
+            0
+          ]
+        }
+      },
+      "12": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "11",
+            0
+          ],
+          "vae": [
+            "3",
+            0
+          ]
+        }
+      },
+      "13": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "images": [
+            "12",
+            0
+          ],
+          "filename_prefix": "AIPG_Image"
+        }
+      }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
+  },
+  {
+    "id": "hidream-o1",
+    "name": "HiDream-O1 Image",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "HiDream-O1 Image fp8 — high photoreal quality, 20 steps on Intel Arc.",
+    "extendedDescription": "HiDream-O1 Image fp8 — high photoreal quality, 20 steps on Intel Arc.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 20,
+        "settingName": "steps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "checkpoints",
+        "model": "Comfy-Org/HiDream-O1-Image/checkpoints/hidream_o1_image_fp8_scaled.safetensors"
+      }
+    ],
+    "workflow": {
+      "1": {
+        "class_type": "CheckpointLoaderSimple",
+        "inputs": {
+          "ckpt_name": "Comfy-Org---HiDream-O1-Image\\checkpoints\\hidream_o1_image_fp8_scaled.safetensors"
+        }
+      },
+      "2": {
+        "class_type": "ModelNoiseScale",
+        "inputs": {
+          "model": [
+            "1",
+            0
+          ],
+          "noise_scale": 8
+        }
+      },
+      "3": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "text": "a photograph",
+          "clip": [
+            "1",
+            1
+          ]
+        }
+      },
+      "4": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "text": "low quality, worst quality, blurry, nsfw",
+          "clip": [
+            "1",
+            1
+          ]
+        }
+      },
+      "5": {
+        "class_type": "EmptyHiDreamO1LatentImage",
+        "inputs": {
+          "width": 1024,
+          "height": 1024,
+          "batch_size": 1
+        }
+      },
+      "6": {
+        "class_type": "BasicScheduler",
+        "inputs": {
+          "model": [
+            "2",
+            0
+          ],
+          "scheduler": "normal",
+          "steps": 20,
+          "denoise": 1
+        }
+      },
+      "7": {
+        "class_type": "KSamplerSelect",
+        "inputs": {
+          "sampler_name": "euler"
+        }
+      },
+      "8": {
+        "class_type": "SamplerCustom",
+        "inputs": {
+          "add_noise": true,
+          "noise_seed": 0,
+          "cfg": 5,
+          "model": [
+            "2",
+            0
+          ],
+          "positive": [
+            "3",
+            0
+          ],
+          "negative": [
+            "4",
+            0
+          ],
+          "sampler": [
+            "7",
+            0
+          ],
+          "sigmas": [
+            "6",
+            0
+          ],
+          "latent_image": [
+            "5",
+            0
+          ]
+        }
+      },
+      "9": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "8",
+            0
+          ],
+          "vae": [
+            "1",
+            2
+          ]
+        }
+      },
+      "10": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "images": [
+            "9",
+            0
+          ],
+          "filename_prefix": "AIPG_Image"
+        }
+      }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
+  },
+  {
+    "id": "qwen-image-21",
+    "name": "Qwen-Image-2.1",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "Qwen-Image-2.1 4-step Lightning — needs a newer ComfyUI core.",
+    "extendedDescription": "Qwen-Image-2.1 4-step Lightning — needs a newer ComfyUI core.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 4,
+        "settingName": "steps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [],
+    "requiredModels": [],
+    "workflow": null,
+    "unsupported": true,
+    "unsupportedReason": "ComfyUI 0.34 bundled with AI Playground lacks the TextEncodeQwenImage21 node that Qwen-Image-2.1 workflows require; no local node is available. Use Krea 2 Turbo / FLUX.2 Klein / HiDream O1 instead."
   }
 ]

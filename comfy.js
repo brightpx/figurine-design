@@ -110,10 +110,23 @@ function buildWorkflow(preset, opts) {
     }
     // Keep the workflow's own UNETLoader dtype ("default"). This ComfyUI
     // build only accepts default/fp8_* — forcing "fp16" fails validation.
-    if (node.class_type === "KSampler" && node.inputs) {
-      if (opts.steps !== undefined) node.inputs.steps = Number(opts.steps);
-      if (opts.cfg !== undefined) node.inputs.cfg = Number(opts.cfg);
-      if (Number(node.inputs.seed) < 0) node.inputs.seed = Math.floor(Math.random() * 2 ** 53);
+    if (["KSampler", "Flux2Scheduler", "BasicScheduler", "SamplerCustom",
+      "CFGGuider", "Krea2ImageNode", "Flux2ImageNode"].includes(node.class_type) && node.inputs) {
+      if (opts.steps !== undefined && Object.hasOwn(node.inputs, "steps")) {
+        node.inputs.steps = Number(opts.steps);
+      }
+      if (opts.cfg !== undefined && Object.hasOwn(node.inputs, "cfg")) {
+        node.inputs.cfg = Number(opts.cfg);
+      }
+    }
+  }
+  if (opts.seed !== undefined && opts.seed !== null && opts.seed !== "") {
+    let seed = Number(opts.seed);
+    if (!Number.isFinite(seed) || seed < 0) seed = Math.floor(Math.random() * 2 ** 53);
+    for (const node of Object.values(wf)) {
+      if (!node.inputs) continue;
+      if (Object.hasOwn(node.inputs, "seed")) node.inputs.seed = seed;
+      if (Object.hasOwn(node.inputs, "noise_seed")) node.inputs.noise_seed = seed;
     }
   }
   // SafetyChecker returns a black image on false positives (e.g. "astronaut").

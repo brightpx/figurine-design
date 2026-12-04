@@ -7,6 +7,20 @@ const ROOT = path.join(__dirname, "..");
 const presets = JSON.parse(fs.readFileSync(path.join(ROOT, "preset-catalog.json"), "utf8"));
 const comfy = require("../comfy");
 
+const noiseWf = comfy.buildWorkflow(
+  { workflow: { n: { class_type: "RandomNoise", inputs: { noise_seed: -1 } } } },
+  { seed: 123 },
+);
+assert.equal(noiseWf.n.inputs.noise_seed, 123,
+  "seed setting must apply to SamplerCustom/RandomNoise workflows too");
+
+const stepsWf = comfy.buildWorkflow(
+  { workflow: { n: { class_type: "Flux2Scheduler", inputs: { steps: 4, width: 1024, height: 1024 } } } },
+  { steps: 9 },
+);
+assert.equal(stepsWf.n.inputs.steps, 9,
+  "steps setting must apply to scheduler nodes, not just KSampler");
+
 const zimage = presets.find((p) => p.name === "Pro 2 Image");
 const zWf = comfy.buildWorkflow(zimage, { prompt: "test", steps: 9, cfg: 1 });
 const zUnet = Object.values(zWf).find((n) => n.class_type === "UNETLoader");
