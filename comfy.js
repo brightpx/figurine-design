@@ -123,7 +123,6 @@ function buildWorkflow(preset, opts) {
       }
     }
   }
-  if (!changed) throw new Error("workflow has no CLIPTextEncode prompt node");
   return wf;
 }
 
