@@ -7,3 +7,18 @@ for (const needle of [
   "/api/generate-image", "/api/jobs/", "ChatContext.reconcileJobs", "figurineChat",
 ]) assert.ok(js.includes(needle), `chat flow must use ${needle}`);
 assert.ok(js.includes("restore()"), "chat must restore on load");
+assert.ok(js.includes('"hunyuan-xpu"'), "3D chat jobs must default to the XPU engine");
+assert.ok(js.includes('"hunyuan21-xpu"'), "Hunyuan3D 2.1 jobs must use the 2.1 XPU engine");
+assert.ok(!/form\.append\("engine",\s*"mock"\)/.test(js), "chat must not submit 3D jobs with the mock engine");
+assert.ok(js.includes("createThumbnail"), "uploaded images must be downscaled for local history");
+assert.ok(/canvas\.toDataURL\("image\/jpeg",\s*0\.7\)/.test(js),
+  "uploaded image history thumbnails must use JPEG quality 0.7");
+assert.ok(/Math\.min\(1,\s*800\s*\/\s*Math\.max/.test(js),
+  "uploaded image history thumbnails must be at most 800px");
+assert.ok(/message\.imageUrl\s*=\s*thumbnail/.test(js),
+  "the thumbnail data URL must be stored on the user message for context and retry");
+const restore = js.slice(js.indexOf("async function restore()"), js.indexOf("function loadPresets()"));
+assert.ok(/downloading/.test(restore) && /modelRequirements/.test(restore),
+  "restore must resume download-only messages");
+assert.ok(/resumeModelDownloads/.test(restore),
+  "restore must poll saved model downloads and continue generation");

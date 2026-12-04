@@ -22,6 +22,7 @@
   const activeDownloads = new Map();
   const sourceFiles = new Map();
   const presetsById = new Map();
+  let presetsReady = Promise.resolve();
 
   function byId(id) {
     return doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null;
@@ -37,6 +38,14 @@
     if (/^\/(?!\/)/.test(url)) return url;
     if (/^https?:\/\//i.test(url)) return url;
     return null;
+  }
+
+  function safeImageUrl(value) {
+    const url = safeUrl(value);
+    if (url) return url;
+    if (typeof value !== "string") return null;
+    const dataUrl = value.trim();
+    return /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/i.test(dataUrl) ? dataUrl : null;
   }
 
   function isModelMessage(msg) {
@@ -78,7 +87,7 @@
       el.appendChild(text);
     }
 
-    const url = safeUrl(msg.imageUrl);
+    const url = isModelMessage(msg) ? safeUrl(msg.imageUrl) : safeImageUrl(msg.imageUrl);
     if (url) {
       if (isModelMessage(msg)) {
         const link = doc.createElement("a");
@@ -135,7 +144,7 @@
       download.type = "button";
       download.className = "chatModelDownload";
       download.textContent = msg.downloading ? "กำลังดาวน์โหลด..." : "โหลดแล้ว gen ต่อ";
-      download.disabled = !!msg.downloading;
+      download.disabled = !!msg.downloading && !msg.canResume;
       download.addEventListener("click", () => continueAfterDownload(msg.id));
       card.appendChild(download);
       el.appendChild(card);
@@ -226,7 +235,15 @@
     if (!contextApi || typeof contextApi.buildContext !== "function") {
       throw new Error("ไม่พบข้อมูลบริบทของแชท");
     }
-    return contextApi.buildContext(messages, message.presetId, message.resolution);
+    const source = getMessage(message.id) || message;
+    const context = contextApi.buildContext(messages, message.presetId, message.resolution);
+    const preset = localPreset(String(message.presetId || ""));
+    const needsSourceImage = outputType(String(message.presetId || "")) === "model3d" ||
+      !!(preset && preset.category === "edit-images");
+    if (needsSourceImage && !context.inputImage && source.type === "image" && source.imageUrl) {
+      context.inputImage = source.imageUrl;
+    }
+    return context;
   }
 
   function outputType(presetId) {
@@ -304,6 +321,45 @@
     return response.blob();
   }
 
+  async function createThumbnail(file) {
+    if (!file || !doc || typeof doc.createElement !== "function") return null;
+    let image = null;
+    let objectUrl = null;
+    try {
+      if (typeof createImageBitmap === "function") {
+        image = await createImageBitmap(file);
+      } else if (typeof Image === "function" && typeof URL !== "undefined" &&
+                 typeof URL.createObjectURL === "function") {
+        objectUrl = URL.createObjectURL(file);
+        image = await new Promise((resolve, reject) => {
+          const element = new Image();
+          element.onload = () => resolve(element);
+          element.onerror = reject;
+          element.src = objectUrl;
+        });
+      }
+      if (!image) return null;
+      const width = Number(image.width || image.naturalWidth);
+      const height = Number(image.height || image.naturalHeight);
+      if (!width || !height) return null;
+      const scale = Math.min(1, 800 / Math.max(width, height));
+      const canvas = doc.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) return null;
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.7);
+    } catch (_) {
+      return null;
+    } finally {
+      if (image && typeof image.close === "function") image.close();
+      if (objectUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+  }
+
   function addUpload(form, blob, name) {
     const filename = blob && blob.name ? blob.name : name;
     form.append("fullBody", blob, filename || "chat-image.png");
@@ -323,7 +379,7 @@
       if (type === "model3d") {
         endpoint = "/api/jobs";
         form.append("preset", message.presetId);
-        form.append("engine", "mock");
+        form.append("engine", message.presetId === "hunyuan3d-21" ? "hunyuan21-xpu" : "hunyuan-xpu");
       } else {
         endpoint = "/api/generate-edit";
         form.append("presetId", message.presetId);
@@ -376,6 +432,13 @@
     }
     if (file) sourceFiles.set(message.id, file);
     try {
+      if (file) {
+        const thumbnail = await createThumbnail(file);
+        if (thumbnail) {
+          message.imageUrl = thumbnail;
+          updateMessage(message.id, { imageUrl: thumbnail });
+        }
+      }
       const requirements = await requestJson("/api/presets/" + encodeURIComponent(presetId) + "/requirements");
       const missing = Array.isArray(requirements.missing) ? requirements.missing : [];
       if (missing.length) {
@@ -413,21 +476,37 @@
     }
   }
 
-  async function continueAfterDownload(messageId) {
+  async function continueAfterDownload(messageId, resumeOnly) {
     if (activeDownloads.has(messageId)) return;
     const assistant = getMessage(messageId);
     if (!assistant || !Array.isArray(assistant.modelRequirements)) return;
     activeDownloads.set(messageId, true);
-    updateMessage(messageId, { downloading: true, status: "downloading" });
+    updateMessage(messageId, {
+      downloading: true,
+      status: "downloading",
+      canResume: !!resumeOnly,
+    });
     try {
       const models = assistant.modelRequirements;
       await Promise.all(models.map(async (model) => {
-        const result = await requestJson("/api/models/download", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: model.id }),
-        });
-        if (result.status !== "done") await pollModel(messageId, model.id);
+        if (model.status !== "done") {
+          if (!resumeOnly) {
+            const result = await requestJson("/api/models/download", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: model.id }),
+            });
+            if (result.status === "done") {
+              const current = getMessage(messageId);
+              if (current) updateMessage(messageId, {
+                modelRequirements: current.modelRequirements.map((row) => row.id === model.id
+                  ? Object.assign({}, row, { percent: 100, status: "done" }) : row),
+              });
+              return;
+            }
+          }
+          await pollModel(messageId, model.id);
+        }
         const current = getMessage(messageId);
         if (current) updateMessage(messageId, {
           modelRequirements: current.modelRequirements.map((row) => row.id === model.id
@@ -447,12 +526,22 @@
     } catch (error) {
       updateMessage(messageId, {
         downloading: false,
+        canResume: true,
         status: "failed",
         error: errorText(error),
       });
     } finally {
       activeDownloads.delete(messageId);
     }
+  }
+
+  function resumeModelDownloads(messageId) {
+    const message = getMessage(messageId);
+    if (!message || !Array.isArray(message.modelRequirements) || !message.modelRequirements.length) return;
+    // Render an enabled recovery action before reconnecting; a missing/failed download
+    // status will leave it available for the user to start the download again.
+    updateMessage(messageId, { downloading: false, canResume: true });
+    return continueAfterDownload(messageId, true);
   }
 
   function retryMessage(messageId) {
@@ -464,6 +553,7 @@
 
   async function restore() {
     render(load());
+    await presetsReady;
     for (const message of messages) {
       if (!message || !message.jobId) continue;
       if (message.status === "done" && !message.imageUrl) {
@@ -476,6 +566,9 @@
     }
     const withJobs = messages.filter((message) => message && message.jobId &&
       message.status !== "done" && message.status !== "failed");
+    const pendingDownloads = messages.filter((message) => message && message.downloading &&
+      Array.isArray(message.modelRequirements) && message.modelRequirements.length);
+    const resumedDownloads = pendingDownloads.map((message) => resumeModelDownloads(message.id));
     await Promise.all(withJobs.map(async (message) => {
       try {
         const job = await requestJson("/api/jobs/" + encodeURIComponent(message.jobId));
@@ -497,6 +590,7 @@
         }
       }
     }));
+    await Promise.all(resumedDownloads);
     return messages.slice();
   }
 
@@ -509,7 +603,7 @@
     loading.textContent = "กำลังโหลดโมเดล...";
     picker.appendChild(loading);
 
-    fetch("/api/presets")
+    presetsReady = fetch("/api/presets")
       .then((res) => {
         if (!res || !res.ok) throw new Error("preset fetch failed");
         return res.json();
