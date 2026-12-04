@@ -41,3 +41,5 @@ assert.ok(/if \(!initialRenderDone\)[\s\S]*render\(load\(\)\)/.test(restore),
   "restore must not re-render chat that was already painted at init");
 assert.ok(/batching\s*=\s*true/.test(restore) && /render\(messages\)/.test(restore),
   "restore must batch state updates into one final render to avoid flicker");
+assert.ok(js.includes("/api/comfy/stop"),
+  "retry must clear a stuck ComfyUI prompt and free XPU memory before resending");

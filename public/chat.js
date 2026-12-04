@@ -105,8 +105,10 @@
         img.src = url;
         img.alt = typeof msg.alt === "string" ? msg.alt : "รูปภาพในแชท";
         img.loading = "lazy";
-        img.style.cursor = "zoom-in";
-        img.addEventListener("click", () => openImageViewer(url, msg.modelName));
+        if (img.style) img.style.cursor = "zoom-in";
+        if (typeof img.addEventListener === "function") {
+          img.addEventListener("click", () => openImageViewer(url, msg.modelName));
+        }
         el.appendChild(img);
       }
       if (role === "assistant" && msg.modelName) {
@@ -657,10 +659,15 @@
     return continueAfterDownload(messageId, true);
   }
 
-  function retryMessage(messageId) {
+  async function retryMessage(messageId) {
     const assistant = getMessage(messageId);
     const source = assistant && getMessage(assistant.sourceMessageId);
     if (!source) return;
+    // A failed job can leave a stuck prompt holding XPU memory. Clear it
+    // before resending so the retry does not queue behind a dead generation.
+    try {
+      await requestJson("/api/comfy/stop", { method: "POST" });
+    } catch (_) { /* stop is best-effort */ }
     send(source, sourceFiles.get(source.id) || null);
   }
 
