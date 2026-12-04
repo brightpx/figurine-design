@@ -966,7 +966,6 @@ async function startMissingDownloads() {
       });
     } catch { /* retry later */ }
   }
-  const need = await (await fetch(`/api/presets/${encodeURIComponent(pendingPreset.id)}/requirements`)).json();
   watchDownloads(need.missing || [], pendingPanel, pendingPreset,
     JSON.parse(localStorage.getItem("figurinePending:" + pendingPreset.id) || "{}"));
 }
