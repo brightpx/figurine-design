@@ -41,6 +41,7 @@
   .preset-tabs button.cat-audio { border-left:4px solid #14b8a6; }
   .preset-tabs button.cat-chat, .preset-tabs button.cat-agent, .preset-tabs button.cat-assistant { border-left:4px solid #94a3b8; }
   .tab-panel[hidden] { display: none; }
+  [hidden] { display: none !important; }
   .slider-row { display: flex; align-items: center; gap: 1rem; margin-top: 0.5rem; font-weight: 500; font-size: 0.9rem; }
   .slider-row .name { width: 12rem; flex: none; }
   .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
@@ -67,6 +68,17 @@
 <div class="wrap">
 <h1>Let's Generate</h1>
 <div id="presetTabs" class="preset-tabs"></div>
+<div id="modelMissingModal" hidden style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;z-index:50">
+  <div style="background:#fff;padding:1.5rem;border-radius:12px;max-width:36rem;width:92%;max-height:80vh;overflow:auto">
+    <h2 style="margin-top:0">ต้องการโมเดลเพิ่ม</h2>
+    <p class="note" id="modelMissingSummary"></p>
+    <div id="modelMissingList"></div>
+    <div style="display:flex;gap:0.6rem;margin-top:1rem">
+      <button type="button" class="primary" id="startMissingDownloads">โหลดแล้ว gen ต่อ</button>
+      <button type="button" id="cancelMissingDownloads">ยกเลิก</button>
+    </div>
+  </div>
+</div>
 <div id="tabPanels"></div>
 
 <div id="viewerWrap">
@@ -379,6 +391,12 @@ function groupOf(preset) {
 const tabsEl = document.getElementById("presetTabs");
 const panelsEl = document.getElementById("tabPanels");
 const viewerWrap = document.getElementById("viewerWrap");
+const missingModal = document.getElementById("modelMissingModal");
+const missingListEl = document.getElementById("modelMissingList");
+const missingSummaryEl = document.getElementById("modelMissingSummary");
+const startMissingBtn = document.getElementById("startMissingDownloads");
+let pendingPreset = null;
+let pendingPanel = null;
 const tpl = document.getElementById("jobPanelTemplate");
 const threeTpl = document.getElementById("threeDFieldsTemplate");
 const glbTpl = document.getElementById("glbPanelTemplate");
@@ -847,6 +865,106 @@ function renderFormFields(panel, preset) {
   if (submit) submit.textContent = preset.mediaType === "model3d" ? "เริ่มทำฟิกเกอร์ →" : "Generate →";
 }
 
+async function runImageGeneration(panel, preset, params) {
+  setProgress(panel, "working", "กำลัง gen รูปภาพ... 50%", 50);
+  let gr;
+  try {
+    gr = await fetch("/api/generate-image", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ presetId: preset.id, ...params }),
+    });
+  } catch {
+    panel.querySelector("#status").textContent = "ต่อเซิร์ฟเวอร์ไม่ได้";
+    setProgress(panel, "hide"); return;
+  }
+  const gj = await gr.json();
+  if (!gr.ok) { panel.querySelector("#status").textContent = "gen ไม่สำเร็จ: " + (gj.error || gr.status); setProgress(panel, "hide"); return; }
+  const st = panel._state;
+  st.jobId = gj.id; st.jobStart = Date.now();
+  localStorage.setItem("figurineJobId:" + preset.id, gj.id);
+  localStorage.removeItem("figurinePending:" + preset.id);
+  setProgress(panel, "working", "กำลัง gen รูปภาพ... 50%", 50);
+  clearInterval(st.timer);
+  st.timer = setInterval(() => poll(panel), 3000);
+}
+
+async function checkAndGenerate(panel, preset, params) {
+  const kind = mediaKind(preset);
+  if (kind !== "image" && kind !== "video") return false;
+  let req;
+  try {
+    req = await fetch(`/api/presets/${encodeURIComponent(preset.id)}/requirements`);
+  } catch { return false; }
+  if (!req.ok) return false;
+  const need = await req.json();
+  if (!need.missing || need.missing.length === 0) {
+    await runImageGeneration(panel, preset, params);
+    return true;
+  }
+  localStorage.setItem("figurinePending:" + preset.id, JSON.stringify(params));
+  pendingPreset = preset; pendingPanel = panel;
+  missingModal.hidden = false;
+  missingSummaryEl.textContent = `${preset.name}: ต้องโหลด ${need.missing.length} ตัว รวมประมาณ ${need.totalGB} GB — โหลดพื้นหลังได้ ปิดเว็บแล้วเปิดใหม่ยังโหลดต่อได้`;
+  missingListEl.replaceChildren();
+  for (const m of need.missing) {
+    const row = document.createElement("div");
+    row.className = "slider-row";
+    const name = document.createElement("span");
+    name.className = "name"; name.style.width = "20rem";
+    name.textContent = `${m.type}: ${m.name.split("/").pop()}`;
+    const bar = document.createElement("progress");
+    bar.id = "downloadPercent-" + m.id.replace(/[^A-Za-z0-9_-]/g, "_");
+    bar.max = 100; bar.value = 0; bar.style.flex = "1";
+    const pct = document.createElement("output");
+    pct.id = "downloadPercentText-" + m.id.replace(/[^A-Za-z0-9_-]/g, "_");
+    pct.textContent = "0%";
+    row.append(name, bar, pct);
+    missingListEl.append(row);
+  }
+  return true;
+}
+
+async function startMissingDownloads() {
+  if (!pendingPreset) return;
+  startMissingBtn.disabled = true;
+  startMissingBtn.textContent = "กำลังโหลด...";
+  const need = await (await fetch(`/api/presets/${encodeURIComponent(pendingPreset.id)}/requirements`)).json();
+  for (const m of need.missing || []) {
+    try {
+      await fetch("/api/models/download", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: m.id }),
+      });
+    } catch { /* retry later */ }
+  }
+  const ids = (need.missing || []).map((m) => m.id);
+  const timer = setInterval(async () => {
+    const states = await Promise.all(ids.map((id) =>
+      fetch(`/api/models/${encodeURIComponent(id)}/status`).then((r) => r.json()).catch(() => ({ status: "failed" }))));
+    states.forEach((s, i) => {
+      const key = ids[i].replace(/[^A-Za-z0-9_-]/g, "_");
+      const bar = document.getElementById("downloadPercent-" + key);
+      const out = document.getElementById("downloadPercentText-" + key);
+      if (bar) bar.value = s.percent || 0;
+      if (out) out.textContent = (s.percent || 0) + "%";
+    });
+    if (states.every((s) => s.status === "done" || s.status === "failed")) {
+      clearInterval(timer);
+      const ok = states.every((s) => s.status === "done");
+      missingModal.hidden = true;
+      startMissingBtn.disabled = false;
+      startMissingBtn.textContent = "โหลดแล้ว gen ต่อ";
+      if (ok && pendingPanel) await runImageGeneration(pendingPanel, pendingPreset,
+        JSON.parse(localStorage.getItem("figurinePending:" + pendingPreset.id) || "{}"));
+    }
+  }, 1500);
+}
+
+document.getElementById("cancelMissingDownloads").addEventListener("click", () => {
+  missingModal.hidden = true;
+});
+startMissingBtn.addEventListener("click", startMissingDownloads);
+
 function bindPanel(panel, preset) {
   panel._state = { jobId: null, timer: null, jobStart: 0, lastJob: null };
   panel.querySelector("#presetTitle").textContent = "ตั้งค่า: " + preset.name;
@@ -895,26 +1013,8 @@ function bindPanel(panel, preset) {
       panel.querySelector("#status").textContent = "เลือก online ต้องติ๊กยินยอมก่อน";
       return;
     }
-    if (preset.id !== "3d-image-to-model") {
-      setProgress(panel, "working", "กำลัง gen รูปภาพ...", 30);
-      let gr;
-      try {
-        gr = await fetch("/api/generate-image", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ presetId: preset.id, ...params }),
-        });
-      } catch {
-        panel.querySelector("#status").textContent = "ต่อเซิร์ฟเวอร์ไม่ได้";
-        setProgress(panel, "hide"); return;
-      }
-      const gj = await gr.json();
-      if (!gr.ok) { panel.querySelector("#status").textContent = "gen ไม่สำเร็จ: " + (gj.error || gr.status); setProgress(panel, "hide"); return; }
-      const gst = panel._state;
-      gst.jobId = gj.id; gst.jobStart = Date.now();
-      localStorage.setItem("figurineJobId:" + preset.id, gj.id);
-      setProgress(panel, "working", "กำลัง gen รูปภาพ... 50%", 50);
-      clearInterval(gst.timer);
-      gst.timer = setInterval(() => poll(panel), 3000);
+    if (mediaKind(preset) !== "3d") {
+      await checkAndGenerate(panel, preset, params);
       return;
     }
     setProgress(panel, "upload", "กำลังอัปโหลดรูป... 0%", 0);
@@ -989,6 +1089,10 @@ function activatePreset(id) {
   const kind = mediaKind(preset);
   viewerWrap.hidden = kind !== "3d";
   if (kind === "3d") panel.querySelector(".viewerSlot").appendChild(viewerWrap);
+  const pending = localStorage.getItem("figurinePending:" + id);
+  if (pending && kind !== "3d" && !panel._state.jobId) {
+    checkAndGenerate(panel, preset, JSON.parse(pending));
+  }
   if (!panel._state.jobId) resumePanel(panel);
   else if (panel._state.lastJob) showInPanel(panel._state.lastJob, panel);
 }

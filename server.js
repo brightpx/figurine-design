@@ -310,6 +310,24 @@ app.get("/api/jobs/:id/image", (req, res) => {
   return res.sendFile(p);
 });
 
+app.get("/api/presets/:id/requirements", (req, res) => {
+  const preset = presetCatalog.get(req.params.id);
+  if (!preset) return res.status(404).json({ error: "preset not found" });
+  const installed = modelCatalog.list();
+  const missing = [];
+  const seen = new Set();
+  for (const reqModel of preset.requiredModels || []) {
+    const m = installed.find((x) => x.name === reqModel.model && x.type === reqModel.type) ||
+      installed.find((x) => x.name === reqModel.model);
+    if (m && !m.installed && !seen.has(m.id)) {
+      seen.add(m.id);
+      missing.push({ id: m.id, name: m.name, type: m.type, gb: m.gb || null });
+    }
+  }
+  const totalGB = Math.round(missing.reduce((s, m) => s + (m.gb || 0), 0) * 10) / 10;
+  return res.json({ presetId: preset.id, missing, totalGB });
+});
+
 app.get("/api/presets", (_req, res) => {
   return res.json({ presets: presetCatalog.all() });
 });
@@ -330,22 +348,53 @@ app.get("/api/models/:id/status", (req, res) => {
   return res.json(s);
 });
 
+function startDownload(m) {
+  if (!m || m.installed) return null;
+  fs.mkdirSync(path.dirname(m.localPath), { recursive: true });
+  downloads.start(m.id, {
+    name: m.name, repoId: m.repoId, filename: m.filename,
+    localPath: m.localPath, gb: m.gb || null,
+  });
+  const child = spawn(process.env.MODEL_PYTHON || process.env.PYTHON || "python", [
+    path.join(ROOT, "worker", "download_model.py"),
+    "--repo-id", m.repoId, "--filename", m.filename, "--out", m.localPath,
+  ], { cwd: ROOT, windowsHide: true });
+  const consume = (d) => {
+    const s = String(d);
+    downloads.log(m.id, s);
+    const pct = s.match(/(\d{1,3})%/);
+    if (pct) downloads.progress(m.id, Number(pct[1]));
+  };
+  child.stdout.on("data", consume);
+  child.stderr.on("data", consume);
+  child.on("error", (e) => { downloads.log(m.id, String(e)); downloads.done(m.id, false); });
+  child.on("close", (code) => {
+    if (code === 0 && fs.existsSync(m.localPath)) {
+      downloads.progress(m.id, 100);
+      downloads.done(m.id, true);
+    } else {
+      downloads.done(m.id, false);
+    }
+  });
+  return child;
+}
+
+function resumeDownloads() {
+  for (const s of downloads.pending()) {
+    if (fs.existsSync(s.localPath)) { downloads.progress(s.id, 100); downloads.done(s.id, true); continue; }
+    const m = modelCatalog.get(s.id);
+    if (m) startDownload(m);
+  }
+}
+
 app.post("/api/models/download", (req, res) => {
   const id = req.body && req.body.id;
   const m = id ? modelCatalog.get(id) : undefined;
   if (!m) return res.status(404).json({ error: "unknown model id" });
   if (m.installed) return res.status(200).json({ id: m.id, status: "done", alreadyInstalled: true });
-
-  fs.mkdirSync(path.dirname(m.localPath), { recursive: true });
-  downloads.start(m.id);
-  const child = spawn(process.env.MODEL_PYTHON || process.env.PYTHON || "python", [
-    path.join(ROOT, "worker", "download_model.py"),
-    "--repo-id", m.repoId, "--filename", m.filename, "--out", m.localPath,
-  ], { cwd: ROOT, windowsHide: true });
-  child.stdout.on("data", (d) => downloads.log(m.id, String(d)));
-  child.stderr.on("data", (d) => downloads.log(m.id, String(d)));
-  child.on("error", (e) => { downloads.log(m.id, String(e)); downloads.done(m.id, false); });
-  child.on("close", (code) => downloads.done(m.id, code === 0 && fs.existsSync(m.localPath)));
+  const existing = downloads.get(m.id);
+  if (existing && existing.status === "running") return res.status(202).json({ id: m.id, status: "running" });
+  startDownload(m);
   return res.status(202).json({ id: m.id, status: "running", path: m.localPath });
 });
 
@@ -396,6 +445,7 @@ app.use((err, _req, res, _next) => {
 const PORT = Number(process.env.PORT || 3000);
 
 function start(port = PORT) {
+  resumeDownloads();
   const runnerId = startRunner({ jobs });
   const server = app.listen(port, "127.0.0.1", () => {
     // eslint-disable-next-line no-console

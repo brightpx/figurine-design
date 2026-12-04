@@ -34,6 +34,12 @@ async function main() {
   });
   assert.equal(bad.status, 404, "unknown model id must be rejected");
 
+  const req = await fetch(base + "/api/presets/ernie-image/requirements");
+  assert.equal(req.status, 200);
+  const need = await req.json();
+  assert.ok(Array.isArray(need.missing), "requirements must list missing models");
+  assert.ok(need.totalGB >= 0);
+
   await new Promise((resolve) => listener.close(resolve));
   listener.stopRunner();
   console.log("figurine-model-catalog tests PASS");
