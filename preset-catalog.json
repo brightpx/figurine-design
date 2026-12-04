@@ -266,7 +266,9 @@
           "title": "SaveGLB"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "acervisionart_fluxq4",
@@ -555,7 +557,9 @@
           "title": "VisionArt SaveImage Node"
         }
       }
-    }
+    },
+    "unsupported": true,
+    "unsupportedReason": "ต้องใช้ ComfyUI node AcerPartner/VisionArt ที่คุยกับบริการ AICO เฉพาะเครื่อง Acer — เครื่องนี้ไม่มีบริการนั้น จึง gen ไม่ได้"
   },
   {
     "id": "colorize",
@@ -630,7 +634,9 @@
           "title": "DDColor_Colorize"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "copyface",
@@ -744,7 +750,9 @@
           "title": "target_image"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "ernie-image",
@@ -1019,7 +1027,9 @@
           "title": "negativePrompt"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "faceswaphd",
@@ -1273,7 +1283,9 @@
           "title": "SafetyCheckerStrength"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "ltx-2.3-i2v",
@@ -1733,7 +1745,9 @@
           "title": "Load Image"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "ltx-2.3",
@@ -1821,7 +1835,9 @@
         "model": "unsloth/LTX-2.3-GGUF/vae/ltx-2.3-22b-distilled_audio_vae.safetensors"
       }
     ],
-    "workflow": {}
+    "workflow": {},
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "ltx-video",
@@ -2223,7 +2239,9 @@
           "title": "Save Video"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "sketchtophoto-hd",
@@ -2589,7 +2607,9 @@
           "title": "SafetyCheckerStrength"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "wan2.1-vace",
@@ -2708,7 +2728,9 @@
         "model": "Kijai/WanVideo_comfy/Wan21_CausVid_14B_T2V_lora_rank32.safetensors"
       }
     ],
-    "workflow": {}
+    "workflow": {},
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "wan2.2-14b-i2v",
@@ -2824,7 +2846,9 @@
         "model": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"
       }
     ],
-    "workflow": {}
+    "workflow": {},
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "agent",
@@ -2836,7 +2860,9 @@
     "settings": [],
     "variants": [],
     "requiredModels": [],
-    "workflow": null
+    "workflow": null,
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "assistant",
@@ -2848,7 +2874,9 @@
     "settings": [],
     "variants": [],
     "requiredModels": [],
-    "workflow": null
+    "workflow": null,
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "flux-kontext",
@@ -3400,7 +3428,9 @@
           "title": "SafetyCheckerStrength"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "flux",
@@ -3734,7 +3764,9 @@
           "title": "SafetyCheckerStrength"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "flux2-klein-edit",
@@ -4649,7 +4681,9 @@
           "title": "SafetyCheckerStrength"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "game-agent",
@@ -4661,7 +4695,9 @@
     "settings": [],
     "variants": [],
     "requiredModels": [],
-    "workflow": null
+    "workflow": null,
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "home-agent-chat",
@@ -4673,7 +4709,9 @@
     "settings": [],
     "variants": [],
     "requiredModels": [],
-    "workflow": null
+    "workflow": null,
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "inpaint",
@@ -5285,7 +5323,9 @@
           "title": "SafetyCheckerStrength"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "manual",
@@ -5637,7 +5677,9 @@
           "title": "SafetyCheckerStrength"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "outpaint",
@@ -6322,7 +6364,9 @@
         "model": "OpenVINO/Juggernaut-XL-v9-int8-ov"
       }
     ],
-    "workflow": {}
+    "workflow": {},
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "phison",
@@ -6334,7 +6378,9 @@
     "settings": [],
     "variants": [],
     "requiredModels": [],
-    "workflow": null
+    "workflow": null,
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "pixel3d-trellis",
@@ -7236,7 +7282,9 @@
           "title": "Save 3D Model"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "quick-coder",
@@ -7248,7 +7296,9 @@
     "settings": [],
     "variants": [],
     "requiredModels": [],
-    "workflow": null
+    "workflow": null,
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "sd15",
@@ -7561,7 +7611,9 @@
           "title": "SafetyCheckerStrength"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "sdxl",
@@ -7890,7 +7942,9 @@
           "title": "SafetyCheckerStrength"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "stt",
@@ -7902,7 +7956,9 @@
     "settings": [],
     "variants": [],
     "requiredModels": [],
-    "workflow": null
+    "workflow": null,
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "tts",
@@ -7914,7 +7970,9 @@
     "settings": [],
     "variants": [],
     "requiredModels": [],
-    "workflow": null
+    "workflow": null,
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "upscale",
@@ -8093,7 +8151,9 @@
           "title": "upscale_factor"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   },
   {
     "id": "z-image",
@@ -8363,6 +8423,8 @@
           "title": "SafetyCheckerStrength"
         }
       }
-    }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   }
 ]

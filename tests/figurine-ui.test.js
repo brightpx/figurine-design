@@ -70,6 +70,8 @@ async function main() {
     html.includes("/api/presets"), "UI must render model-specific settings from preset catalog");
   assert.ok(html.includes('id="presetTabs"') && html.includes("requiredModels"),
     "UI must render one tab per preset with its own model downloads");
+  assert.ok(html.includes("Acer VisionArt") && html.includes("AICO"),
+    "unsupported Acer-only preset must be explained, not offered as a broken tab");
 
   // Height default 10.
   assert.ok(html.includes('value="10"'), "heightCm must default to 10");

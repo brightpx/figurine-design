@@ -35,6 +35,10 @@ for (const file of fs.readdirSync(PRESETS).filter((f) => f.endsWith(".json")).so
       });
     })(),
     workflow: raw.comfyUiApiWorkflow || null,
+    unsupported: raw.name === "Acer VisionArt",
+    unsupportedReason: raw.name === "Acer VisionArt"
+      ? "ต้องใช้ ComfyUI node AcerPartner/VisionArt ที่คุยกับบริการ AICO เฉพาะเครื่อง Acer — เครื่องนี้ไม่มีบริการนั้น จึง gen ไม่ได้"
+      : null,
   });
 }
 fs.writeFileSync(OUT, JSON.stringify(presets, null, 2) + "\n");

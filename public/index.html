@@ -794,7 +794,9 @@ async function loadAll() {
     tabsEl.replaceChildren();
     panelsEl.replaceChildren();
     panels.clear();
+    const unsupported = [];
     for (const p of presets) {
+      if (p.unsupported) { unsupported.push(p); continue; }
       const btn = document.createElement("button");
       btn.type = "button";
       btn.dataset.presetId = p.id;
@@ -814,6 +816,13 @@ async function loadAll() {
       bindPanel(panel, p);
       panels.set(p.id, panel);
       panelsEl.append(panel);
+    }
+    if (unsupported.length) {
+      const note = document.createElement("p");
+      note.className = "note";
+      note.textContent = unsupported.map((p) => `${p.name}: ${p.unsupportedReason || "ไม่รองรับบนเครื่องนี้"}`).join(" | ") +
+        " (AICO service ไม่มีในเครื่องนี้)";
+      tabsEl.append(note);
     }
     activatePreset("3d-image-to-model");
   } catch (err) {
