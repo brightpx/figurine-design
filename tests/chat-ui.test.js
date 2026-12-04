@@ -39,34 +39,113 @@ assert.ok(js.includes("keydown") && js.includes("Enter") && js.includes("shiftKe
   "Enter sends, Shift+Enter inserts a newline");
 assert.ok(js.includes("textContent"), "Thai text must be rendered without HTML parsing");
 assert.ok(js.includes('localStorage.getItem("figurineChat"'), "load must read the saved history");
+assert.ok(js.includes("unsupportedReason"), "unsupported presets must show their reason");
+assert.ok(js.includes(".disabled = true"), "unsupported preset rows must be disabled");
 
-// Exercise persistence in a DOM-less context: load() must be forgiving, persist() exact.
-const store = new Map();
-const sandbox = {
-  window: {},
-  document: { getElementById: () => null },
-  localStorage: {
-    getItem: (key) => (store.has(key) ? store.get(key) : null),
-    setItem: (key, value) => { store.set(key, String(value)); },
-  },
-  console,
-  setTimeout,
-  clearTimeout,
-  fetch: () => Promise.reject(new Error("offline")),
-};
-vm.runInNewContext(js, sandbox);
-const ui = sandbox.window.ChatUI;
-assert.ok(ui, "browser must expose window.ChatUI");
-for (const fn of ["render", "append", "persist", "load"]) {
-  assert.equal(typeof ui[fn], "function", `ChatUI.${fn} must be exported`);
+function fakeEl(tag) {
+  const el = {
+    tagName: String(tag || "").toUpperCase(),
+    children: [],
+    attrs: {},
+    classList: {
+      set: new Set(),
+      add(c) { this.set.add(c); },
+      remove(c) { this.set.delete(c); },
+      contains(c) { return this.set.has(c); },
+    },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+    appendChild(child) { this.children.push(child); child.parentElement = this; return child; },
+    removeChild(child) {
+      const i = this.children.indexOf(child);
+      if (i >= 0) this.children.splice(i, 1);
+      return child;
+    },
+    replaceChildren(...nodes) { this.children = []; nodes.forEach((n) => this.appendChild(n)); },
+    addEventListener(type, fn) { (this.listeners = this.listeners || {})[type] = fn; },
+    value: "", textContent: "", label: "", title: "", disabled: false,
+    files: [], parentElement: null, scrollTop: 0, scrollHeight: 100,
+  };
+  Object.defineProperty(el, "firstChild", { get() { return this.children[0] || null; } });
+  return el;
 }
-// JSON round-trip normalizes values created in the VM realm.
-assert.equal(JSON.stringify(ui.load()), "[]", "missing history -> empty array");
-store.set("figurineChat", "not json");
-assert.equal(JSON.stringify(ui.load()), "[]", "corrupt history -> empty array");
-const sample = [{ id: "m1", role: "user", type: "text", text: "สวัสดี" }];
-ui.persist(sample);
-assert.equal(store.get("figurineChat"), JSON.stringify(sample));
-assert.deepEqual(JSON.parse(JSON.stringify(ui.load())), sample);
 
-console.log("figurine-chat-ui tests PASS");
+async function main() {
+  // Exercise persistence in a DOM-less context: load() must be forgiving, persist() exact.
+  const store = new Map();
+  const sandbox = {
+    window: {},
+    document: { getElementById: () => null },
+    localStorage: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)); },
+    },
+    console,
+    setTimeout,
+    clearTimeout,
+    fetch: () => Promise.reject(new Error("offline")),
+  };
+  vm.runInNewContext(js, sandbox);
+  const ui = sandbox.window.ChatUI;
+  assert.ok(ui, "browser must expose window.ChatUI");
+  for (const fn of ["render", "append", "persist", "load"]) {
+    assert.equal(typeof ui[fn], "function", `ChatUI.${fn} must be exported`);
+  }
+  // JSON round-trip normalizes values created in the VM realm.
+  assert.equal(JSON.stringify(ui.load()), "[]", "missing history -> empty array");
+  store.set("figurineChat", "not json");
+  assert.equal(JSON.stringify(ui.load()), "[]", "corrupt history -> empty array");
+  const sample = [{ id: "m1", role: "user", type: "text", text: "สวัสดี" }];
+  ui.persist(sample);
+  assert.equal(store.get("figurineChat"), JSON.stringify(sample));
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.load())), sample);
+
+  // Picker: only the three allowed groups, with unsupported presets as disabled rows.
+  const elements = {};
+  for (const id of [
+    "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
+    "chatComposer", "chatAttach", "chatPrompt", "chatSend",
+  ]) {
+    elements[id] = fakeEl("div");
+  }
+  elements.chatResolution.value = "768";
+  elements.chatAttach.parentElement = fakeEl("label");
+  const reason = "ComfyUI 0.34 bundled with AI Playground lacks the TextEncodeQwenImage21 node that Qwen-Image-2.1 workflows require; no local node is available.";
+  const presets = [
+    { id: "3d-image-to-model", name: "Image To 3D Model", category: "edit-images", mediaType: "model3d", unsupported: false },
+    { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
+    { id: "colorize", name: "Colorize", category: "edit-images", mediaType: "image", unsupported: false },
+    { id: "qwen-image-21", name: "Qwen-Image-2.1", category: "create-images", mediaType: "image", unsupported: true, unsupportedReason: reason },
+    { id: "ltx-video", name: "LTX-Video", category: "create-videos", mediaType: "video", unsupported: false },
+  ];
+  const pickerSandbox = {
+    window: { ChatContext: require("../public/chat-context") },
+    document: {
+      getElementById: (id) => elements[id] || null,
+      createElement: (tag) => fakeEl(tag),
+      querySelector: () => null,
+    },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ presets }) }),
+    Promise, setTimeout, clearTimeout, console,
+  };
+  vm.runInNewContext(js, pickerSandbox);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const picker = elements.chatModelPicker;
+  assert.deepEqual(picker.children.map((g) => g.label), ["3D", "Image Gen", "Image Edit"],
+    "only the three allowed groups may be shown");
+  const options = picker.children.flatMap((g) => g.children);
+  const unsupported = options.find((o) => o.value === "qwen-image-21");
+  assert.ok(unsupported, "unsupported preset must appear as a row");
+  assert.equal(unsupported.disabled, true, "unsupported row must not be selectable");
+  assert.equal(unsupported.getAttribute("disabled"), "", "disabled attribute must be set");
+  assert.match(unsupported.textContent, /TextEncodeQwenImage21/, "reason must be visible in the row");
+  assert.equal(unsupported.title, reason, "full reason available on hover");
+  assert.ok(options.some((o) => o.value === "krea2-turbo" && !o.disabled), "supported rows stay selectable");
+  assert.ok(!options.some((o) => o.value === "ltx-video"), "video presets stay hidden");
+
+  console.log("figurine-chat-ui tests PASS");
+}
+
+main().catch((err) => { console.error(err); process.exit(1); });

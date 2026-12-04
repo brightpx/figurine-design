@@ -166,10 +166,13 @@
 
         const previous = picker.value;
         const available = new Set();
+        const groupsByName = new Map();
+        const order = ["3D", "Image Gen", "Image Edit"];
         while (picker.firstChild) picker.removeChild(picker.firstChild);
         for (const group of groups) {
           const optgroup = doc.createElement("optgroup");
           optgroup.label = group.name;
+          groupsByName.set(group.name, optgroup);
           for (const preset of group.presets) {
             const option = doc.createElement("option");
             option.value = preset.id;
@@ -178,6 +181,41 @@
             optgroup.appendChild(option);
           }
           picker.appendChild(optgroup);
+        }
+
+        // Unsupported presets stay visible as non-selectable rows carrying their reason.
+        const hiddenMediaTypes = new Set(["video", "audio", "chat"]);
+        for (const preset of presets) {
+          if (!preset || !preset.unsupported || !preset.unsupportedReason) continue;
+          const mediaType = String(preset.mediaType || "").toLowerCase();
+          if (hiddenMediaTypes.has(mediaType)) continue;
+          let name = null;
+          if (mediaType === "model3d") name = "3D";
+          else if (preset.category === "edit-images") name = "Image Edit";
+          else if (preset.category === "create-images") name = "Image Gen";
+          if (!name) continue;
+
+          let optgroup = groupsByName.get(name);
+          if (!optgroup) {
+            optgroup = doc.createElement("optgroup");
+            optgroup.label = name;
+            groupsByName.set(name, optgroup);
+            const later = order.slice(order.indexOf(name) + 1)
+              .map((label) => groupsByName.get(label))
+              .find(Boolean);
+            if (later && typeof picker.insertBefore === "function") picker.insertBefore(optgroup, later);
+            else picker.appendChild(optgroup);
+          }
+
+          const option = doc.createElement("option");
+          const reason = String(preset.unsupportedReason);
+          option.value = preset.id;
+          option.textContent = (preset.name || preset.id) + " — " + reason;
+          option.disabled = true;
+          option.setAttribute("disabled", "");
+          option.title = reason;
+          option.setAttribute("title", reason);
+          optgroup.appendChild(option);
         }
         if (previous && available.has(previous)) picker.value = previous;
       })
