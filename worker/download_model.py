@@ -7,6 +7,7 @@ import argparse
 import os
 import shutil
 
+os.environ.setdefault("HF_XET_HIGH_PERFORMANCE", "1")  # parallel chunks per file
 from huggingface_hub import hf_hub_download
 
 
