@@ -887,23 +887,26 @@
   async function copyText(value) {
     const text = String(value || "");
     if (!text) return;
+    let copied = false;
     try {
       if (root && root.navigator && root.navigator.clipboard && root.navigator.clipboard.writeText) {
         await root.navigator.clipboard.writeText(text);
-      } else if (doc && typeof doc.execCommand === "function" && doc.body) {
+        copied = true;
+      }
+    } catch (_) { /* fall through to the legacy path */ }
+    if (!copied && doc && typeof doc.execCommand === "function" && doc.body) {
+      try {
         const area = doc.createElement("textarea");
         area.value = text;
         area.style.position = "fixed";
         area.style.opacity = "0";
         doc.body.appendChild(area);
         area.select();
-        doc.execCommand("copy");
+        copied = !!doc.execCommand("copy");
         doc.body.removeChild(area);
-      }
-      showNotice("คัดลอกข้อความแล้ว");
-    } catch (_) {
-      showNotice("คัดลอกไม่สำเร็จ");
+      } catch (_) { /* keep copied false */ }
     }
+    showNotice(copied ? "คัดลอกข้อความแล้ว" : "คัดลอกไม่สำเร็จ");
   }
 
   function showNotice(text) {
