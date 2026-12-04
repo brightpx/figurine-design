@@ -99,6 +99,9 @@ function buildWorkflow(preset, opts) {
       node.inputs.text = isNegative ? negative : prompt;
       changed++;
     }
+    if (node.class_type === "UNETLoader" && node.inputs) {
+      node.inputs.weight_dtype = "fp16";
+    }
     if (node.class_type === "KSampler" && node.inputs) {
       if (opts.steps !== undefined) node.inputs.steps = Number(opts.steps);
       if (opts.cfg !== undefined) node.inputs.cfg = Number(opts.cfg);
