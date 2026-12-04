@@ -90,6 +90,10 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     lock = threading.Lock()
     chunk_bytes = {}
+    for i, (b, e) in enumerate(ranges):
+        part_path = f"{args.out}.part{i}"
+        chunk_bytes[i] = min(os.path.getsize(part_path), e - b + 1) if os.path.exists(part_path) else 0
+    initial_bytes = sum(chunk_bytes.values())
     start = time.time()
     last_report = 0
 
@@ -101,7 +105,7 @@ def main():
         last_report = now
         done = sum(chunk_bytes.values())
         pct = int(done * 100 / total)
-        speed = done / max(0.1, now - start) / 1e6
+        speed = (done - initial_bytes) / max(0.1, now - start) / 1e6
         print(f"Downloading: {pct}%|{done/1e9:.2f}G/{total/1e9:.2f}G [{speed:.1f}MB/s]", flush=True)
 
     def fetch(index, begin, end):
