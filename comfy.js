@@ -5,9 +5,11 @@
 // required and its loopback token is NOT used.
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
 
 const BASE = process.env.COMFY_URL || "http://127.0.0.1:49001";
+const TOKEN = process.env.COMFY_TOKEN || crypto.randomBytes(16).toString("hex");
 const PY = process.env.COMFY_PYTHON ||
   "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI\\.venv\\Scripts\\python.exe";
 const DIR = process.env.COMFY_DIR ||
@@ -17,7 +19,10 @@ let child = null;
 
 async function alive() {
   try {
-    const r = await fetch(BASE + "/system_stats", { signal: AbortSignal.timeout(2000) });
+    const r = await fetch(BASE + "/system_stats", {
+      headers: { Authorization: "Bearer " + TOKEN },
+      signal: AbortSignal.timeout(2000),
+    });
     return r.ok;
   } catch { return false; }
 }
@@ -26,6 +31,7 @@ async function ensure() {
   if (await alive()) return true;
   if (!fs.existsSync(PY) || !fs.existsSync(path.join(DIR, "main.py"))) return false;
   fs.mkdirSync(ROOT, { recursive: true });
+  for (const d of ["output", "user", "temp"]) fs.mkdirSync(path.join(ROOT, d), { recursive: true });
   const env = {
     ...process.env,
     PYTHONNOUSERSITE: "true",
@@ -33,6 +39,7 @@ async function ensure() {
     SYCL_CACHE_PERSISTENT: "1",
     UV_TORCH_BACKEND: "xpu",
     ONEAPI_DEVICE_SELECTOR: "level_zero:0",
+    AIPG_LOOPBACK_TOKEN: TOKEN,
   };
   child = spawn(PY, [
     "main.py", "--port", String(new URL(BASE).port || 49001),
@@ -41,8 +48,9 @@ async function ensure() {
     "--user-directory", path.join(ROOT, "user"),
     "--temp-directory", path.join(ROOT, "temp"),
   ], { cwd: DIR, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-  child.stdout.on("data", () => {});
-  child.stderr.on("data", () => {});
+  const log = fs.createWriteStream(path.join(ROOT, "comfy.log"), { flags: "a" });
+  child.stdout.on("data", (d) => log.write(String(d)));
+  child.stderr.on("data", (d) => log.write(String(d)));
   for (let i = 0; i < 60; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     if (await alive()) return true;
@@ -58,7 +66,10 @@ function stop() {
 async function api(pathname, { method = "GET", body } = {}) {
   const res = await fetch(BASE + pathname, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : {},
+    headers: {
+      Authorization: "Bearer " + TOKEN,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   if (!res.ok) throw new Error(`ComfyUI ${res.status} ${pathname}`);
