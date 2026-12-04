@@ -18,4 +18,17 @@ const wf = comfy.buildWorkflow(sdxl, { prompt: "astronaut", steps: 20, cfg: 7 })
 const save = Object.values(wf).find((n) => n.class_type === "SaveImage");
 assert.ok(save && save.inputs.images[0] !== "98",
   "SaveImage must bypass the black-output SafetyChecker node");
+
+for (const p of presets) {
+  if (!p.workflow) continue;
+  const built = comfy.buildWorkflow(p, { prompt: "test", steps: 8, cfg: 1 });
+  const safetyIds = new Set(Object.entries(built)
+    .filter(([, n]) => n.class_type === "SafetyChecker").map(([id]) => id));
+  for (const node of Object.values(built)) {
+    for (const value of Object.values(node.inputs || {})) {
+      if (Array.isArray(value)) assert.ok(!safetyIds.has(String(value[0])),
+        `${p.name}: workflow still routes through SafetyChecker`);
+    }
+  }
+}
 console.log("figurine-workflow tests PASS");
