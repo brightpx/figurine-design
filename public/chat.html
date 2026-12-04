@@ -18,8 +18,8 @@
       </label>
       <label class="chatLabel" for="chatResolution">ความละเอียด
         <select id="chatResolution" name="resolution">
-          <option value="512">512</option>
-          <option value="768" selected>768</option>
+          <option value="512" selected>512</option>
+          <option value="768">768</option>
           <option value="1024">1024</option>
           <option value="1536">1536</option>
         </select>
@@ -35,7 +35,7 @@
       <input id="chatAttach" name="attach" type="file" accept="image/*" hidden>
     </label>
     <textarea id="chatPrompt" name="prompt" rows="1" placeholder="พิมพ์ข้อความ..."></textarea>
-    <button id="chatTranslate" type="button" title="แปลไทยเป็นอังกฤษ">แปล TH→EN</button>
+    <button id="chatTranslate" type="button" title="แปลไทยเป็นอังกฤษ"><span class="chatTranslateFull">แปล TH→EN</span><span class="chatTranslateShort">แปล</span></button>
     <button id="chatSend" type="submit">ส่ง</button>
   </form>
   <p class="chatNote">แนบได้เฉพาะภาพ ขนาดไม่เกิน 15MB · ประมวลผลในเครื่อง</p>

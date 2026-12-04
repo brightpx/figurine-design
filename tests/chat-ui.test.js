@@ -19,6 +19,12 @@ assert.ok(js.includes("/api/translate"), "chat translate button must call the tr
 assert.ok(js.includes('localStorage.setItem("figurineChat"'));
 assert.ok(js.includes("/api/presets") && js.includes("ChatContext.groupPresets"));
 assert.ok(/max-width:\s*767px/.test(css));
+const mobileCss = css.slice(css.indexOf("@media (max-width: 767px)"));
+assert.ok(/chatControls[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(mobileCss),
+  "mobile model controls must share one compact row");
+assert.ok(/chatModelStrength[\s\S]*text-overflow:\s*ellipsis/.test(mobileCss),
+  "mobile model description must truncate instead of wrapping");
+assert.ok(html.includes('<option value="512" selected>'), "resolution must start at 512");
 
 // Additional pins from the brief / controller ruling.
 for (const id of [
