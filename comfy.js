@@ -277,9 +277,9 @@ async function interrupt() {
 
 // Krea 2 Turbo loads >14GB on a 16GB Arc; leftover models cause an XPU OOM on
 // the next run. /free unloads them and empties PyTorch's cached memory.
-async function freeMemory() {
+async function freeMemory({ unloadModels = true } = {}) {
   try {
-    await api("/free", { method: "POST", body: { unload_models: true, free_memory: true } });
+    await api("/free", { method: "POST", body: { unload_models: unloadModels, free_memory: true } });
     return true;
   } catch {
     return false;
@@ -292,6 +292,10 @@ async function stopGeneration() {
 
 async function generate(preset, opts, onLog = () => {}) {
   if (!(await ensure())) throw new Error("ComfyUI could not start from the installed AI Playground code");
+  if (process.env.COMFY_FREE_BEFORE_GEN !== "0") {
+    onLog(" emptying XPU cache before generation");
+    await freeMemory({ unloadModels: false });
+  }
   const wf = buildWorkflow(preset, opts);
   onLog("submitting workflow to local ComfyUI");
   const created = await (await api("/prompt", {
