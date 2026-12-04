@@ -32,6 +32,7 @@
   .preset-tabs button { margin: 0; padding: 0.4rem 0.8rem; font-size: 0.85rem; border-radius: 6px; border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
   .preset-tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   .preset-tabs button .cat { display:block; font-size:0.65rem; opacity:0.75; }
+  .group-label { flex-basis:100%; font-size:0.75rem; color:var(--muted); font-weight:600; margin-top:0.4rem; }
   .preset-tabs button[class*='cat-'] { border-left: 4px solid #64748b; }
   .preset-tabs button.cat-create-images { border-left:4px solid #1e90ff; }
   .preset-tabs button.cat-edit-images { border-left:4px solid #22a06b; }
@@ -358,6 +359,23 @@ window.addEventListener("resize", () => {
 </script>
 
 <script>
+const GROUP_ORDER = [
+  ["model3d", "โมเดล 3D"],
+  ["create-images", "สร้างภาพ (Image Gen)"],
+  ["edit-images", "แก้ไขภาพ (Image Edit)"],
+  ["create-videos", "สร้าง/แก้ไขวิดีโอ (Video)"],
+  ["audio", "เสียง (Audio)"],
+  ["chat", "แชท / เอเจนต์"],
+];
+
+function groupOf(preset) {
+  const kind = mediaKind(preset);
+  if (kind === "3d") return "model3d";
+  if (kind === "video") return "create-videos";
+  if (kind === "image") return preset.category === "edit-images" ? "edit-images" : "create-images";
+  return preset.category || "other";
+}
+
 const tabsEl = document.getElementById("presetTabs");
 const panelsEl = document.getElementById("tabPanels");
 const viewerWrap = document.getElementById("viewerWrap");
@@ -957,13 +975,26 @@ async function loadAll() {
   try {
     const [pr, mr] = await Promise.all([fetch("/api/presets"), fetch("/api/models")]);
     const [pd, md] = await Promise.all([pr.json(), mr.json()]);
-    presets = pd.presets || [];
+    presets = (pd.presets || []).slice().sort((a, b) => {
+      const ga = GROUP_ORDER.findIndex(([k]) => k === groupOf(a));
+      const gb = GROUP_ORDER.findIndex(([k]) => k === groupOf(b));
+      return (ga < 0 ? 99 : ga) - (gb < 0 ? 99 : gb) || a.name.localeCompare(b.name);
+    });
     models = md.models || [];
     tabsEl.replaceChildren();
     panelsEl.replaceChildren();
     panels.clear();
     const unsupported = [];
+    let lastGroup = null;
     for (const p of presets) {
+      const group = groupOf(p);
+      if (group !== lastGroup) {
+        const label = document.createElement("div");
+        label.className = "group-label";
+        label.textContent = (GROUP_ORDER.find(([k]) => k === group) || [group, group])[1];
+        tabsEl.append(label);
+        lastGroup = group;
+      }
       if (p.unsupported) { unsupported.push(p); continue; }
       const btn = document.createElement("button");
       btn.type = "button";
