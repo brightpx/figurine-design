@@ -5,6 +5,9 @@ const path = require("node:path");
 
 process.env.DATA_DIR = path.join(os.tmpdir(), "figurine-translate-test-" + process.pid);
 process.env.TRANSLATE_MOCK = "astronaut";
+assert.ok(require("node:fs").readFileSync(path.join(__dirname, "..", "server.js"), "utf8")
+  .includes("api.mymemory.translated.net"),
+  "translation must try the more accurate MyMemory service before Google");
 
 const origFetch = global.fetch;
 global.fetch = async (url, init) => {

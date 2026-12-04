@@ -10,6 +10,8 @@ const js = fs.readFileSync("public/chat.js", "utf8");
 // Brief test, verbatim core: the client must parse and use the agreed hooks.
 new Function(js); // must parse
 assert.ok(html.includes("chatModelPicker") && html.includes("chatMessages"));
+assert.ok(html.includes("chatTranslate"), "chat composer must expose a TH→EN translate button");
+assert.ok(js.includes("/api/translate"), "chat translate button must call the translation endpoint");
 assert.ok(js.includes('localStorage.setItem("figurineChat"'));
 assert.ok(js.includes("/api/presets") && js.includes("ChatContext.groupPresets"));
 assert.ok(/max-width:\s*767px/.test(css));

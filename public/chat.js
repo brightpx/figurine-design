@@ -804,6 +804,27 @@
     }
   }
 
+  async function translatePrompt(input) {
+    const text = String(input && input.value ? input.value : "").trim();
+    if (!text) { showNotice("พิมพ์ข้อความก่อนแปล"); return; }
+    const button = byId("chatTranslate");
+    if (button) button.disabled = true;
+    try {
+      const result = await requestJson("/api/translate", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, from: "th", to: "en" }),
+      });
+      const translated = String(result && result.text ? result.text : "").trim();
+      if (!translated) throw new Error("translation empty");
+      input.value = translated;
+      showNotice("แปลเป็นอังกฤษแล้ว");
+    } catch (error) {
+      showNotice("แปลไม่สำเร็จ: " + errorText(error));
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   function clearChat() {
     for (const timer of activeJobs.values()) clearTimeout(timer);
     activeJobs.clear();
@@ -867,6 +888,8 @@
 
     const clear = byId("chatClear");
     if (clear) clear.addEventListener("click", clearChat);
+    const translate = byId("chatTranslate");
+    if (translate) translate.addEventListener("click", () => translatePrompt(input));
     const picker = byId("chatModelPicker");
     if (picker) picker.addEventListener("change", refreshModelStrength);
 

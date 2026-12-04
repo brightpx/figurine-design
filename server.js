@@ -236,27 +236,60 @@ app.post("/api/translate", async (req, res) => {
   if (!text) return res.status(400).json({ error: "text required" });
   const from = String((req.body && req.body.from) || "th");
   const to = String((req.body && req.body.to) || "en");
-  try {
-    const url = new URL("https://translate.googleapis.com/translate_a/single");
-    url.searchParams.set("client", "gtx");
-    url.searchParams.set("sl", from);
-    url.searchParams.set("tl", to);
-    url.searchParams.set("dt", "t");
-    url.searchParams.set("q", text);
-    const stdout = await new Promise((resolve, reject) => {
-      execFile("curl.exe", ["-s", "--max-time", "15", url.toString()],
-        { windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
-        (err, out) => err ? reject(err) : resolve(out));
-    });
-    const translated = process.env.TRANSLATE_MOCK || (() => {
-      const data = JSON.parse(stdout);
-      return (data[0] || []).map((part) => part[0] || "").join("");
-    })();
-    if (!translated) throw new Error("translation empty");
-    return res.json({ text: translated, from, to });
-  } catch (err) {
-    return res.status(502).json({ error: String(err && err.message ? err.message : err) });
+
+  function decodeEntities(value) {
+    return String(value || "")
+      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+      .replace(/&quot;/g, '"')
+      .replace(/&(?:#39|apos);/g, "'")
+      .replace(/&amp;/g, "&");
   }
+  const services = [
+    {
+      name: "mymemory",
+      url: () => {
+        const u = new URL("https://api.mymemory.translated.net/get");
+        u.searchParams.set("q", text);
+        u.searchParams.set("langpair", `${from}|${to}`);
+        return u.toString();
+      },
+      parse: (out) => {
+        const data = JSON.parse(out);
+        const value = data && data.responseData && data.responseData.translatedText;
+        if (!value || /MYMEMORY WARNING|INVALID LANGUAGE PAIR/i.test(value)) return "";
+        return decodeEntities(value).trim();
+      },
+    },
+    {
+      name: "google",
+      url: () => {
+        const u = new URL("https://translate.googleapis.com/translate_a/single");
+        u.searchParams.set("client", "gtx");
+        u.searchParams.set("sl", from);
+        u.searchParams.set("tl", to);
+        u.searchParams.set("dt", "t");
+        u.searchParams.set("q", text);
+        return u.toString();
+      },
+      parse: (out) => {
+        const data = JSON.parse(out);
+        return (data[0] || []).map((part) => part[0] || "").join("").trim();
+      },
+    },
+  ];
+
+  for (const service of services) {
+    try {
+      const stdout = await new Promise((resolve, reject) => {
+        execFile("curl.exe", ["-s", "--max-time", "15", service.url()],
+          { windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
+          (err, out) => err ? reject(err) : resolve(out));
+      });
+      const translated = process.env.TRANSLATE_MOCK || service.parse(stdout);
+      if (translated) return res.json({ text: translated, from, to, provider: service.name });
+    } catch (_) { /* try the next service */ }
+  }
+  return res.status(502).json({ error: "translation unavailable" });
 });
 
 app.post("/api/generate-image", async (req, res) => {
