@@ -356,8 +356,9 @@ function startDownload(m) {
     localPath: m.localPath, gb: m.gb || null,
   });
   const child = spawn(process.env.MODEL_PYTHON || process.env.PYTHON || "python", [
-    path.join(ROOT, "worker", "download_model.py"),
+    path.join(ROOT, "worker", "fast_download.py"),
     "--repo-id", m.repoId, "--filename", m.filename, "--out", m.localPath,
+    "--parts", String(Number(process.env.DOWNLOAD_PARTS || 16)),
   ], { cwd: ROOT, windowsHide: true });
   const consume = (d) => {
     const s = String(d);
