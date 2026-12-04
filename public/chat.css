@@ -107,6 +107,10 @@ body {
   margin-top: 0.6rem; min-height: 40px; padding: 0.4rem 0.9rem; border: 0; border-radius: 10px;
   background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; font: inherit; font-weight: 600; cursor: pointer;
 }
+.chatActiveNotice { margin: 0.4rem 0.9rem 0; padding: 0.5rem 0.7rem; border-radius: 10px; background: rgba(10,132,255,.10); border: 1px solid rgba(10,132,255,.25); color: var(--accent); font-size: 0.76rem; font-weight: 600; }
+.chatActiveNotice[hidden] { display: none; }
+#chatSend:disabled { opacity: 0.5; cursor: default; transform: none; }
+.chatRetry:disabled { opacity: 0.5; cursor: default; }
 .chatAttachPreviewWrap { display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.9rem 0; background: var(--glass); }
 .chatAttachPreviewWrap[hidden] { display: none; }
 .chatAttachPreview { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); box-shadow: var(--shadow); }

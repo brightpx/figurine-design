@@ -32,6 +32,21 @@
     return doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null;
   }
 
+  function hasActiveJob() {
+    return messages.some((m) => m && (m.status === "running" || m.status === "queued"));
+  }
+
+  function updateActiveNotice() {
+    const active = hasActiveJob();
+    const notice = byId("chatActiveNotice");
+    if (notice) notice.hidden = !active;
+    const send = byId("chatSend");
+    if (send) send.disabled = active;
+    if (doc && typeof doc.querySelectorAll === "function") {
+      for (const button of doc.querySelectorAll(".chatRetry")) button.disabled = active || !presetsSettled;
+    }
+  }
+
   function newId() {
     return "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   }
@@ -210,7 +225,7 @@
       retry.type = "button";
       retry.className = "chatRetry";
       retry.textContent = "ลองอีกครั้ง";
-      retry.disabled = !presetsSettled;
+      retry.disabled = !presetsSettled || hasActiveJob();
       retry.addEventListener("click", () => retryMessage(msg.id));
       el.appendChild(retry);
     }
@@ -237,6 +252,7 @@
       for (const node of nodes) host.appendChild(node);
     }
     scrollBottom(host);
+    updateActiveNotice();
     return messages;
   }
 
@@ -281,6 +297,7 @@
       const error = bubble.querySelector(".chatError");
       if (error) error.textContent = String(changes.error || "");
     }
+    updateActiveNotice();
     return true;
   }
 
@@ -1010,6 +1027,10 @@
   function submitComposer() {
     const input = byId("chatPrompt");
     if (!input) return;
+    if (hasActiveJob()) {
+      showNotice("งานกำลังสร้างอยู่ — รอเสร็จก่อนส่งงานใหม่");
+      return;
+    }
     const text = String(input.value || "").trim();
     const file = pendingFile;
     // Prompt-less sends are valid when an image is attached (e.g. the 3D flow).
