@@ -4,7 +4,7 @@
 
   const STORAGE_KEY = "figurineChat";
   const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
-  const DEFAULT_NOTE = "แนบได้เฉพาะภาพ ขนาดไม่เกิน 15MB · ประมวลผลในเครื่อง";
+  const DEFAULT_NOTE = "กด + เลือก ไฟล์ส่วนตัว = แกลเลอรี · รูปไม่เกิน 15MB · ประมวลผลในเครื่อง";
   const STATUS_TEXT = {
     checking: "ตรวจสอบโมเดล",
     downloading: "กำลังดาวน์โหลด",
