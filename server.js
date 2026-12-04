@@ -232,8 +232,8 @@ app.post("/api/generate-image", async (req, res) => {
   const id = req.body && req.body.presetId;
   const preset = id ? presetCatalog.get(id) : undefined;
   if (!preset || !preset.workflow) return res.status(404).json({ error: "preset has no image workflow" });
-  if (!comfy.token()) {
-    return res.status(503).json({ error: "AI Playground ไม่ได้เปิด — กรุณาเปิดแอปก่อน gen รูปภาพ" });
+  if (!(await comfy.ensure())) {
+    return res.status(503).json({ error: "ComfyUI จากโค้ด AI Playground ไม่สามารถสตาร์ทได้" });
   }
   let job;
   try {

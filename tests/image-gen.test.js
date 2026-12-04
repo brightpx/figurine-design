@@ -8,7 +8,14 @@ process.env.DATA_DIR = path.join(os.tmpdir(), "figurine-imagegen-test-" + proces
 const ROOT = path.join(__dirname, "..");
 
 async function main() {
-  const server = require("../server");
+  const comfyPath = require.resolve("../comfy");
+require.cache[comfyPath] = {
+  id: comfyPath, filename: comfyPath, loaded: true,
+  exports: { ensure: async () => false, generate: async () => { throw new Error("should not run"); } },
+  children: [], paths: [],
+};
+
+const server = require("../server");
   const listener = server.start(0);
   await new Promise((resolve) => listener.once("listening", resolve));
   const base = `http://127.0.0.1:${listener.address().port}`;
@@ -17,9 +24,9 @@ async function main() {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ presetId: "sdxl", prompt: "a cat" }),
   });
-  assert.ok([202, 503].includes(res.status), `unexpected status ${res.status}`);
+  assert.equal(res.status, 503);
   const body = await res.json();
-  assert.ok(body.id || body.error, "response must contain a job id or a clear error");
+  assert.match(body.error, /ComfyUI/);
 
   const bad = await fetch(base + "/api/generate-image", {
     method: "POST", headers: { "Content-Type": "application/json" },
