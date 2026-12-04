@@ -28,6 +28,15 @@ const stepsWf = comfy.buildWorkflow(
 assert.equal(stepsWf.n.inputs.steps, 9,
   "steps setting must apply to scheduler nodes, not just KSampler");
 
+const resWf = comfy.buildWorkflow(
+  { workflow: { n: { class_type: "EmptyFlux2LatentImage", inputs: { width: 1024, height: 1024, batch_size: 1 } } } },
+  { resolution: 512 },
+);
+assert.equal(resWf.n.inputs.width, 512,
+  "chat resolution must override latent image width");
+assert.equal(resWf.n.inputs.height, 512,
+  "chat resolution must override latent image height");
+
 const zimage = presets.find((p) => p.name === "Pro 2 Image");
 const zWf = comfy.buildWorkflow(zimage, { prompt: "test", steps: 9, cfg: 1 });
 const zUnet = Object.values(zWf).find((n) => n.class_type === "UNETLoader");

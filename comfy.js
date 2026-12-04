@@ -124,6 +124,20 @@ function buildWorkflow(preset, opts) {
       }
     }
   }
+  // Chat resolution applies to image latent/scheduler nodes only — 3D worker
+  // settings and every other node type are left untouched.
+  if (opts.resolution !== undefined && opts.resolution !== null && opts.resolution !== "") {
+    const resolution = Number(opts.resolution);
+    if (Number.isFinite(resolution)) {
+      for (const node of Object.values(wf)) {
+        if (!["EmptyLatentImage", "EmptyFlux2LatentImage",
+          "EmptyHiDreamO1LatentImage", "Flux2Scheduler"].includes(node.class_type)) continue;
+        if (!node.inputs) continue;
+        if (Object.hasOwn(node.inputs, "width")) node.inputs.width = resolution;
+        if (Object.hasOwn(node.inputs, "height")) node.inputs.height = resolution;
+      }
+    }
+  }
   if (opts.seed !== undefined && opts.seed !== null && opts.seed !== "") {
     let seed = Number(opts.seed);
     if (!Number.isFinite(seed) || seed < 0) seed = Math.floor(Math.random() * 2 ** 53);
