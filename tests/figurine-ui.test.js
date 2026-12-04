@@ -64,6 +64,8 @@ async function main() {
     "every category including create-videos must have a color");
   assert.ok(html.includes("function renderFormFields") && html.includes('id="glbHost"'),
     "forms must be generated per preset instead of cloned identically");
+  assert.ok(html.includes("m.gb") && html.includes("totalGB"),
+    "model buttons must show approximate per-model and total download size");
   assert.ok(html.includes('id="generatedImage"') && html.includes("/api/generate-image"),
     "image presets must generate and display an image");
   assert.ok(html.includes('id="presetTabs"') && html.includes('id="dynamicSettings"') &&

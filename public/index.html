@@ -451,6 +451,15 @@ function renderModels(panel, preset) {
     host.append(p);
     return;
   }
+  const needed = required
+    .map((req) => models.find((x) => x.name === req.model && x.type === req.type) || models.find((x) => x.name === req.model))
+    .filter((m) => m && !m.installed);
+  const totalGB = needed.reduce((sum, m) => sum + (Number(m.gb) || 0), 0);
+  const summary = document.createElement("p");
+  summary.className = "note";
+  summary.textContent = `โมเดลทั้งหมด ${required.length} ตัว — ต้องโหลดเพิ่ม ${needed.length}ตัว รวมประมาณ ${totalGB.toFixed(1)} GB` +
+    (needed.some((m) => !m.gb) ? " (บางตัวยังไม่ทราบขนาด)" : "");
+  host.append(summary);
   for (const req of required) {
     const m = models.find((x) => x.name === req.model && x.type === req.type) ||
       models.find((x) => x.name === req.model);
@@ -465,7 +474,9 @@ function renderModels(panel, preset) {
     name.title = m.name;
     const state = document.createElement("span");
     state.style.flex = "1";
-    state.textContent = m.installed ? `ติดตั้งแล้ว (${m.sizeMB} MB)` : "ยังไม่มีในเครื่อง";
+    state.textContent = m.installed
+      ? `ติดตั้งแล้ว (${m.sizeMB} MB)`
+      : `ต้องโหลด ~${m.gb ? m.gb + " GB" : "?"}`;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.textContent = m.installed ? "✓ พร้อมใช้" : "โหลดโมเดล";

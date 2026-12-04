@@ -1,525 +1,13 @@
 [
   {
-    "id": "bnNmd2RldGVjdG9yOjpBZGFtQ29kZC92aXQtYmFzZS1uc2Z3LWRldGVjdG9yL2NvbmZpZy5qc29u",
-    "name": "AdamCodd/vit-base-nsfw-detector/config.json",
-    "type": "nsfwdetector",
-    "backend": "comfyui",
-    "repoId": "AdamCodd/vit-base-nsfw-detector",
-    "filename": "config.json",
-    "preset": "Change Face"
-  },
-  {
-    "id": "bnNmd2RldGVjdG9yOjpBZGFtQ29kZC92aXQtYmFzZS1uc2Z3LWRldGVjdG9yL21vZGVsLnNhZmV0ZW5zb3Jz",
-    "name": "AdamCodd/vit-base-nsfw-detector/model.safetensors",
-    "type": "nsfwdetector",
-    "backend": "comfyui",
-    "repoId": "AdamCodd/vit-base-nsfw-detector",
-    "filename": "model.safetensors",
-    "preset": "Change Face"
-  },
-  {
-    "id": "bnNmd2RldGVjdG9yOjpBZGFtQ29kZC92aXQtYmFzZS1uc2Z3LWRldGVjdG9yL3ByZXByb2Nlc3Nvcl9jb25maWcuanNvbg",
-    "name": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json",
-    "type": "nsfwdetector",
-    "backend": "comfyui",
-    "repoId": "AdamCodd/vit-base-nsfw-detector",
-    "filename": "preprocessor_config.json",
-    "preset": "Change Face"
-  },
-  {
-    "id": "ZmFjZXN3YXA6OkFpdHJlcHJlbmV1ci9pbnNpZ2h0ZmFjZS9pbnN3YXBwZXJfMTI4Lm9ubng",
-    "name": "Aitrepreneur/insightface/inswapper_128.onnx",
-    "type": "faceswap",
-    "backend": "comfyui",
-    "repoId": "Aitrepreneur/insightface",
-    "filename": "inswapper_128.onnx",
-    "preset": "Change Face"
-  },
-  {
-    "id": "bG9yYTo6YWxpbWFtYS1jcmVhdGl2ZS9GTFVYLjEtVHVyYm8tQWxwaGEvZGlmZnVzaW9uX3B5dG9yY2hfbW9kZWwuc2FmZXRlbnNvcnM",
-    "name": "alimama-creative/FLUX.1-Turbo-Alpha/diffusion_pytorch_model.safetensors",
-    "type": "lora",
-    "backend": "comfyui",
-    "repoId": "alimama-creative/FLUX.1-Turbo-Alpha",
-    "filename": "diffusion_pytorch_model.safetensors",
-    "preset": "Edit By Prompt"
-  },
-  {
-    "id": "dW5ldDo6YmxhY2stZm9yZXN0LWxhYnMvRkxVWC4yLWtsZWluLTRiL2ZsdXgtMi1rbGVpbi00Yi5zYWZldGVuc29ycw",
-    "name": "black-forest-labs/FLUX.2-klein-4b/flux-2-klein-4b.safetensors",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "black-forest-labs/FLUX.2-klein-4b",
-    "filename": "flux-2-klein-4b.safetensors",
-    "preset": "Edit by Prompt 2"
-  },
-  {
-    "id": "dW5ldDo6YmxhY2stZm9yZXN0LWxhYnMvRkxVWC4yLWtsZWluLTRiLWZwOC9mbHV4LTIta2xlaW4tNGItZnA4LnNhZmV0ZW5zb3Jz",
-    "name": "black-forest-labs/FLUX.2-klein-4b-fp8/flux-2-klein-4b-fp8.safetensors",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "black-forest-labs/FLUX.2-klein-4b-fp8",
-    "filename": "flux-2-klein-4b-fp8.safetensors",
-    "preset": "Pro Image"
-  },
-  {
-    "id": "dW5ldDo6Y2l0eTk2L0ZMVVguMS1zY2huZWxsLWdndWYvZmx1eDEtc2NobmVsbC1RNF9LX1MuZ2d1Zg",
-    "name": "city96/FLUX.1-schnell-gguf/flux1-schnell-Q4_K_S.gguf",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "city96/FLUX.1-schnell-gguf",
-    "filename": "flux1-schnell-Q4_K_S.gguf",
-    "preset": "Acer VisionArt"
-  },
-  {
-    "id": "Y2xpcDo6Y2l0eTk2L3Q1LXYxXzEteHhsLWVuY29kZXItZ2d1Zi90NS12MV8xLXh4bC1lbmNvZGVyLVEzX0tfTS5nZ3Vm",
-    "name": "city96/t5-v1_1-xxl-encoder-gguf/t5-v1_1-xxl-encoder-Q3_K_M.gguf",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "city96/t5-v1_1-xxl-encoder-gguf",
-    "filename": "t5-v1_1-xxl-encoder-Q3_K_M.gguf",
-    "preset": "Acer VisionArt"
-  },
-  {
-    "id": "Y2xpcDo6Y2l0eTk2L3Q1LXYxXzEteHhsLWVuY29kZXItZ2d1Zi90NS12MV8xLXh4bC1lbmNvZGVyLVE0X0tfTS5nZ3Vm",
-    "name": "city96/t5-v1_1-xxl-encoder-gguf/t5-v1_1-xxl-encoder-Q4_K_M.gguf",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "city96/t5-v1_1-xxl-encoder-gguf",
-    "filename": "t5-v1_1-xxl-encoder-Q4_K_M.gguf",
-    "preset": "LTX-Video"
-  },
-  {
-    "id": "Y2xpcDo6Y2l0eTk2L3VtdDUteHhsLWVuY29kZXItZ2d1Zi91bXQ1LXh4bC1lbmNvZGVyLVE0X0tfTS5nZ3Vm",
-    "name": "city96/umt5-xxl-encoder-gguf/umt5-xxl-encoder-Q4_K_M.gguf",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "city96/umt5-xxl-encoder-gguf",
-    "filename": "umt5-xxl-encoder-Q4_K_M.gguf",
-    "preset": "Wan2.1-VACE"
-  },
-  {
-    "id": "Y2xpcDo6Y29tZnlhbm9ueW1vdXMvZmx1eF90ZXh0X2VuY29kZXJzL2NsaXBfbC5zYWZldGVuc29ycw",
-    "name": "comfyanonymous/flux_text_encoders/clip_l.safetensors",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "comfyanonymous/flux_text_encoders",
-    "filename": "clip_l.safetensors",
-    "preset": "Acer VisionArt"
-  },
-  {
-    "id": "Y2xpcDo6Y29tZnlhbm9ueW1vdXMvZmx1eF90ZXh0X2VuY29kZXJzL3Q1eHhsX2ZwOF9lNG0zZm4uc2FmZXRlbnNvcnM",
-    "name": "comfyanonymous/flux_text_encoders/t5xxl_fp8_e4m3fn.safetensors",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "comfyanonymous/flux_text_encoders",
-    "filename": "t5xxl_fp8_e4m3fn.safetensors",
-    "preset": "LTX-Video"
-  },
-  {
-    "id": "Y2xpcDo6Y29tZnlhbm9ueW1vdXMvZmx1eF90ZXh0X2VuY29kZXJzL3Q1eHhsX2ZwOF9lNG0zZm5fc2NhbGVkLnNhZmV0ZW5zb3Jz",
-    "name": "comfyanonymous/flux_text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "comfyanonymous/flux_text_encoders",
-    "filename": "t5xxl_fp8_e4m3fn_scaled.safetensors",
-    "preset": "Edit By Prompt"
-  },
-  {
-    "id": "YmFja2dyb3VuZF9yZW1vdmFsOjpDb21meS1PcmcvQmlSZWZOZXQvYmFja2dyb3VuZF9yZW1vdmFsL2JpcmVmbmV0LnNhZmV0ZW5zb3Jz",
-    "name": "Comfy-Org/BiRefNet/background_removal/birefnet.safetensors",
-    "type": "background_removal",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/BiRefNet",
-    "filename": "background_removal/birefnet.safetensors",
-    "preset": "Pixel3D-Trellis"
-  },
-  {
-    "id": "dW5ldDo6Q29tZnktT3JnL0VSTklFLUltYWdlL2RpZmZ1c2lvbl9tb2RlbHMvZXJuaWUtaW1hZ2Uuc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/ERNIE-Image/diffusion_models/ernie-image.safetensors",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/ERNIE-Image",
-    "filename": "diffusion_models/ernie-image.safetensors",
-    "preset": "Pro 3 Image"
-  },
-  {
-    "id": "dW5ldDo6Q29tZnktT3JnL0VSTklFLUltYWdlL2RpZmZ1c2lvbl9tb2RlbHMvZXJuaWUtaW1hZ2UtdHVyYm8uc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/ERNIE-Image/diffusion_models/ernie-image-turbo.safetensors",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/ERNIE-Image",
-    "filename": "diffusion_models/ernie-image-turbo.safetensors",
-    "preset": "Pro 3 Image"
-  },
-  {
-    "id": "Y2xpcDo6Q29tZnktT3JnL0VSTklFLUltYWdlL3RleHRfZW5jb2RlcnMvbWluaXN0cmFsLTMtM2Iuc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/ERNIE-Image/text_encoders/ministral-3-3b.safetensors",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/ERNIE-Image",
-    "filename": "text_encoders/ministral-3-3b.safetensors",
-    "preset": "Pro 3 Image"
-  },
-  {
-    "id": "dmFlOjpDb21meS1PcmcvRVJOSUUtSW1hZ2UvdmFlL2ZsdXgyLXZhZS5zYWZldGVuc29ycw",
-    "name": "Comfy-Org/ERNIE-Image/vae/flux2-vae.safetensors",
-    "type": "vae",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/ERNIE-Image",
-    "filename": "vae/flux2-vae.safetensors",
-    "preset": "Pro 3 Image"
-  },
-  {
-    "id": "dW5ldDo6Q29tZnktT3JnL2ZsdXgxLWtvbnRleHQtZGV2X0NvbWZ5VUkvc3BsaXRfZmlsZXMvZGlmZnVzaW9uX21vZGVscy9mbHV4MS1kZXYta29udGV4dF9mcDhfc2NhbGVkLnNhZmV0ZW5zb3Jz",
-    "name": "Comfy-Org/flux1-kontext-dev_ComfyUI/split_files/diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/flux1-kontext-dev_ComfyUI",
-    "filename": "split_files/diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors",
-    "preset": "Edit By Prompt"
-  },
-  {
-    "id": "dmFlOjpDb21meS1PcmcvTHVtaW5hX0ltYWdlXzIuMF9SZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL3ZhZS9hZS5zYWZldGVuc29ycw",
-    "name": "Comfy-Org/Lumina_Image_2.0_Repackaged/split_files/vae/ae.safetensors",
-    "type": "vae",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Lumina_Image_2.0_Repackaged",
-    "filename": "split_files/vae/ae.safetensors",
-    "preset": "Acer VisionArt"
-  },
-  {
-    "id": "Z2VvbWV0cnlfZXN0aW1hdGlvbjo6Q29tZnktT3JnL01vR2UvZ2VvbWV0cnlfZXN0aW1hdGlvbi9tb2dlXzJfdml0bF9ub3JtYWxfZnAxNi5zYWZldGVuc29ycw",
-    "name": "Comfy-Org/MoGe/geometry_estimation/moge_2_vitl_normal_fp16.safetensors",
-    "type": "geometry_estimation",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/MoGe",
-    "filename": "geometry_estimation/moge_2_vitl_normal_fp16.safetensors",
-    "preset": "Pixel3D-Trellis"
-  },
-  {
-    "id": "Y2xpcF92aXNpb246OkNvbWZ5LU9yZy9QaXhhbDNEL2NsaXBfdmlzaW9uL2Rpbm9fdjNfTF9uYWZfZnAzMi5zYWZldGVuc29ycw",
-    "name": "Comfy-Org/Pixal3D/clip_vision/dino_v3_L_naf_fp32.safetensors",
-    "type": "clip_vision",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Pixal3D",
-    "filename": "clip_vision/dino_v3_L_naf_fp32.safetensors",
-    "preset": "Pixel3D-Trellis"
-  },
-  {
-    "id": "ZGlmZnVzaW9uX21vZGVsczo6Q29tZnktT3JnL1BpeGFsM0QvZGlmZnVzaW9uX21vZGVscy9waXhhbDNkX2ludDhfY29udnJvdC5zYWZldGVuc29ycw",
-    "name": "Comfy-Org/Pixal3D/diffusion_models/pixal3d_int8_convrot.safetensors",
-    "type": "diffusion_models",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Pixal3D",
-    "filename": "diffusion_models/pixal3d_int8_convrot.safetensors",
-    "preset": "Pixel3D-Trellis"
-  },
-  {
-    "id": "dmFlOjpDb21meS1PcmcvUGl4YWwzRC92YWUvdHJlbGxpc18yX3NoYXBlX3ZhZV9iZjE2LnNhZmV0ZW5zb3Jz",
-    "name": "Comfy-Org/Pixal3D/vae/trellis_2_shape_vae_bf16.safetensors",
-    "type": "vae",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Pixal3D",
-    "filename": "vae/trellis_2_shape_vae_bf16.safetensors",
-    "preset": "Pixel3D-Trellis"
-  },
-  {
-    "id": "dmFlOjpDb21meS1PcmcvUGl4YWwzRC92YWUvdHJlbGxpc18yX3RleHR1cmVfdmFlX2JmMTYuc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/Pixal3D/vae/trellis_2_texture_vae_bf16.safetensors",
-    "type": "vae",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Pixal3D",
-    "filename": "vae/trellis_2_texture_vae_bf16.safetensors",
-    "preset": "Pixel3D-Trellis"
-  },
-  {
-    "id": "dXBzY2FsZTo6Q29tZnktT3JnL1JlYWwtRVNSR0FOX3JlcGFja2FnZWQvUmVhbEVTUkdBTl94NHBsdXMuc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/Real-ESRGAN_repackaged/RealESRGAN_x4plus.safetensors",
-    "type": "upscale",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Real-ESRGAN_repackaged",
-    "filename": "RealESRGAN_x4plus.safetensors",
-    "preset": "Upscale"
-  },
-  {
-    "id": "ZGlmZnVzaW9uX21vZGVsczo6Q29tZnktT3JnL1RSRUxMSVMuMi9kaWZmdXNpb25fbW9kZWxzL3RyZWxsaXNfMl9pbnQ4X2NvbnZyb3Quc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/TRELLIS.2/diffusion_models/trellis_2_int8_convrot.safetensors",
-    "type": "diffusion_models",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/TRELLIS.2",
-    "filename": "diffusion_models/trellis_2_int8_convrot.safetensors",
-    "preset": "Pixel3D-Trellis"
-  },
-  {
-    "id": "Y2xpcDo6Q29tZnktT3JnL3ZhZS10ZXh0LWVuY29yZGVyLWZvci1mbHV4LWtsZWluLTRiL3NwbGl0X2ZpbGVzL3RleHRfZW5jb2RlcnMvcXdlbl8zXzRiX2ZwNF9mbHV4Mi5zYWZldGVuc29ycw",
-    "name": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/vae-text-encorder-for-flux-klein-4b",
-    "filename": "split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors",
-    "preset": "Pro Image"
-  },
-  {
-    "id": "dmFlOjpDb21meS1PcmcvdmFlLXRleHQtZW5jb3JkZXItZm9yLWZsdXgta2xlaW4tNGIvc3BsaXRfZmlsZXMvdmFlL2ZsdXgyLXZhZS5zYWZldGVuc29ycw",
-    "name": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/vae/flux2-vae.safetensors",
-    "type": "vae",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/vae-text-encorder-for-flux-klein-4b",
-    "filename": "split_files/vae/flux2-vae.safetensors",
-    "preset": "Pro Image"
-  },
-  {
-    "id": "Y2xpcDo6Q29tZnktT3JnL1dhbl8yLjFfQ29tZnlVSV9yZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL3RleHRfZW5jb2RlcnMvdW10NV94eGxfZnA4X2U0bTNmbl9zY2FsZWQuc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/Wan_2.1_ComfyUI_repackaged/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
-    "filename": "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
-    "preset": "Wan2.2-14B-i2v"
-  },
-  {
-    "id": "dmFlOjpDb21meS1PcmcvV2FuXzIuMV9Db21meVVJX3JlcGFja2FnZWQvc3BsaXRfZmlsZXMvdmFlL3dhbl8yLjFfdmFlLnNhZmV0ZW5zb3Jz",
-    "name": "Comfy-Org/Wan_2.1_ComfyUI_repackaged/split_files/vae/wan_2.1_vae.safetensors",
-    "type": "vae",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
-    "filename": "split_files/vae/wan_2.1_vae.safetensors",
-    "preset": "Wan2.1-VACE"
-  },
-  {
-    "id": "dW5ldDo6Q29tZnktT3JnL1dhbl8yLjJfQ29tZnlVSV9SZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL2RpZmZ1c2lvbl9tb2RlbHMvd2FuMi4yX2kydl9oaWdoX25vaXNlXzE0Ql9mcDhfc2NhbGVkLnNhZmV0ZW5zb3Jz",
-    "name": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
-    "filename": "split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
-    "preset": "Wan2.2-14B-i2v"
-  },
-  {
-    "id": "dW5ldDo6Q29tZnktT3JnL1dhbl8yLjJfQ29tZnlVSV9SZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL2RpZmZ1c2lvbl9tb2RlbHMvd2FuMi4yX2kydl9sb3dfbm9pc2VfMTRCX2ZwOF9zY2FsZWQuc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
-    "filename": "split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
-    "preset": "Wan2.2-14B-i2v"
-  },
-  {
-    "id": "bG9yYTo6Q29tZnktT3JnL1dhbl8yLjJfQ29tZnlVSV9SZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL2xvcmFzL3dhbjIuMl9pMnZfbGlnaHR4MnZfNHN0ZXBzX2xvcmFfdjFfaGlnaF9ub2lzZS5zYWZldGVuc29ycw",
-    "name": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
-    "type": "lora",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
-    "filename": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
-    "preset": "Wan2.2-14B-i2v"
-  },
-  {
-    "id": "bG9yYTo6Q29tZnktT3JnL1dhbl8yLjJfQ29tZnlVSV9SZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL2xvcmFzL3dhbjIuMl9pMnZfbGlnaHR4MnZfNHN0ZXBzX2xvcmFfdjFfbG93X25vaXNlLnNhZmV0ZW5zb3Jz",
-    "name": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
-    "type": "lora",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
-    "filename": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
-    "preset": "Wan2.2-14B-i2v"
-  },
-  {
-    "id": "dmFlOjpDb21meS1PcmcvV2FuXzIuMl9Db21meVVJX1JlcGFja2FnZWQvc3BsaXRfZmlsZXMvdmFlL3dhbl8yLjFfdmFlLnNhZmV0ZW5zb3Jz",
-    "name": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/vae/wan_2.1_vae.safetensors",
-    "type": "vae",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
-    "filename": "split_files/vae/wan_2.1_vae.safetensors",
-    "preset": "Wan2.2-14B-i2v"
-  },
-  {
-    "id": "dW5ldDo6Q29tZnktT3JnL3pfaW1hZ2VfdHVyYm8vc3BsaXRfZmlsZXMvZGlmZnVzaW9uX21vZGVscy96X2ltYWdlX3R1cmJvX2JmMTYuc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/z_image_turbo/split_files/diffusion_models/z_image_turbo_bf16.safetensors",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/z_image_turbo",
-    "filename": "split_files/diffusion_models/z_image_turbo_bf16.safetensors",
-    "preset": "Control Face"
-  },
-  {
-    "id": "Y2xpcDo6Q29tZnktT3JnL3pfaW1hZ2VfdHVyYm8vc3BsaXRfZmlsZXMvdGV4dF9lbmNvZGVycy9xd2VuXzNfNGIuc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/z_image_turbo/split_files/text_encoders/qwen_3_4b.safetensors",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/z_image_turbo",
-    "filename": "split_files/text_encoders/qwen_3_4b.safetensors",
-    "preset": "Control Face"
-  },
-  {
-    "id": "dmFlOjpDb21meS1Pcmcvel9pbWFnZV90dXJiby9zcGxpdF9maWxlcy92YWUvYWUuc2FmZXRlbnNvcnM",
-    "name": "Comfy-Org/z_image_turbo/split_files/vae/ae.safetensors",
-    "type": "vae",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/z_image_turbo",
-    "filename": "split_files/vae/ae.safetensors",
-    "preset": "Control Face"
-  },
-  {
-    "id": "ZmFjZXJlc3RvcmU6OmdtazEyMy9HRlBHQU4vR0ZQR0FOdjEuNC5wdGg",
-    "name": "gmk123/GFPGAN/GFPGANv1.4.pth",
-    "type": "facerestore",
-    "backend": "comfyui",
-    "repoId": "gmk123/GFPGAN",
-    "filename": "GFPGANv1.4.pth",
-    "preset": "Change Face"
-  },
-  {
-    "id": "bG9yYTo6S2lqYWkvV2FuVmlkZW9fY29tZnkvV2FuMjFfQ2F1c1ZpZF8xNEJfVDJWX2xvcmFfcmFuazMyLnNhZmV0ZW5zb3Jz",
-    "name": "Kijai/WanVideo_comfy/Wan21_CausVid_14B_T2V_lora_rank32.safetensors",
-    "type": "lora",
-    "backend": "comfyui",
-    "repoId": "Kijai/WanVideo_comfy",
-    "filename": "Wan21_CausVid_14B_T2V_lora_rank32.safetensors",
-    "preset": "Wan2.1-VACE"
-  },
-  {
-    "id": "bG9yYTo6bGF0ZW50LWNvbnNpc3RlbmN5L2xjbS1sb3JhLXNkdjEtNS9weXRvcmNoX2xvcmFfd2VpZ2h0cy5zYWZldGVuc29ycw",
-    "name": "latent-consistency/lcm-lora-sdv1-5/pytorch_lora_weights.safetensors",
-    "type": "lora",
-    "backend": "comfyui",
-    "repoId": "latent-consistency/lcm-lora-sdv1-5",
-    "filename": "pytorch_lora_weights.safetensors",
-    "preset": "Draft Image"
-  },
-  {
-    "id": "bG9yYTo6bGF0ZW50LWNvbnNpc3RlbmN5L2xjbS1sb3JhLXNkeGwvcHl0b3JjaF9sb3JhX3dlaWdodHMuc2FmZXRlbnNvcnM",
-    "name": "latent-consistency/lcm-lora-sdxl/pytorch_lora_weights.safetensors",
-    "type": "lora",
-    "backend": "comfyui",
-    "repoId": "latent-consistency/lcm-lora-sdxl",
-    "filename": "pytorch_lora_weights.safetensors",
-    "preset": "Control Face"
-  },
-  {
-    "id": "Y2hlY2twb2ludHM6OkxpZ2h0cmlja3MvTFRYLVZpZGVvL2x0eHYtMmItMC45LjgtZGlzdGlsbGVkLWZwOC5zYWZldGVuc29ycw",
-    "name": "Lightricks/LTX-Video/ltxv-2b-0.9.8-distilled-fp8.safetensors",
+    "id": "Y2hlY2twb2ludHM6OnRlbmNlbnQvSHVueXVhbjNELTJtaW5pL2h1bnl1YW4zZC1kaXQtdjItbWluaS10dXJiby9tb2RlbC5mcDE2LnNhZmV0ZW5zb3Jz",
+    "name": "tencent/Hunyuan3D-2mini/hunyuan3d-dit-v2-mini-turbo/model.fp16.safetensors",
     "type": "checkpoints",
     "backend": "comfyui",
-    "repoId": "Lightricks/LTX-Video",
-    "filename": "ltxv-2b-0.9.8-distilled-fp8.safetensors",
-    "preset": "LTX-Video"
-  },
-  {
-    "id": "aW5wYWludDo6bGxseWFzdmllbC9mb29vY3VzX2lucGFpbnQvZm9vb2N1c19pbnBhaW50X2hlYWQucHRo",
-    "name": "lllyasviel/fooocus_inpaint/fooocus_inpaint_head.pth",
-    "type": "inpaint",
-    "backend": "comfyui",
-    "repoId": "lllyasviel/fooocus_inpaint",
-    "filename": "fooocus_inpaint_head.pth",
-    "preset": "Inpaint"
-  },
-  {
-    "id": "aW5wYWludDo6bGxseWFzdmllbC9mb29vY3VzX2lucGFpbnQvaW5wYWludF92MjYuZm9vb2N1cy5wYXRjaA",
-    "name": "lllyasviel/fooocus_inpaint/inpaint_v26.fooocus.patch",
-    "type": "inpaint",
-    "backend": "comfyui",
-    "repoId": "lllyasviel/fooocus_inpaint",
-    "filename": "inpaint_v26.fooocus.patch",
-    "preset": "Inpaint"
-  },
-  {
-    "id": "Y2xpcDo6THlrb24vZHJlYW1zaGFwZXItOC1pbnBhaW50aW5nL3RleHRfZW5jb2Rlci9tb2RlbC5zYWZldGVuc29ycw",
-    "name": "Lykon/dreamshaper-8-inpainting/text_encoder/model.safetensors",
-    "type": "clip",
-    "backend": "comfyui",
-    "repoId": "Lykon/dreamshaper-8-inpainting",
-    "filename": "text_encoder/model.safetensors",
-    "preset": "Inpaint"
-  },
-  {
-    "id": "dW5ldDo6THlrb24vZHJlYW1zaGFwZXItOC1pbnBhaW50aW5nL3VuZXQvZGlmZnVzaW9uX3B5dG9yY2hfbW9kZWwuc2FmZXRlbnNvcnM",
-    "name": "Lykon/dreamshaper-8-inpainting/unet/diffusion_pytorch_model.safetensors",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "Lykon/dreamshaper-8-inpainting",
-    "filename": "unet/diffusion_pytorch_model.safetensors",
-    "preset": "Inpaint"
-  },
-  {
-    "id": "dmFlOjpMeWtvbi9kcmVhbXNoYXBlci04LWlucGFpbnRpbmcvdmFlL2RpZmZ1c2lvbl9weXRvcmNoX21vZGVsLnNhZmV0ZW5zb3Jz",
-    "name": "Lykon/dreamshaper-8-inpainting/vae/diffusion_pytorch_model.safetensors",
-    "type": "vae",
-    "backend": "comfyui",
-    "repoId": "Lykon/dreamshaper-8-inpainting",
-    "filename": "vae/diffusion_pytorch_model.safetensors",
-    "preset": "Inpaint"
-  },
-  {
-    "id": "Y2hlY2twb2ludHM6Okx5a29uL0RyZWFtU2hhcGVyL0RyZWFtU2hhcGVyXzhfcHJ1bmVkLnNhZmV0ZW5zb3Jz",
-    "name": "Lykon/DreamShaper/DreamShaper_8_pruned.safetensors",
-    "type": "checkpoints",
-    "backend": "comfyui",
-    "repoId": "Lykon/DreamShaper",
-    "filename": "DreamShaper_8_pruned.safetensors",
-    "preset": "Manual"
-  },
-  {
-    "id": "b3BlbnZpbm8taW1hZ2U6Ok9wZW5WSU5PL2RyZWFtc2hhcGVyLTgtaW5wYWludGluZy1pbnQ4LW92",
-    "name": "OpenVINO/dreamshaper-8-inpainting-int8-ov",
-    "type": "openvino-image",
-    "backend": "comfyui",
-    "repoId": "OpenVINO/dreamshaper-8-inpainting-int8-ov",
-    "filename": "",
-    "preset": "Inpaint"
-  },
-  {
-    "id": "b3BlbnZpbm8taW1hZ2U6Ok9wZW5WSU5PL0p1Z2dlcm5hdXQtWEwtdjktaW50OC1vdg",
-    "name": "OpenVINO/Juggernaut-XL-v9-int8-ov",
-    "type": "openvino-image",
-    "backend": "comfyui",
-    "repoId": "OpenVINO/Juggernaut-XL-v9-int8-ov",
-    "filename": "",
-    "preset": "Inpaint"
-  },
-  {
-    "id": "b3BlbnZpbm8taW1hZ2U6Ok9wZW5WSU5PL0xDTV9EcmVhbXNoYXBlcl92Ny1pbnQ4LW92",
-    "name": "OpenVINO/LCM_Dreamshaper_v7-int8-ov",
-    "type": "openvino-image",
-    "backend": "comfyui",
-    "repoId": "OpenVINO/LCM_Dreamshaper_v7-int8-ov",
-    "filename": "",
-    "preset": "Draft Image"
-  },
-  {
-    "id": "dW5ldDo6UXVhbnRTdGFjay9XYW4yLjFfMTRCX1ZBQ0UtR0dVRi9XYW4yLjFfMTRCX1ZBQ0UtUThfMC5nZ3Vm",
-    "name": "QuantStack/Wan2.1_14B_VACE-GGUF/Wan2.1_14B_VACE-Q8_0.gguf",
-    "type": "unet",
-    "backend": "comfyui",
-    "repoId": "QuantStack/Wan2.1_14B_VACE-GGUF",
-    "filename": "Wan2.1_14B_VACE-Q8_0.gguf",
-    "preset": "Wan2.1-VACE"
-  },
-  {
-    "id": "Y2hlY2twb2ludHM6OlJ1bkRpZmZ1c2lvbi9KdWdnZXJuYXV0LVhMLXY5L0p1Z2dlcm5hdXQtWExfdjlfUnVuRGlmZnVzaW9uUGhvdG9fdjIuc2FmZXRlbnNvcnM",
-    "name": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
-    "type": "checkpoints",
-    "backend": "comfyui",
-    "repoId": "RunDiffusion/Juggernaut-XL-v9",
-    "filename": "Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
-    "preset": "Control Face"
-  },
-  {
-    "id": "Y2hlY2twb2ludDo6UnVuRGlmZnVzaW9uL0p1Z2dlcm5hdXQtWEwtdjkvSnVnZ2VybmF1dC1YTF92OV9SdW5EaWZmdXNpb25QaG90b192Mi5zYWZldGVuc29ycw",
-    "name": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
-    "type": "checkpoint",
-    "backend": "comfyui",
-    "repoId": "RunDiffusion/Juggernaut-XL-v9",
-    "filename": "Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
-    "preset": "Inpaint"
-  },
-  {
-    "id": "Y29udHJvbE5ldDo6c3RhYmlsaXR5YWkvY29udHJvbC1sb3JhL2NvbnRyb2wtTG9SQXMtcmFuazEyOC9jb250cm9sLWxvcmEtY2FubnktcmFuazEyOC5zYWZldGVuc29ycw",
-    "name": "stabilityai/control-lora/control-LoRAs-rank128/control-lora-canny-rank128.safetensors",
-    "type": "controlNet",
-    "backend": "comfyui",
-    "repoId": "stabilityai/control-lora",
-    "filename": "control-LoRAs-rank128/control-lora-canny-rank128.safetensors",
-    "preset": "Sketch to Photo"
+    "repoId": "tencent/Hunyuan3D-2mini",
+    "filename": "hunyuan3d-dit-v2-mini-turbo/model.fp16.safetensors",
+    "preset": "Image To 3D Model",
+    "gb": 3.82
   },
   {
     "id": "Y2hlY2twb2ludHM6OnRlbmNlbnQvSHVueXVhbjNELTIvaHVueXVhbjNkLWRpdC12Mi0wL21vZGVsLmZwMTYuc2FmZXRlbnNvcnM",
@@ -528,25 +16,338 @@
     "backend": "comfyui",
     "repoId": "tencent/Hunyuan3D-2",
     "filename": "hunyuan3d-dit-v2-0/model.fp16.safetensors",
-    "preset": "Image To 3D Model"
+    "preset": "Image To 3D Model",
+    "gb": 4.93
   },
   {
-    "id": "Y2hlY2twb2ludHM6OnRlbmNlbnQvSHVueXVhbjNELTJtaW5pL2h1bnl1YW4zZC1kaXQtdjItbWluaS10dXJiby9tb2RlbC5mcDE2LnNhZmV0ZW5zb3Jz",
-    "name": "tencent/Hunyuan3D-2mini/hunyuan3d-dit-v2-mini-turbo/model.fp16.safetensors",
-    "type": "checkpoints",
+    "id": "dW5ldDo6Y2l0eTk2L0ZMVVguMS1zY2huZWxsLWdndWYvZmx1eDEtc2NobmVsbC1RNF9LX1MuZ2d1Zg",
+    "name": "city96/FLUX.1-schnell-gguf/flux1-schnell-Q4_K_S.gguf",
+    "type": "unet",
     "backend": "comfyui",
-    "repoId": "tencent/Hunyuan3D-2mini",
-    "filename": "hunyuan3d-dit-v2-mini-turbo/model.fp16.safetensors",
-    "preset": "Image To 3D Model"
+    "repoId": "city96/FLUX.1-schnell-gguf",
+    "filename": "flux1-schnell-Q4_K_S.gguf",
+    "preset": "Acer VisionArt",
+    "gb": 6.78
   },
   {
-    "id": "Y2xpcDo6dW5zbG90aC9nZW1tYS0zLTEyYi1pdC1HR1VGL2dlbW1hLTMtMTJiLWl0LVEzX0tfTS5nZ3Vm",
-    "name": "unsloth/gemma-3-12b-it-GGUF/gemma-3-12b-it-Q3_K_M.gguf",
+    "id": "Y2xpcDo6Y2l0eTk2L3Q1LXYxXzEteHhsLWVuY29kZXItZ2d1Zi90NS12MV8xLXh4bC1lbmNvZGVyLVEzX0tfTS5nZ3Vm",
+    "name": "city96/t5-v1_1-xxl-encoder-gguf/t5-v1_1-xxl-encoder-Q3_K_M.gguf",
     "type": "clip",
     "backend": "comfyui",
-    "repoId": "unsloth/gemma-3-12b-it-GGUF",
-    "filename": "gemma-3-12b-it-Q3_K_M.gguf",
-    "preset": "LTX-2.3-i2v"
+    "repoId": "city96/t5-v1_1-xxl-encoder-gguf",
+    "filename": "t5-v1_1-xxl-encoder-Q3_K_M.gguf",
+    "preset": "Acer VisionArt",
+    "gb": 2.3
+  },
+  {
+    "id": "Y2xpcDo6Y29tZnlhbm9ueW1vdXMvZmx1eF90ZXh0X2VuY29kZXJzL2NsaXBfbC5zYWZldGVuc29ycw",
+    "name": "comfyanonymous/flux_text_encoders/clip_l.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "comfyanonymous/flux_text_encoders",
+    "filename": "clip_l.safetensors",
+    "preset": "Acer VisionArt",
+    "gb": 0.25
+  },
+  {
+    "id": "dmFlOjpDb21meS1PcmcvTHVtaW5hX0ltYWdlXzIuMF9SZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL3ZhZS9hZS5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/Lumina_Image_2.0_Repackaged/split_files/vae/ae.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Lumina_Image_2.0_Repackaged",
+    "filename": "split_files/vae/ae.safetensors",
+    "preset": "Acer VisionArt",
+    "gb": 0.34
+  },
+  {
+    "id": "ZmFjZXN3YXA6OkFpdHJlcHJlbmV1ci9pbnNpZ2h0ZmFjZS9pbnN3YXBwZXJfMTI4Lm9ubng",
+    "name": "Aitrepreneur/insightface/inswapper_128.onnx",
+    "type": "faceswap",
+    "backend": "comfyui",
+    "repoId": "Aitrepreneur/insightface",
+    "filename": "inswapper_128.onnx",
+    "preset": "Change Face",
+    "gb": 0.55
+  },
+  {
+    "id": "ZmFjZXJlc3RvcmU6OmdtazEyMy9HRlBHQU4vR0ZQR0FOdjEuNC5wdGg",
+    "name": "gmk123/GFPGAN/GFPGANv1.4.pth",
+    "type": "facerestore",
+    "backend": "comfyui",
+    "repoId": "gmk123/GFPGAN",
+    "filename": "GFPGANv1.4.pth",
+    "preset": "Change Face",
+    "gb": 0.35
+  },
+  {
+    "id": "bnNmd2RldGVjdG9yOjpBZGFtQ29kZC92aXQtYmFzZS1uc2Z3LWRldGVjdG9yL2NvbmZpZy5qc29u",
+    "name": "AdamCodd/vit-base-nsfw-detector/config.json",
+    "type": "nsfwdetector",
+    "backend": "comfyui",
+    "repoId": "AdamCodd/vit-base-nsfw-detector",
+    "filename": "config.json",
+    "preset": "Change Face",
+    "gb": 0.0
+  },
+  {
+    "id": "bnNmd2RldGVjdG9yOjpBZGFtQ29kZC92aXQtYmFzZS1uc2Z3LWRldGVjdG9yL21vZGVsLnNhZmV0ZW5zb3Jz",
+    "name": "AdamCodd/vit-base-nsfw-detector/model.safetensors",
+    "type": "nsfwdetector",
+    "backend": "comfyui",
+    "repoId": "AdamCodd/vit-base-nsfw-detector",
+    "filename": "model.safetensors",
+    "preset": "Change Face",
+    "gb": 0.34
+  },
+  {
+    "id": "bnNmd2RldGVjdG9yOjpBZGFtQ29kZC92aXQtYmFzZS1uc2Z3LWRldGVjdG9yL3ByZXByb2Nlc3Nvcl9jb25maWcuanNvbg",
+    "name": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json",
+    "type": "nsfwdetector",
+    "backend": "comfyui",
+    "repoId": "AdamCodd/vit-base-nsfw-detector",
+    "filename": "preprocessor_config.json",
+    "preset": "Change Face",
+    "gb": 0.0
+  },
+  {
+    "id": "dW5ldDo6Q29tZnktT3JnL0VSTklFLUltYWdlL2RpZmZ1c2lvbl9tb2RlbHMvZXJuaWUtaW1hZ2UtdHVyYm8uc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/ERNIE-Image/diffusion_models/ernie-image-turbo.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/ERNIE-Image",
+    "filename": "diffusion_models/ernie-image-turbo.safetensors",
+    "preset": "Pro 3 Image",
+    "gb": 16.07
+  },
+  {
+    "id": "Y2xpcDo6Q29tZnktT3JnL0VSTklFLUltYWdlL3RleHRfZW5jb2RlcnMvbWluaXN0cmFsLTMtM2Iuc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/ERNIE-Image/text_encoders/ministral-3-3b.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/ERNIE-Image",
+    "filename": "text_encoders/ministral-3-3b.safetensors",
+    "preset": "Pro 3 Image",
+    "gb": 7.72
+  },
+  {
+    "id": "dmFlOjpDb21meS1PcmcvRVJOSUUtSW1hZ2UvdmFlL2ZsdXgyLXZhZS5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/ERNIE-Image/vae/flux2-vae.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/ERNIE-Image",
+    "filename": "vae/flux2-vae.safetensors",
+    "preset": "Pro 3 Image",
+    "gb": 0.34
+  },
+  {
+    "id": "dW5ldDo6Q29tZnktT3JnL0VSTklFLUltYWdlL2RpZmZ1c2lvbl9tb2RlbHMvZXJuaWUtaW1hZ2Uuc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/ERNIE-Image/diffusion_models/ernie-image.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/ERNIE-Image",
+    "filename": "diffusion_models/ernie-image.safetensors",
+    "preset": "Pro 3 Image",
+    "gb": 16.07
+  },
+  {
+    "id": "Y2hlY2twb2ludHM6OlJ1bkRpZmZ1c2lvbi9KdWdnZXJuYXV0LVhMLXY5L0p1Z2dlcm5hdXQtWExfdjlfUnVuRGlmZnVzaW9uUGhvdG9fdjIuc2FmZXRlbnNvcnM",
+    "name": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
+    "type": "checkpoints",
+    "backend": "comfyui",
+    "repoId": "RunDiffusion/Juggernaut-XL-v9",
+    "filename": "Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
+    "preset": "Control Face",
+    "gb": 7.11
+  },
+  {
+    "id": "bG9yYTo6bGF0ZW50LWNvbnNpc3RlbmN5L2xjbS1sb3JhLXNkeGwvcHl0b3JjaF9sb3JhX3dlaWdodHMuc2FmZXRlbnNvcnM",
+    "name": "latent-consistency/lcm-lora-sdxl/pytorch_lora_weights.safetensors",
+    "type": "lora",
+    "backend": "comfyui",
+    "repoId": "latent-consistency/lcm-lora-sdxl",
+    "filename": "pytorch_lora_weights.safetensors",
+    "preset": "Control Face",
+    "gb": 0.39
+  },
+  {
+    "id": "dW5ldDo6Q29tZnktT3JnL3pfaW1hZ2VfdHVyYm8vc3BsaXRfZmlsZXMvZGlmZnVzaW9uX21vZGVscy96X2ltYWdlX3R1cmJvX2JmMTYuc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/z_image_turbo/split_files/diffusion_models/z_image_turbo_bf16.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/z_image_turbo",
+    "filename": "split_files/diffusion_models/z_image_turbo_bf16.safetensors",
+    "preset": "Control Face",
+    "gb": 12.31
+  },
+  {
+    "id": "Y2xpcDo6Q29tZnktT3JnL3pfaW1hZ2VfdHVyYm8vc3BsaXRfZmlsZXMvdGV4dF9lbmNvZGVycy9xd2VuXzNfNGIuc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/z_image_turbo/split_files/text_encoders/qwen_3_4b.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/z_image_turbo",
+    "filename": "split_files/text_encoders/qwen_3_4b.safetensors",
+    "preset": "Control Face",
+    "gb": 8.04
+  },
+  {
+    "id": "dmFlOjpDb21meS1Pcmcvel9pbWFnZV90dXJiby9zcGxpdF9maWxlcy92YWUvYWUuc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/z_image_turbo/split_files/vae/ae.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/z_image_turbo",
+    "filename": "split_files/vae/ae.safetensors",
+    "preset": "Control Face",
+    "gb": 0.34
+  },
+  {
+    "id": "dW5ldDo6Q29tZnktT3JnL2ZsdXgxLWtvbnRleHQtZGV2X0NvbWZ5VUkvc3BsaXRfZmlsZXMvZGlmZnVzaW9uX21vZGVscy9mbHV4MS1kZXYta29udGV4dF9mcDhfc2NhbGVkLnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/flux1-kontext-dev_ComfyUI/split_files/diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/flux1-kontext-dev_ComfyUI",
+    "filename": "split_files/diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors",
+    "preset": "Edit By Prompt",
+    "gb": 11.9
+  },
+  {
+    "id": "bG9yYTo6YWxpbWFtYS1jcmVhdGl2ZS9GTFVYLjEtVHVyYm8tQWxwaGEvZGlmZnVzaW9uX3B5dG9yY2hfbW9kZWwuc2FmZXRlbnNvcnM",
+    "name": "alimama-creative/FLUX.1-Turbo-Alpha/diffusion_pytorch_model.safetensors",
+    "type": "lora",
+    "backend": "comfyui",
+    "repoId": "alimama-creative/FLUX.1-Turbo-Alpha",
+    "filename": "diffusion_pytorch_model.safetensors",
+    "preset": "Edit By Prompt",
+    "gb": 0.69
+  },
+  {
+    "id": "Y2xpcDo6Y29tZnlhbm9ueW1vdXMvZmx1eF90ZXh0X2VuY29kZXJzL3Q1eHhsX2ZwOF9lNG0zZm5fc2NhbGVkLnNhZmV0ZW5zb3Jz",
+    "name": "comfyanonymous/flux_text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "comfyanonymous/flux_text_encoders",
+    "filename": "t5xxl_fp8_e4m3fn_scaled.safetensors",
+    "preset": "Edit By Prompt",
+    "gb": 5.16
+  },
+  {
+    "id": "dW5ldDo6YmxhY2stZm9yZXN0LWxhYnMvRkxVWC4yLWtsZWluLTRiLWZwOC9mbHV4LTIta2xlaW4tNGItZnA4LnNhZmV0ZW5zb3Jz",
+    "name": "black-forest-labs/FLUX.2-klein-4b-fp8/flux-2-klein-4b-fp8.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "black-forest-labs/FLUX.2-klein-4b-fp8",
+    "filename": "flux-2-klein-4b-fp8.safetensors",
+    "preset": "Pro Image",
+    "gb": 4.07
+  },
+  {
+    "id": "Y2xpcDo6Q29tZnktT3JnL3ZhZS10ZXh0LWVuY29yZGVyLWZvci1mbHV4LWtsZWluLTRiL3NwbGl0X2ZpbGVzL3RleHRfZW5jb2RlcnMvcXdlbl8zXzRiX2ZwNF9mbHV4Mi5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/vae-text-encorder-for-flux-klein-4b",
+    "filename": "split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors",
+    "preset": "Pro Image",
+    "gb": 3.85
+  },
+  {
+    "id": "dmFlOjpDb21meS1PcmcvdmFlLXRleHQtZW5jb3JkZXItZm9yLWZsdXgta2xlaW4tNGIvc3BsaXRfZmlsZXMvdmFlL2ZsdXgyLXZhZS5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/vae/flux2-vae.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/vae-text-encorder-for-flux-klein-4b",
+    "filename": "split_files/vae/flux2-vae.safetensors",
+    "preset": "Pro Image",
+    "gb": 0.34
+  },
+  {
+    "id": "dW5ldDo6YmxhY2stZm9yZXN0LWxhYnMvRkxVWC4yLWtsZWluLTRiL2ZsdXgtMi1rbGVpbi00Yi5zYWZldGVuc29ycw",
+    "name": "black-forest-labs/FLUX.2-klein-4b/flux-2-klein-4b.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "black-forest-labs/FLUX.2-klein-4b",
+    "filename": "flux-2-klein-4b.safetensors",
+    "preset": "Edit by Prompt 2",
+    "gb": 7.75
+  },
+  {
+    "id": "dW5ldDo6THlrb24vZHJlYW1zaGFwZXItOC1pbnBhaW50aW5nL3VuZXQvZGlmZnVzaW9uX3B5dG9yY2hfbW9kZWwuc2FmZXRlbnNvcnM",
+    "name": "Lykon/dreamshaper-8-inpainting/unet/diffusion_pytorch_model.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Lykon/dreamshaper-8-inpainting",
+    "filename": "unet/diffusion_pytorch_model.safetensors",
+    "preset": "Inpaint",
+    "gb": 3.44
+  },
+  {
+    "id": "Y2xpcDo6THlrb24vZHJlYW1zaGFwZXItOC1pbnBhaW50aW5nL3RleHRfZW5jb2Rlci9tb2RlbC5zYWZldGVuc29ycw",
+    "name": "Lykon/dreamshaper-8-inpainting/text_encoder/model.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "Lykon/dreamshaper-8-inpainting",
+    "filename": "text_encoder/model.safetensors",
+    "preset": "Inpaint",
+    "gb": 0.49
+  },
+  {
+    "id": "dmFlOjpMeWtvbi9kcmVhbXNoYXBlci04LWlucGFpbnRpbmcvdmFlL2RpZmZ1c2lvbl9weXRvcmNoX21vZGVsLnNhZmV0ZW5zb3Jz",
+    "name": "Lykon/dreamshaper-8-inpainting/vae/diffusion_pytorch_model.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Lykon/dreamshaper-8-inpainting",
+    "filename": "vae/diffusion_pytorch_model.safetensors",
+    "preset": "Inpaint",
+    "gb": 0.33
+  },
+  {
+    "id": "Y2hlY2twb2ludDo6UnVuRGlmZnVzaW9uL0p1Z2dlcm5hdXQtWEwtdjkvSnVnZ2VybmF1dC1YTF92OV9SdW5EaWZmdXNpb25QaG90b192Mi5zYWZldGVuc29ycw",
+    "name": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
+    "type": "checkpoint",
+    "backend": "comfyui",
+    "repoId": "RunDiffusion/Juggernaut-XL-v9",
+    "filename": "Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
+    "preset": "Inpaint",
+    "gb": 7.11
+  },
+  {
+    "id": "aW5wYWludDo6bGxseWFzdmllbC9mb29vY3VzX2lucGFpbnQvZm9vb2N1c19pbnBhaW50X2hlYWQucHRo",
+    "name": "lllyasviel/fooocus_inpaint/fooocus_inpaint_head.pth",
+    "type": "inpaint",
+    "backend": "comfyui",
+    "repoId": "lllyasviel/fooocus_inpaint",
+    "filename": "fooocus_inpaint_head.pth",
+    "preset": "Inpaint",
+    "gb": 0.0
+  },
+  {
+    "id": "aW5wYWludDo6bGxseWFzdmllbC9mb29vY3VzX2lucGFpbnQvaW5wYWludF92MjYuZm9vb2N1cy5wYXRjaA",
+    "name": "lllyasviel/fooocus_inpaint/inpaint_v26.fooocus.patch",
+    "type": "inpaint",
+    "backend": "comfyui",
+    "repoId": "lllyasviel/fooocus_inpaint",
+    "filename": "inpaint_v26.fooocus.patch",
+    "preset": "Inpaint",
+    "gb": 1.32
+  },
+  {
+    "id": "b3BlbnZpbm8taW1hZ2U6Ok9wZW5WSU5PL2RyZWFtc2hhcGVyLTgtaW5wYWludGluZy1pbnQ4LW92",
+    "name": "OpenVINO/dreamshaper-8-inpainting-int8-ov",
+    "type": "openvino-image",
+    "backend": "comfyui",
+    "repoId": "OpenVINO/dreamshaper-8-inpainting-int8-ov",
+    "filename": "",
+    "preset": "Inpaint",
+    "gb": 0.0
+  },
+  {
+    "id": "b3BlbnZpbm8taW1hZ2U6Ok9wZW5WSU5PL0p1Z2dlcm5hdXQtWEwtdjktaW50OC1vdg",
+    "name": "OpenVINO/Juggernaut-XL-v9-int8-ov",
+    "type": "openvino-image",
+    "backend": "comfyui",
+    "repoId": "OpenVINO/Juggernaut-XL-v9-int8-ov",
+    "filename": "",
+    "preset": "Inpaint",
+    "gb": 0.0
   },
   {
     "id": "dW5ldDo6dW5zbG90aC9MVFgtMi4zLUdHVUYvZGlzdGlsbGVkLTEuMS9sdHgtMi4zLTIyYi1kaXN0aWxsZWQtMS4xLVE0X0tfUy5nZ3Vm",
@@ -555,7 +356,18 @@
     "backend": "comfyui",
     "repoId": "unsloth/LTX-2.3-GGUF",
     "filename": "distilled-1.1/ltx-2.3-22b-distilled-1.1-Q4_K_S.gguf",
-    "preset": "LTX-2.3-i2v"
+    "preset": "LTX-2.3-i2v",
+    "gb": 12.96
+  },
+  {
+    "id": "Y2xpcDo6dW5zbG90aC9nZW1tYS0zLTEyYi1pdC1HR1VGL2dlbW1hLTMtMTJiLWl0LVEzX0tfTS5nZ3Vm",
+    "name": "unsloth/gemma-3-12b-it-GGUF/gemma-3-12b-it-Q3_K_M.gguf",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "unsloth/gemma-3-12b-it-GGUF",
+    "filename": "gemma-3-12b-it-Q3_K_M.gguf",
+    "preset": "LTX-2.3-i2v",
+    "gb": 6.01
   },
   {
     "id": "Y2xpcDo6dW5zbG90aC9MVFgtMi4zLUdHVUYvdGV4dF9lbmNvZGVycy9sdHgtMi4zLTIyYi1kaXN0aWxsZWRfZW1iZWRkaW5nc19jb25uZWN0b3JzLnNhZmV0ZW5zb3Jz",
@@ -564,16 +376,8 @@
     "backend": "comfyui",
     "repoId": "unsloth/LTX-2.3-GGUF",
     "filename": "text_encoders/ltx-2.3-22b-distilled_embeddings_connectors.safetensors",
-    "preset": "LTX-2.3-i2v"
-  },
-  {
-    "id": "Y2hlY2twb2ludHM6OnVuc2xvdGgvTFRYLTIuMy1HR1VGL3ZhZS9sdHgtMi4zLTIyYi1kaXN0aWxsZWRfYXVkaW9fdmFlLnNhZmV0ZW5zb3Jz",
-    "name": "unsloth/LTX-2.3-GGUF/vae/ltx-2.3-22b-distilled_audio_vae.safetensors",
-    "type": "checkpoints",
-    "backend": "comfyui",
-    "repoId": "unsloth/LTX-2.3-GGUF",
-    "filename": "vae/ltx-2.3-22b-distilled_audio_vae.safetensors",
-    "preset": "LTX-2.3-i2v"
+    "preset": "LTX-2.3-i2v",
+    "gb": 2.31
   },
   {
     "id": "dmFlOjp1bnNsb3RoL0xUWC0yLjMtR0dVRi92YWUvbHR4LTIuMy0yMmItZGlzdGlsbGVkX3ZpZGVvX3ZhZS5zYWZldGVuc29ycw",
@@ -582,6 +386,267 @@
     "backend": "comfyui",
     "repoId": "unsloth/LTX-2.3-GGUF",
     "filename": "vae/ltx-2.3-22b-distilled_video_vae.safetensors",
-    "preset": "LTX-2.3-i2v"
+    "preset": "LTX-2.3-i2v",
+    "gb": 1.45
+  },
+  {
+    "id": "Y2hlY2twb2ludHM6OnVuc2xvdGgvTFRYLTIuMy1HR1VGL3ZhZS9sdHgtMi4zLTIyYi1kaXN0aWxsZWRfYXVkaW9fdmFlLnNhZmV0ZW5zb3Jz",
+    "name": "unsloth/LTX-2.3-GGUF/vae/ltx-2.3-22b-distilled_audio_vae.safetensors",
+    "type": "checkpoints",
+    "backend": "comfyui",
+    "repoId": "unsloth/LTX-2.3-GGUF",
+    "filename": "vae/ltx-2.3-22b-distilled_audio_vae.safetensors",
+    "preset": "LTX-2.3-i2v",
+    "gb": 0.36
+  },
+  {
+    "id": "Y2hlY2twb2ludHM6OkxpZ2h0cmlja3MvTFRYLVZpZGVvL2x0eHYtMmItMC45LjgtZGlzdGlsbGVkLWZwOC5zYWZldGVuc29ycw",
+    "name": "Lightricks/LTX-Video/ltxv-2b-0.9.8-distilled-fp8.safetensors",
+    "type": "checkpoints",
+    "backend": "comfyui",
+    "repoId": "Lightricks/LTX-Video",
+    "filename": "ltxv-2b-0.9.8-distilled-fp8.safetensors",
+    "preset": "LTX-Video",
+    "gb": 4.46
+  },
+  {
+    "id": "Y2xpcDo6Y2l0eTk2L3Q1LXYxXzEteHhsLWVuY29kZXItZ2d1Zi90NS12MV8xLXh4bC1lbmNvZGVyLVE0X0tfTS5nZ3Vm",
+    "name": "city96/t5-v1_1-xxl-encoder-gguf/t5-v1_1-xxl-encoder-Q4_K_M.gguf",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "city96/t5-v1_1-xxl-encoder-gguf",
+    "filename": "t5-v1_1-xxl-encoder-Q4_K_M.gguf",
+    "preset": "LTX-Video",
+    "gb": 2.9
+  },
+  {
+    "id": "Y2xpcDo6Y29tZnlhbm9ueW1vdXMvZmx1eF90ZXh0X2VuY29kZXJzL3Q1eHhsX2ZwOF9lNG0zZm4uc2FmZXRlbnNvcnM",
+    "name": "comfyanonymous/flux_text_encoders/t5xxl_fp8_e4m3fn.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "comfyanonymous/flux_text_encoders",
+    "filename": "t5xxl_fp8_e4m3fn.safetensors",
+    "preset": "LTX-Video",
+    "gb": 4.89
+  },
+  {
+    "id": "Y2hlY2twb2ludHM6Okx5a29uL0RyZWFtU2hhcGVyL0RyZWFtU2hhcGVyXzhfcHJ1bmVkLnNhZmV0ZW5zb3Jz",
+    "name": "Lykon/DreamShaper/DreamShaper_8_pruned.safetensors",
+    "type": "checkpoints",
+    "backend": "comfyui",
+    "repoId": "Lykon/DreamShaper",
+    "filename": "DreamShaper_8_pruned.safetensors",
+    "preset": "Manual",
+    "gb": 2.13
+  },
+  {
+    "id": "ZGlmZnVzaW9uX21vZGVsczo6Q29tZnktT3JnL1BpeGFsM0QvZGlmZnVzaW9uX21vZGVscy9waXhhbDNkX2ludDhfY29udnJvdC5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/Pixal3D/diffusion_models/pixal3d_int8_convrot.safetensors",
+    "type": "diffusion_models",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Pixal3D",
+    "filename": "diffusion_models/pixal3d_int8_convrot.safetensors",
+    "preset": "Pixel3D-Trellis",
+    "gb": 5.58
+  },
+  {
+    "id": "ZGlmZnVzaW9uX21vZGVsczo6Q29tZnktT3JnL1RSRUxMSVMuMi9kaWZmdXNpb25fbW9kZWxzL3RyZWxsaXNfMl9pbnQ4X2NvbnZyb3Quc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/TRELLIS.2/diffusion_models/trellis_2_int8_convrot.safetensors",
+    "type": "diffusion_models",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/TRELLIS.2",
+    "filename": "diffusion_models/trellis_2_int8_convrot.safetensors",
+    "preset": "Pixel3D-Trellis",
+    "gb": 5.25
+  },
+  {
+    "id": "Y2xpcF92aXNpb246OkNvbWZ5LU9yZy9QaXhhbDNEL2NsaXBfdmlzaW9uL2Rpbm9fdjNfTF9uYWZfZnAzMi5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/Pixal3D/clip_vision/dino_v3_L_naf_fp32.safetensors",
+    "type": "clip_vision",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Pixal3D",
+    "filename": "clip_vision/dino_v3_L_naf_fp32.safetensors",
+    "preset": "Pixel3D-Trellis",
+    "gb": 1.22
+  },
+  {
+    "id": "Z2VvbWV0cnlfZXN0aW1hdGlvbjo6Q29tZnktT3JnL01vR2UvZ2VvbWV0cnlfZXN0aW1hdGlvbi9tb2dlXzJfdml0bF9ub3JtYWxfZnAxNi5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/MoGe/geometry_estimation/moge_2_vitl_normal_fp16.safetensors",
+    "type": "geometry_estimation",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/MoGe",
+    "filename": "geometry_estimation/moge_2_vitl_normal_fp16.safetensors",
+    "preset": "Pixel3D-Trellis",
+    "gb": 0.66
+  },
+  {
+    "id": "YmFja2dyb3VuZF9yZW1vdmFsOjpDb21meS1PcmcvQmlSZWZOZXQvYmFja2dyb3VuZF9yZW1vdmFsL2JpcmVmbmV0LnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/BiRefNet/background_removal/birefnet.safetensors",
+    "type": "background_removal",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/BiRefNet",
+    "filename": "background_removal/birefnet.safetensors",
+    "preset": "Pixel3D-Trellis",
+    "gb": 0.44
+  },
+  {
+    "id": "dmFlOjpDb21meS1PcmcvUGl4YWwzRC92YWUvdHJlbGxpc18yX3NoYXBlX3ZhZV9iZjE2LnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/Pixal3D/vae/trellis_2_shape_vae_bf16.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Pixal3D",
+    "filename": "vae/trellis_2_shape_vae_bf16.safetensors",
+    "preset": "Pixel3D-Trellis",
+    "gb": 1.1
+  },
+  {
+    "id": "dmFlOjpDb21meS1PcmcvUGl4YWwzRC92YWUvdHJlbGxpc18yX3RleHR1cmVfdmFlX2JmMTYuc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/Pixal3D/vae/trellis_2_texture_vae_bf16.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Pixal3D",
+    "filename": "vae/trellis_2_texture_vae_bf16.safetensors",
+    "preset": "Pixel3D-Trellis",
+    "gb": 0.95
+  },
+  {
+    "id": "bG9yYTo6bGF0ZW50LWNvbnNpc3RlbmN5L2xjbS1sb3JhLXNkdjEtNS9weXRvcmNoX2xvcmFfd2VpZ2h0cy5zYWZldGVuc29ycw",
+    "name": "latent-consistency/lcm-lora-sdv1-5/pytorch_lora_weights.safetensors",
+    "type": "lora",
+    "backend": "comfyui",
+    "repoId": "latent-consistency/lcm-lora-sdv1-5",
+    "filename": "pytorch_lora_weights.safetensors",
+    "preset": "Draft Image",
+    "gb": 0.13
+  },
+  {
+    "id": "b3BlbnZpbm8taW1hZ2U6Ok9wZW5WSU5PL0xDTV9EcmVhbXNoYXBlcl92Ny1pbnQ4LW92",
+    "name": "OpenVINO/LCM_Dreamshaper_v7-int8-ov",
+    "type": "openvino-image",
+    "backend": "comfyui",
+    "repoId": "OpenVINO/LCM_Dreamshaper_v7-int8-ov",
+    "filename": "",
+    "preset": "Draft Image",
+    "gb": 0.0
+  },
+  {
+    "id": "Y29udHJvbE5ldDo6c3RhYmlsaXR5YWkvY29udHJvbC1sb3JhL2NvbnRyb2wtTG9SQXMtcmFuazEyOC9jb250cm9sLWxvcmEtY2FubnktcmFuazEyOC5zYWZldGVuc29ycw",
+    "name": "stabilityai/control-lora/control-LoRAs-rank128/control-lora-canny-rank128.safetensors",
+    "type": "controlNet",
+    "backend": "comfyui",
+    "repoId": "stabilityai/control-lora",
+    "filename": "control-LoRAs-rank128/control-lora-canny-rank128.safetensors",
+    "preset": "Sketch to Photo",
+    "gb": 0.4
+  },
+  {
+    "id": "dXBzY2FsZTo6Q29tZnktT3JnL1JlYWwtRVNSR0FOX3JlcGFja2FnZWQvUmVhbEVTUkdBTl94NHBsdXMuc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/Real-ESRGAN_repackaged/RealESRGAN_x4plus.safetensors",
+    "type": "upscale",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Real-ESRGAN_repackaged",
+    "filename": "RealESRGAN_x4plus.safetensors",
+    "preset": "Upscale",
+    "gb": 0.07
+  },
+  {
+    "id": "dW5ldDo6UXVhbnRTdGFjay9XYW4yLjFfMTRCX1ZBQ0UtR0dVRi9XYW4yLjFfMTRCX1ZBQ0UtUThfMC5nZ3Vm",
+    "name": "QuantStack/Wan2.1_14B_VACE-GGUF/Wan2.1_14B_VACE-Q8_0.gguf",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "QuantStack/Wan2.1_14B_VACE-GGUF",
+    "filename": "Wan2.1_14B_VACE-Q8_0.gguf",
+    "preset": "Wan2.1-VACE",
+    "gb": 18.66
+  },
+  {
+    "id": "Y2xpcDo6Y2l0eTk2L3VtdDUteHhsLWVuY29kZXItZ2d1Zi91bXQ1LXh4bC1lbmNvZGVyLVE0X0tfTS5nZ3Vm",
+    "name": "city96/umt5-xxl-encoder-gguf/umt5-xxl-encoder-Q4_K_M.gguf",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "city96/umt5-xxl-encoder-gguf",
+    "filename": "umt5-xxl-encoder-Q4_K_M.gguf",
+    "preset": "Wan2.1-VACE",
+    "gb": 3.66
+  },
+  {
+    "id": "dmFlOjpDb21meS1PcmcvV2FuXzIuMV9Db21meVVJX3JlcGFja2FnZWQvc3BsaXRfZmlsZXMvdmFlL3dhbl8yLjFfdmFlLnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/Wan_2.1_ComfyUI_repackaged/split_files/vae/wan_2.1_vae.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+    "filename": "split_files/vae/wan_2.1_vae.safetensors",
+    "preset": "Wan2.1-VACE",
+    "gb": 0.25
+  },
+  {
+    "id": "bG9yYTo6S2lqYWkvV2FuVmlkZW9fY29tZnkvV2FuMjFfQ2F1c1ZpZF8xNEJfVDJWX2xvcmFfcmFuazMyLnNhZmV0ZW5zb3Jz",
+    "name": "Kijai/WanVideo_comfy/Wan21_CausVid_14B_T2V_lora_rank32.safetensors",
+    "type": "lora",
+    "backend": "comfyui",
+    "repoId": "Kijai/WanVideo_comfy",
+    "filename": "Wan21_CausVid_14B_T2V_lora_rank32.safetensors",
+    "preset": "Wan2.1-VACE",
+    "gb": 0.32
+  },
+  {
+    "id": "dW5ldDo6Q29tZnktT3JnL1dhbl8yLjJfQ29tZnlVSV9SZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL2RpZmZ1c2lvbl9tb2RlbHMvd2FuMi4yX2kydl9oaWdoX25vaXNlXzE0Ql9mcDhfc2NhbGVkLnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+    "filename": "split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+    "preset": "Wan2.2-14B-i2v",
+    "gb": 14.29
+  },
+  {
+    "id": "dW5ldDo6Q29tZnktT3JnL1dhbl8yLjJfQ29tZnlVSV9SZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL2RpZmZ1c2lvbl9tb2RlbHMvd2FuMi4yX2kydl9sb3dfbm9pc2VfMTRCX2ZwOF9zY2FsZWQuc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+    "filename": "split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+    "preset": "Wan2.2-14B-i2v",
+    "gb": 14.29
+  },
+  {
+    "id": "dmFlOjpDb21meS1PcmcvV2FuXzIuMl9Db21meVVJX1JlcGFja2FnZWQvc3BsaXRfZmlsZXMvdmFlL3dhbl8yLjFfdmFlLnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/vae/wan_2.1_vae.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+    "filename": "split_files/vae/wan_2.1_vae.safetensors",
+    "preset": "Wan2.2-14B-i2v",
+    "gb": 0.25
+  },
+  {
+    "id": "Y2xpcDo6Q29tZnktT3JnL1dhbl8yLjFfQ29tZnlVSV9yZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL3RleHRfZW5jb2RlcnMvdW10NV94eGxfZnA4X2U0bTNmbl9zY2FsZWQuc2FmZXRlbnNvcnM",
+    "name": "Comfy-Org/Wan_2.1_ComfyUI_repackaged/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+    "filename": "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+    "preset": "Wan2.2-14B-i2v",
+    "gb": 6.74
+  },
+  {
+    "id": "bG9yYTo6Q29tZnktT3JnL1dhbl8yLjJfQ29tZnlVSV9SZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL2xvcmFzL3dhbjIuMl9pMnZfbGlnaHR4MnZfNHN0ZXBzX2xvcmFfdjFfaGlnaF9ub2lzZS5zYWZldGVuc29ycw",
+    "name": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+    "type": "lora",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+    "filename": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+    "preset": "Wan2.2-14B-i2v",
+    "gb": 1.23
+  },
+  {
+    "id": "bG9yYTo6Q29tZnktT3JnL1dhbl8yLjJfQ29tZnlVSV9SZXBhY2thZ2VkL3NwbGl0X2ZpbGVzL2xvcmFzL3dhbjIuMl9pMnZfbGlnaHR4MnZfNHN0ZXBzX2xvcmFfdjFfbG93X25vaXNlLnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+    "type": "lora",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+    "filename": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+    "preset": "Wan2.2-14B-i2v",
+    "gb": 1.23
   }
 ]

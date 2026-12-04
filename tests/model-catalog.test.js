@@ -19,9 +19,9 @@ async function main() {
   const data = await res.json();
   assert.ok(Array.isArray(data.models), "response must contain models array");
 
-  const hy = data.models.find((m) => m.name.includes("tencent/Hunyuan3D-2/hunyuan3d-dit-v2-0"));
-  assert.ok(hy, "Hunyuan3D-2 must be in the catalog from preset requiredModels");
-  assert.equal(hy.installed, true, "installed Hunyuan weights must be detected");
+  const sdxl = data.models.find((m) => m.name.includes("Juggernaut-XL_v9_RunDiffusionPhoto_v2"));
+  assert.ok(sdxl, "SDXL must be in the catalog from preset requiredModels");
+  assert.equal(sdxl.installed, true, "installed SDXL weights must be detected");
 
   const flux2 = data.models.find((m) => m.name.includes("FLUX.2-klein-4b"));
   assert.ok(flux2, "Flux2 Klein must be in the catalog even if not installed");
