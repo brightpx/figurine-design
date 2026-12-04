@@ -591,6 +591,14 @@
   async function restore() {
     await presetsReady;
     render(load());
+    const picker = byId("chatModelPicker");
+    const lastPreset = [...messages].reverse().find((message) =>
+      message && message.presetId && picker &&
+      [...(picker.options || [])].some((option) => option.value === message.presetId && !option.disabled));
+    if (lastPreset && picker) {
+      picker.value = lastPreset.presetId;
+      refreshModelStrength();
+    }
     for (const message of messages) {
       if (!message || !message.jobId) continue;
       if (message.status === "done" && !message.imageUrl) {

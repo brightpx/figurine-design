@@ -25,6 +25,8 @@ assert.ok(/resumeModelDownloads/.test(restore),
 assert.ok(restore.indexOf("await presetsReady") >= 0 &&
   restore.indexOf("await presetsReady") < restore.indexOf("render(load())"),
   "restore must await the preset catalog before rendering saved retry actions");
+assert.ok(/chatModelPicker[\s\S]*presetId/.test(restore),
+  "restore must reselect the model used by the latest saved message");
 const init = js.slice(js.indexOf("function init()"), js.indexOf("const api ="));
 assert.ok(!init.includes("render(load())"),
   "init must not render saved retry actions before restore's preset ordering guard");
