@@ -106,6 +106,33 @@
       }
     }
 
+    const busy = role === "assistant" && !url &&
+      ["checking", "queued", "running", "downloading"].includes(String(msg.status || ""));
+    if (busy) {
+      const skeleton = doc.createElement("div");
+      skeleton.className = "chatSkeleton";
+      for (let i = 0; i < 3; i++) {
+        const line = doc.createElement("span");
+        line.className = "chatSkeletonLine";
+        skeleton.appendChild(line);
+      }
+      el.appendChild(skeleton);
+      const wrap = doc.createElement("div");
+      wrap.className = "chatProgressWrap";
+      const bar = doc.createElement("progress");
+      bar.className = "chatProgressBar";
+      bar.max = 100;
+      const pct = Number(msg.progressPct);
+      if (Number.isFinite(pct) && pct >= 0) bar.value = Math.max(0, Math.min(100, pct));
+      else if (typeof bar.removeAttribute === "function") bar.removeAttribute("value");
+      const label = doc.createElement("span");
+      label.className = "chatProgressLabel";
+      label.textContent = String(msg.progressText || STATUS_TEXT[String(msg.status)] || "กำลังสร้าง");
+      wrap.appendChild(bar);
+      wrap.appendChild(label);
+      el.appendChild(wrap);
+    }
+
     if (msg.status) {
       const status = doc.createElement("span");
       status.className = "chatStatus";
@@ -321,6 +348,27 @@
     updateMessage(messageId, changes);
   }
 
+  function elapsedText(message) {
+    const start = Number(message.startedAt || message.createdAt || Date.now());
+    return Math.max(0, Math.floor((Date.now() - start) / 1000));
+  }
+
+  async function refreshJobProgress(messageId, job) {
+    const message = getMessage(messageId);
+    if (!message || message.type === "model3d" || !job) return;
+    if (job.status !== "running" && job.status !== "queued") return;
+    try {
+      const progress = await requestJson("/api/comfy/progress");
+      if (!progress || !(Number(progress.max) > 0) || progress.pct == null) return;
+      const pct = Math.max(0, Math.min(100, Number(progress.pct) || 0));
+      updateMessage(messageId, {
+        progressPct: pct,
+        progressText: `กำลัง gen รูปภาพ... ขั้นที่ ${Math.round(Number(progress.value))}/${progress.max} ` +
+          `(${pct}%) · รอมาแล้ว ${elapsedText(message)} วิ`,
+      });
+    } catch (_) { /* keep the elapsed-time display */ }
+  }
+
   function scheduleJobPoll(messageId, jobId) {
     if (!jobId || activeJobs.has(jobId)) return;
     const timer = setTimeout(async () => {
@@ -334,7 +382,10 @@
           persist(messages);
         }
         applyJob(messageId, job);
-        if (job.status === "running" || job.status === "queued") scheduleJobPoll(messageId, jobId);
+        if (job.status === "running" || job.status === "queued") {
+          await refreshJobProgress(messageId, job);
+          scheduleJobPoll(messageId, jobId);
+        }
       } catch (error) {
         updateMessage(messageId, {
           status: "failed",
@@ -627,7 +678,10 @@
           persist(messages);
         }
         applyJob(message.id, job);
-        if (job.status === "running" || job.status === "queued") scheduleJobPoll(message.id, message.jobId);
+        if (job.status === "running" || job.status === "queued") {
+          await refreshJobProgress(message.id, job);
+          scheduleJobPoll(message.id, message.jobId);
+        }
       } catch (error) {
         if (error.status === 404) {
           updateMessage(message.id, {
