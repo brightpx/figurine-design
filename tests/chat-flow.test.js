@@ -32,6 +32,8 @@ assert.ok(/chatResolution[\s\S]*resolution/.test(restore),
 assert.ok(js.includes('"/api/comfy/progress"'), "chat must poll ComfyUI step progress like the PC UI");
 assert.ok(js.includes('chatSkeleton') && js.includes('chatProgressBar'),
   "running chat bubbles must show a skeleton and a progress bar");
+assert.ok(/async function refreshJobProgress[\s\S]*รอมาแล้ว/.test(js),
+  "chat progress must show elapsed time even when ComfyUI has no step counter");
 const init = js.slice(js.indexOf("function init()"), js.indexOf("const api ="));
 assert.ok(!init.includes("render(load())"),
   "init must not render saved retry actions before restore's preset ordering guard");

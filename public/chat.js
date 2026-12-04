@@ -357,16 +357,19 @@
     const message = getMessage(messageId);
     if (!message || message.type === "model3d" || !job) return;
     if (job.status !== "running" && job.status !== "queued") return;
+    let detail = `รอมาแล้ว ${elapsedText(message)} วิ`;
+    let pct = null;
     try {
       const progress = await requestJson("/api/comfy/progress");
-      if (!progress || !(Number(progress.max) > 0) || progress.pct == null) return;
-      const pct = Math.max(0, Math.min(100, Number(progress.pct) || 0));
-      updateMessage(messageId, {
-        progressPct: pct,
-        progressText: `กำลัง gen รูปภาพ... ขั้นที่ ${Math.round(Number(progress.value))}/${progress.max} ` +
-          `(${pct}%) · รอมาแล้ว ${elapsedText(message)} วิ`,
-      });
+      if (progress && Number(progress.max) > 0 && progress.pct != null) {
+        pct = Math.max(0, Math.min(100, Number(progress.pct) || 0));
+        detail = `ขั้นที่ ${Math.round(Number(progress.value))}/${progress.max} (${pct}%) · ${detail}`;
+      }
     } catch (_) { /* keep the elapsed-time display */ }
+    updateMessage(messageId, {
+      progressPct: pct,
+      progressText: `กำลัง gen รูปภาพ... ${detail}`,
+    });
   }
 
   function scheduleJobPoll(messageId, jobId) {
