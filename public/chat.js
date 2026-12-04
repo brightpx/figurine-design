@@ -162,8 +162,7 @@
         // Register categories before any buildContext call depends on them.
         const groups = root.ChatContext && typeof root.ChatContext.groupPresets === "function"
           ? root.ChatContext.groupPresets(presets) : [];
-        if (!groups.length) return;
-
+        // Zero supported groups still needs the unsupported rows and their reasons.
         const previous = picker.value;
         const available = new Set();
         const groupsByName = new Map();

@@ -41,6 +41,8 @@ assert.ok(js.includes("textContent"), "Thai text must be rendered without HTML p
 assert.ok(js.includes('localStorage.getItem("figurineChat"'), "load must read the saved history");
 assert.ok(js.includes("unsupportedReason"), "unsupported presets must show their reason");
 assert.ok(js.includes(".disabled = true"), "unsupported preset rows must be disabled");
+assert.ok(!/if\s*\(\s*!groups\.length\s*\)\s*return\s*;/.test(js),
+  "unsupported rows must render even when groupPresets returns zero groups");
 
 function fakeEl(tag) {
   const el = {
@@ -144,6 +146,43 @@ async function main() {
   assert.equal(unsupported.title, reason, "full reason available on hover");
   assert.ok(options.some((o) => o.value === "krea2-turbo" && !o.disabled), "supported rows stay selectable");
   assert.ok(!options.some((o) => o.value === "ltx-video"), "video presets stay hidden");
+
+  // Empty-groups case: a catalog with only unsupported presets must still show their reason.
+  const emptyElements = {};
+  for (const id of [
+    "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
+    "chatComposer", "chatAttach", "chatPrompt", "chatSend",
+  ]) {
+    emptyElements[id] = fakeEl("div");
+  }
+  emptyElements.chatAttach.parentElement = fakeEl("label");
+  const onlyUnsupported = [
+    { id: "qwen-image-21", name: "Qwen-Image-2.1", category: "create-images", mediaType: "image", unsupported: true, unsupportedReason: reason },
+    { id: "unsupported-video", name: "Old Video", category: "create-videos", mediaType: "video", unsupported: true, unsupportedReason: "hidden media type" },
+  ];
+  const emptySandbox = {
+    window: { ChatContext: require("../public/chat-context") },
+    document: {
+      getElementById: (id) => emptyElements[id] || null,
+      createElement: (tag) => fakeEl(tag),
+      querySelector: () => null,
+    },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ presets: onlyUnsupported }) }),
+    Promise, setTimeout, clearTimeout, console,
+  };
+  vm.runInNewContext(js, emptySandbox);
+  await new Promise((resolve) => setImmediate(resolve));
+  const emptyPicker = emptyElements.chatModelPicker;
+  assert.deepEqual(emptyPicker.children.map((g) => g.label), ["Image Gen"],
+    "unsupported-only catalog still gets an allowed group");
+  const emptyOptions = emptyPicker.children.flatMap((g) => g.children);
+  assert.equal(emptyOptions.length, 1, "only the allowed-media unsupported row is shown");
+  assert.equal(emptyOptions[0].value, "qwen-image-21");
+  assert.equal(emptyOptions[0].disabled, true);
+  assert.match(emptyOptions[0].textContent, /TextEncodeQwenImage21/);
+  assert.ok(!emptyOptions.some((o) => o.value === "unsupported-video"),
+    "video presets stay hidden even when unsupported");
 
   console.log("figurine-chat-ui tests PASS");
 }
