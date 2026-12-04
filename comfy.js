@@ -9,7 +9,19 @@ const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
 
 const BASE = process.env.COMFY_URL || "http://127.0.0.1:49001";
-const TOKEN = process.env.COMFY_TOKEN || crypto.randomBytes(16).toString("hex");
+
+function loadToken() {
+  const envPath = path.join(__dirname, ".env");
+  try {
+    const text = fs.readFileSync(envPath, "utf8");
+    const m = text.match(/^COMFY_TOKEN=([0-9a-f]+)$/im);
+    if (m) return m[1];
+  } catch { /* create below */ }
+  const t = crypto.randomBytes(16).toString("hex");
+  try { fs.appendFileSync(envPath, `\nCOMFY_TOKEN=${t}\n`); } catch { /* read-only */ }
+  return t;
+}
+const TOKEN = process.env.COMFY_TOKEN || loadToken();
 const PY = process.env.COMFY_PYTHON ||
   "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI\\.venv\\Scripts\\python.exe";
 const DIR = process.env.COMFY_DIR ||
@@ -43,7 +55,7 @@ async function ensure() {
   };
   child = spawn(PY, [
     "main.py", "--port", String(new URL(BASE).port || 49001),
-    "--preview-method", "auto",
+    "--preview-method", "auto", "--lowvram", "--reserve-vram", "6",
     "--output-directory", path.join(ROOT, "output"),
     "--user-directory", path.join(ROOT, "user"),
     "--temp-directory", path.join(ROOT, "temp"),

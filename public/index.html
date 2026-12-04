@@ -43,6 +43,7 @@
   .slider-row { display: flex; align-items: center; gap: 1rem; margin-top: 0.5rem; font-weight: 500; font-size: 0.9rem; }
   .slider-row .name { width: 12rem; flex: none; }
   .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .slider-row textarea { flex: 1; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
   .slider-row output { width: 4rem; text-align: right; font-variant-numeric: tabular-nums; }
   .panel { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 1.2rem; margin-top: 1.4rem; }
   .panel h2 { margin: 0 0 0.5rem; font-size: 1.05rem; }
@@ -419,6 +420,14 @@ function renderSettings(panel, preset) {
       input.value = s.defaultValue;
       input.dataset.settingLabel = s.label;
       input.style.flex = "none";
+      row.append(input);
+    } else if (s.label === "Prompt" || s.label === "Negative Prompt") {
+      input = document.createElement("textarea");
+      input.value = s.defaultValue || "";
+      input.rows = 3;
+      input.dataset.settingLabel = s.label;
+      input.style.flex = "1";
+      input.style.resize = "vertical";
       row.append(input);
     } else {
       input = document.createElement("input");
