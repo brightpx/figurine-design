@@ -73,12 +73,12 @@ async function main() {
   }
   assert.match(message, /timed out/i);
   assert.equal(interrupted, 1, "timeout must interrupt the running ComfyUI prompt");
-  assert.equal(freed, 1, "timeout must free VRAM so the next run does not OOM");
+  assert.equal(freed, 2, "pre-gen cache clear plus timeout free must both reach ComfyUI");
 
   const stopped = await comfy.stopGeneration();
   assert.deepEqual(stopped, { interrupted: true, freed: true });
   assert.equal(interrupted, 2);
-  assert.equal(freed, 2);
+  assert.equal(freed, 3);
 
   // The UI's stop button reaches the same behavior through the HTTP endpoint.
   process.env.DATA_DIR = path.join(os.tmpdir(), "fig-comfy-stop-" + process.pid);
@@ -89,7 +89,7 @@ async function main() {
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { interrupted: true, freed: true });
   assert.equal(interrupted, 3);
-  assert.equal(freed, 3);
+  assert.equal(freed, 4);
   await new Promise((resolve) => listener.close(resolve));
   listener.stopRunner();
 
