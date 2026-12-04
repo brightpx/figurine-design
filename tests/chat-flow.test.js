@@ -43,3 +43,5 @@ assert.ok(/batching\s*=\s*true/.test(restore) && /render\(messages\)/.test(resto
   "restore must batch state updates into one final render to avoid flicker");
 assert.ok(js.includes("/api/comfy/stop"),
   "retry must clear a stuck ComfyUI prompt and free XPU memory before resending");
+assert.ok(/hasActive[\s\S]*api\/comfy\/stop/.test(js),
+  "retry must not interrupt another job that is still running");

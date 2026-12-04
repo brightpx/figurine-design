@@ -663,11 +663,15 @@
     const assistant = getMessage(messageId);
     const source = assistant && getMessage(assistant.sourceMessageId);
     if (!source) return;
-    // A failed job can leave a stuck prompt holding XPU memory. Clear it
-    // before resending so the retry does not queue behind a dead generation.
-    try {
-      await requestJson("/api/comfy/stop", { method: "POST" });
-    } catch (_) { /* stop is best-effort */ }
+    // A failed job can leave a stuck prompt holding XPU memory, but a global
+    // interrupt would also kill another job that is still running.
+    const hasActive = messages.some((m) => m && m.jobId &&
+      (m.status === "running" || m.status === "queued"));
+    if (!hasActive) {
+      try {
+        await requestJson("/api/comfy/stop", { method: "POST" });
+      } catch (_) { /* stop is best-effort */ }
+    }
     send(source, sourceFiles.get(source.id) || null);
   }
 
