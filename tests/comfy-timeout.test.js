@@ -17,6 +17,13 @@ const big = {
     6: { class_type: "EmptyLatentImage", inputs: { width: 2048, height: 2048, batch_size: 1 } },
   },
 };
+const sd3 = {
+  workflow: {
+    6: { class_type: "EmptySD3LatentImage", inputs: { width: 512, height: 512, batch_size: 1 } },
+  },
+};
+assert.equal(require("../comfy").generationTimeoutMs(sd3, { steps: 8 }), 600000,
+  "Z-Image's EmptySD3LatentImage must scale the timeout like other latent nodes");
 assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 8 }), 660000);
 assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 20 }), 1380000);
 assert.equal(require("../comfy").generationTimeoutMs(big, { steps: 8 }), 2100000);

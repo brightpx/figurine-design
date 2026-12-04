@@ -180,7 +180,8 @@ function generationTimeoutMs(preset, opts = {}) {
   let height = 1024;
   let batch = 1;
   for (const node of Object.values((preset && preset.workflow) || {})) {
-    if (node.class_type === "EmptyLatentImage" && node.inputs) {
+    if (["EmptyLatentImage", "EmptySD3LatentImage", "EmptyFlux2LatentImage",
+      "EmptyHiDreamO1LatentImage", "Flux2Scheduler"].includes(node.class_type) && node.inputs) {
       width = Number(node.inputs.width) || width;
       height = Number(node.inputs.height) || height;
       batch = Number(node.inputs.batch_size) || batch;
