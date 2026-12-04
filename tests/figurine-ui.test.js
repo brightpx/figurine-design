@@ -68,6 +68,10 @@ async function main() {
     "model buttons must show approximate per-model and total download size");
   assert.ok(html.includes('createElement("textarea")') && html.includes("s.label === \"Prompt\""),
     "prompt fields must be textareas on every tab");
+  assert.ok(html.includes("installedGB") && !html.includes("sizeMB} MB"),
+    "installed model sizes must be displayed in GB");
+  assert.ok(html.includes("SETTING_HELP") && html.includes('"Seed"'),
+    "each parameter must have a Thai explanation");
   assert.ok(html.includes('id="generatedImage"') && html.includes("/api/generate-image"),
     "image presets must generate and display an image");
   assert.ok(html.includes('id="presetTabs"') && html.includes('id="dynamicSettings"') &&

@@ -44,6 +44,7 @@
   .slider-row .name { width: 12rem; flex: none; }
   .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
   .slider-row textarea { flex: 1; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  .setting-help { margin: 0 0 0.4rem 12rem; font-size: 0.8rem; }
   .slider-row output { width: 4rem; text-align: right; font-variant-numeric: tabular-nums; }
   .panel { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 1.2rem; margin-top: 1.4rem; }
   .panel h2 { margin: 0 0 0.5rem; font-size: 1.05rem; }
@@ -356,6 +357,29 @@ let models = [];
 let activeId = null;
 const panels = new Map();
 
+const SETTING_HELP = {
+  "Prompt": "ข้อความบรรยายภาพที่ต้องการ — ยิ่งชัดเจนยิ่งตรงใจ",
+  "Seed": "เลขกำหนดจุดเริ่มสุ่ม: -1 = สุ่มใหม่ทุกครั้ง, ใส่เลขเดิม = ได้ภาพคล้ายเดิม",
+  "Steps": "จำนวนขั้นตอนแต่งภาพ — มากขึ้นละเอียดขึ้นแต่ช้าขึ้น",
+  "Inference Steps": "จำนวนขั้นตอนสร้างภาพ — มากขึ้นละเอียดขึ้นแต่ช้าขึ้น",
+  "CFG Scale": "ความเข้มงวดในการทำตาม Prompt — สูงขึ้นตรงขึ้น แต่แข็งขึ้น",
+  "Width": "ความกว้างภาพเป็นพิกเซล",
+  "Height": "ความสูงภาพเป็นพิกเซล",
+  "Resolution": "ขนาดภาพ เช่น 1024x1024",
+  "Batch Size": "จำนวนภาพที่สร้างต่อครั้ง",
+  "Negative Prompt": "สิ่งที่ไม่ต้องการให้ปรากฏในภาพ เช่น blurry, nsfw",
+  "Safety Check": "เปิดกรองเนื้อหาที่ไม่เหมาะสม",
+  "Show Preview": "แสดงภาพตัวอย่างระหว่างสร้าง",
+  "Number of Chunks": "จำนวนส่วนที่แบ่งประมวลผล VAE — มากขึ้นใช้ VRAM น้อยลงแต่ช้าขึ้น",
+  "Latent Resolution": "ความละเอียดก่อนสร้าง mesh — สูงขึ้นรายละเอียดสูงขึ้นแต่ช้าขึ้น",
+  "Octree Resolution": "ความละเอียดโครง mesh — สูงขึ้นผิวละเอียดขึ้นแต่ใช้เวลา/VRAM มากขึ้น",
+  "Voxel Algorithm": "วิธีคำนวณผิว mesh จาก voxel",
+  "Upscale Factor": "ตัวคูณขยายภาพ เช่น 2 = ขยาย 2 เท่า",
+  "Input Image": "ภาพต้นฉบับที่ต้องการแก้ไขหรือแปลง",
+  "Reference Image": "ภาพอ้างอิงเพิ่มเติมเพื่อคุมลักษณะ/ใบหน้า",
+  "Inpaint Mask": "พื้นที่ที่อนุญาตให้ AI แก้ไข",
+};
+
 function settingKey(label) {
   return {
     "Number of Chunks": "numChunks",
@@ -438,6 +462,10 @@ function renderSettings(panel, preset) {
       row.append(input);
     }
     host.append(row);
+    const help = document.createElement("p");
+    help.className = "setting-help note";
+    help.textContent = SETTING_HELP[s.label] || "ปรับค่านี้เพื่อควบคุมผลลัพธ์";
+    host.append(help);
   }
 }
 
@@ -483,8 +511,9 @@ function renderModels(panel, preset) {
     name.title = m.name;
     const state = document.createElement("span");
     state.style.flex = "1";
+    const installedGB = m.gb || (m.sizeMB ? Math.round((m.sizeMB / 1024) * 10) / 10 : null);
     state.textContent = m.installed
-      ? `ติดตั้งแล้ว (${m.sizeMB} MB)`
+      ? `ติดตั้งแล้ว${installedGB ? ` (~${installedGB} GB)` : ""}`
       : `ต้องโหลด ~${m.gb ? m.gb + " GB" : "?"}`;
     const btn = document.createElement("button");
     btn.type = "button";
