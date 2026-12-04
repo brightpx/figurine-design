@@ -123,6 +123,7 @@ body {
   color: var(--accent); font-size: 1.4rem; cursor: pointer; box-shadow: var(--shadow);
 }
 .chatAttach.hasImage { border-color: var(--accent); background: #e7f2ff; }
+.chatAttachInput { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 #chatPrompt {
   flex: 1; min-height: 46px; max-height: 8rem; padding: 0.7rem 0.85rem;
   border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,0.92);
