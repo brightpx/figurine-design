@@ -297,7 +297,7 @@ app.post("/api/models/download", (req, res) => {
 
   fs.mkdirSync(path.dirname(m.localPath), { recursive: true });
   downloads.start(m.id);
-  const child = spawn(process.env.PYTHON || "python", [
+  const child = spawn(process.env.MODEL_PYTHON || process.env.PYTHON || "python", [
     path.join(ROOT, "worker", "download_model.py"),
     "--repo-id", m.repoId, "--filename", m.filename, "--out", m.localPath,
   ], { cwd: ROOT, windowsHide: true });
