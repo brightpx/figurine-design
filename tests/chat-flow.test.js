@@ -45,6 +45,8 @@ assert.ok(js.includes("/api/comfy/stop"),
   "retry must clear a stuck ComfyUI prompt and free XPU memory before resending");
 assert.ok(js.includes("data-message-id") && js.includes("function patchMessage"),
   "polling must patch the changed bubble in place instead of re-rendering the whole chat");
+assert.ok(/host\.children[\s\S]*length/.test(js) && !/Array\.isArray\(host\.children\)/.test(js),
+  "patch must accept the browser's HTMLCollection, not only a real Array");
 assert.ok(/hasActive[\s\S]*api\/comfy\/stop/.test(js),
   "retry must not interrupt another job that is still running");
 assert.ok(/assistant\.status !== "failed"/.test(js),

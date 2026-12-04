@@ -254,8 +254,9 @@
 
   function patchMessage(id, changes) {
     const host = byId("chatMessages");
-    if (!host || !Array.isArray(host.children) || typeof host.querySelector !== "function") return false;
-    const bubble = host.children.find((el) => el && typeof el.getAttribute === "function" &&
+    if (!host || !host.children || typeof host.children.length !== "number" ||
+      typeof host.querySelector !== "function" || typeof Array.from !== "function") return false;
+    const bubble = Array.from(host.children).find((el) => el && typeof el.getAttribute === "function" &&
       el.getAttribute("data-message-id") === String(id));
     if (!bubble) return false;
     if (Object.hasOwn(changes, "status")) {
