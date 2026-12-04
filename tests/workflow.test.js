@@ -37,6 +37,15 @@ assert.equal(resWf.n.inputs.width, 512,
 assert.equal(resWf.n.inputs.height, 512,
   "chat resolution must override latent image height");
 
+const badResWf = comfy.buildWorkflow(
+  { workflow: { n: { class_type: "EmptyFlux2LatentImage", inputs: { width: 1024, height: 1024, batch_size: 1 } } } },
+  { resolution: 640 },
+);
+assert.equal(badResWf.n.inputs.width, 1024,
+  "unsupported resolution must keep the workflow's original width");
+assert.equal(badResWf.n.inputs.height, 1024,
+  "unsupported resolution must keep the workflow's original height");
+
 const zimage = presets.find((p) => p.name === "Pro 2 Image");
 const zWf = comfy.buildWorkflow(zimage, { prompt: "test", steps: 9, cfg: 1 });
 const zUnet = Object.values(zWf).find((n) => n.class_type === "UNETLoader");

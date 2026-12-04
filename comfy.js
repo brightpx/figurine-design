@@ -125,10 +125,11 @@ function buildWorkflow(preset, opts) {
     }
   }
   // Chat resolution applies to image latent/scheduler nodes only — 3D worker
-  // settings and every other node type are left untouched.
+  // settings and every other node type are left untouched. Only the four pinned
+  // chat sizes are accepted; anything else is ignored (no job failure).
   if (opts.resolution !== undefined && opts.resolution !== null && opts.resolution !== "") {
     const resolution = Number(opts.resolution);
-    if (Number.isFinite(resolution)) {
+    if ([512, 768, 1024, 1536].includes(resolution)) {
       for (const node of Object.values(wf)) {
         if (!["EmptyLatentImage", "EmptyFlux2LatentImage",
           "EmptyHiDreamO1LatentImage", "Flux2Scheduler"].includes(node.class_type)) continue;
