@@ -13,9 +13,11 @@ assert.ok(html.includes("chatModelPicker") && html.includes("chatMessages"));
 assert.ok(html.includes("chatTranslate"), "chat composer must expose a TH→EN translate button");
 assert.ok(html.includes("chatAttachPreview") && js.includes("createObjectURL"),
   "selected gallery image must show a local thumbnail before sending");
-assert.ok(/<label class="chatAttach" for="chatAttach"/.test(html) &&
+assert.ok(/<button[^>]*id="chatAttachButton"/.test(html) &&
   /id="chatAttach"[^>]*type="file"[^>]*accept="image\/\*"/.test(html),
-  "bottom + must be a labeled image input that opens the Android gallery");
+  "bottom + must be a real button that opens the Android gallery");
+assert.ok(js.includes("attachButton.addEventListener"),
+  "gallery button must explicitly call the hidden file input");
 assert.ok(!/id="chatAttach"[^>]*hidden/.test(html) && css.includes("chatAttachInput"),
   "file input must be visually hidden rather than attribute-hidden for Android");
 assert.ok(/attachLabel[\s\S]*attach\.click\(\)/.test(js),
@@ -57,7 +59,7 @@ assert.ok(js.includes("preventHorizontalScroll"),
 // Additional pins from the brief / controller ruling.
 for (const id of [
   "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
-  "chatComposer", "chatAttach", "chatPrompt", "chatSend",
+  "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
 ]) {
   assert.ok(html.includes(`id="${id}"`), `chat shell must expose #${id}`);
 }
@@ -155,7 +157,7 @@ async function main() {
   const elements = {};
   for (const id of [
     "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
-    "chatComposer", "chatAttach", "chatPrompt", "chatSend",
+    "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
     "chatClear", "chatModelStrength",
   ]) {
     elements[id] = fakeEl("div");
@@ -224,7 +226,7 @@ async function main() {
   const emptyElements = {};
   for (const id of [
     "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
-    "chatComposer", "chatAttach", "chatPrompt", "chatSend",
+    "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
     "chatClear", "chatModelStrength",
   ]) {
     emptyElements[id] = fakeEl("div");
@@ -266,7 +268,7 @@ async function main() {
     const els = {};
     for (const id of [
       "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
-      "chatComposer", "chatAttach", "chatPrompt", "chatSend",
+      "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
       "chatClear", "chatModelStrength",
     ]) {
       els[id] = fakeEl("div");

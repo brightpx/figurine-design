@@ -880,10 +880,11 @@
   }
 
   function refreshAttach(input) {
-    const label = input && input.parentElement;
-    if (!label || !label.classList) return;
-    if (pendingFile) label.classList.add("hasImage");
-    else label.classList.remove("hasImage");
+    void input;
+    const button = byId("chatAttachButton");
+    if (!button || !button.classList) return;
+    if (pendingFile) button.classList.add("hasImage");
+    else button.classList.remove("hasImage");
   }
 
   function showAttachPreview(file) {
@@ -1093,12 +1094,9 @@
     const picker = byId("chatModelPicker");
     if (picker) picker.addEventListener("change", refreshModelStrength);
 
-    const attachLabel = attach.parentElement;
-    if (attachLabel && typeof attachLabel.addEventListener === "function") {
-      attachLabel.addEventListener("click", (event) => {
-        event.preventDefault();
-        attach.click();
-      });
+    const attachButton = byId("chatAttachButton");
+    if (attachButton && typeof attachButton.addEventListener === "function") {
+      attachButton.addEventListener("click", () => attach.click());
     }
     attach.addEventListener("change", () => {
       const file = attach.files && attach.files[0] ? attach.files[0] : null;
