@@ -7,8 +7,13 @@
 <style>
   :root { --accent: #0a84ff; --ink: #1b2b3a; --line: #d8dee5; --muted: #6b7785; --soft: #f4f6f9; }
   * { box-sizing: border-box; }
-  body { font-family: system-ui, "Segoe UI", Tahoma, sans-serif; margin: 0; color: var(--ink); background: #fff; line-height: 1.6; }
-  .topbar { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.5rem; border-bottom: 1px solid var(--line); font-size: 1.1rem; }
+  body { font-family: system-ui, "Segoe UI", Tahoma, sans-serif; margin: 0; color: var(--ink); background: #fff; line-height: 1.6; padding-top: 86px; }
+  .topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 40; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 1.5rem; border-bottom: 1px solid var(--line); background: rgba(255,255,255,.97); backdrop-filter: blur(6px); font-size: 1.1rem; }
+  .metrics { display: flex; align-items: center; gap: 1rem; }
+  .metric { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.72rem; color: var(--muted); line-height: 1.1; }
+  .metric b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .metric canvas { width: 104px; height: 26px; background: var(--soft); border-radius: 4px; }
+  #stopBtn { margin: 0; padding: 0.35rem 0.75rem; font-size: 0.78rem; white-space: nowrap; }
   .brand b { font-size: 1.3rem; letter-spacing: 0.02em; }
   .brand .accent { color: var(--accent); }
   .brand .studio { color: var(--muted); font-size: 0.9rem; margin-left: 0.4rem; }
@@ -63,7 +68,13 @@
 <body>
 <div class="topbar">
   <div class="brand"><span class="accent">AI</span> <b>PLAYGROUND</b> <span class="studio">studio</span><span class="from">from Intel® — ฟิกเกอร์ 3D</span></div>
-  <div>⚙ &nbsp; ?</div>
+  <div class="metrics">
+    <div class="metric"><span>GPU <b id="gpuVal">--</b></span><canvas id="gpuGraph" width="104" height="26"></canvas></div>
+    <div class="metric"><span>CPU <b id="cpuVal">--</b></span><canvas id="cpuGraph" width="104" height="26"></canvas></div>
+    <div class="metric"><span>RAM <b id="memVal">--</b></span><canvas id="memGraph" width="104" height="26"></canvas></div>
+    <button id="stopBtn" type="button" class="ghost">🧹 คืน RAM / หยุด gen</button>
+    <span>⚙ &nbsp; ?</span>
+  </div>
 </div>
 <div class="wrap">
 <h1>Let's Generate</h1>
@@ -406,6 +417,68 @@ let models = [];
 let activeId = null;
 const panels = new Map();
 
+// Fixed-header live metrics (GPU/CPU/RAM) + one-click VRAM reclaim.
+const metricHistory = { gpu: [], cpu: [], mem: [] };
+const metricColors = { gpu: "#7c3aed", cpu: "#0a84ff", mem: "#16a34a" };
+function drawMetric(canvas, values, color) {
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#f4f6f9";
+  ctx.fillRect(0, 0, w, h);
+  if (!values.length) return;
+  const arr = values.slice(-60);
+  ctx.beginPath();
+  arr.forEach((v, i) => {
+    const x = (i / Math.max(1, arr.length - 1)) * w;
+    const y = h - (Math.max(0, Math.min(100, v)) / 100) * h;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+async function pollMetrics() {
+  try {
+    const m = await (await fetch('/api/metrics')).json();
+    const values = { gpu: m.gpu ? m.gpu.usedPct : null, cpu: m.cpu, mem: m.mem ? m.mem.usedPct : null };
+    for (const key of Object.keys(values)) {
+      if (values[key] == null) continue;
+      const hist = metricHistory[key];
+      hist.push(values[key]);
+      if (hist.length > 60) hist.shift();
+      drawMetric(document.getElementById(key + "Graph"), hist, metricColors[key]);
+    }
+    document.getElementById("gpuVal").textContent = m.gpu ? Math.round(m.gpu.usedPct) + "%" : "--";
+    document.getElementById("cpuVal").textContent = Math.round(m.cpu || 0) + "%";
+    document.getElementById("memVal").textContent = Math.round(m.mem ? m.mem.usedPct : 0) + "%";
+    document.getElementById("stopBtn").title = m.gpu
+      ? `GPU ${Math.round((m.gpu.total - m.gpu.free) / 1024 ** 3)} / ${Math.round(m.gpu.total / 1024 ** 3)} GB`
+      : "ComfyUI ไม่ได้รัน";
+  } catch { /* server restarting */ }
+}
+setInterval(pollMetrics, 1500);
+pollMetrics();
+
+document.getElementById("stopBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("stopBtn");
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = "⏳ กำลังคืน RAM...";
+  try {
+    const r = await fetch("/api/comfy/stop", { method: "POST" });
+    const j = await r.json();
+    document.getElementById("status").textContent = r.ok
+      ? `หยุด gen แล้ว${j.interrupted ? " (interrupt)" : ""}${j.freed ? " · คืน VRAM แล้ว" : " · คืน VRAM ไม่สำเร็จ"}`
+      : "คืน RAM ไม่สำเร็จ";
+  } catch {
+    document.getElementById("status").textContent = "คืน RAM ไม่สำเร็จ: ต่อเซิร์ฟเวอร์ไม่ได้";
+  }
+  btn.textContent = old;
+  btn.disabled = false;
+});
+
 const SETTING_HELP = {
   "Prompt": "ข้อความบรรยายภาพที่ต้องการ — ยิ่งชัดเจนยิ่งตรงใจ",
   "Seed": "เลขกำหนดจุดเริ่มสุ่ม: -1 = สุ่มใหม่ทุกครั้ง, ใส่เลขเดิม = ได้ภาพคล้ายเดิม",
@@ -623,8 +696,59 @@ function collectParams(panel) {
   return params;
 }
 
+function clearModelPolls(panel) {
+  for (const timer of panel._modelPolls || []) clearInterval(timer);
+  panel._modelPolls = [];
+}
+
+// Re-attach progress polling for downloads started in a previous page/session.
+function attachModelStatusPoll(panel, m, btn, state) {
+  panel._modelPolls = (panel._modelPolls || []).filter((t) => {
+    if (t.modelId === m.id) { clearInterval(t); return false; }
+    return true;
+  });
+  const stop = (status) => status === "absent" || status === "done" || status === "failed";
+  const refresh = async () => {
+    try {
+      const r = await fetch(`/api/models/${encodeURIComponent(m.id)}/status`);
+      if (r.status === 404) return "absent"; // never started — stop polling
+      const s = await r.json();
+      const last = (s.log || []).slice(-1)[0] || "";
+      state.textContent = `${s.status}${last ? " — " + last.slice(0, 80) : ""}`;
+      if (s.status === "done") {
+        btn.textContent = "✓ ติดตั้งแล้ว";
+        btn.disabled = true;
+        const fresh = await (await fetch("/api/models")).json();
+        models = fresh.models || [];
+        const preset = presets.find((p) => p.id === panel.dataset.presetId);
+        if (preset) renderModels(panel, preset); // clears this poll too
+      } else if (s.status === "failed") {
+        btn.textContent = "ลองใหม่";
+        btn.disabled = false;
+      } else if (s.status === "running") {
+        btn.textContent = "กำลังโหลด...";
+        btn.disabled = true;
+      }
+      return s.status;
+    } catch { return "error"; }
+  };
+  refresh().then((status) => {
+    if (stop(status)) return;
+    panel._modelPolls = panel._modelPolls || [];
+    const timer = setInterval(async () => {
+      if (!stop(await refresh())) return;
+      const i = panel._modelPolls.indexOf(timer);
+      if (i >= 0) panel._modelPolls.splice(i, 1);
+      clearInterval(timer);
+    }, 1500);
+    timer.modelId = m.id;
+    panel._modelPolls.push(timer);
+  });
+}
+
 function renderModels(panel, preset) {
   const host = panel.querySelector("#presetModels");
+  clearModelPolls(panel);
   host.replaceChildren();
   const required = preset.requiredModels || [];
   if (required.length === 0) {
@@ -669,6 +793,7 @@ function renderModels(panel, preset) {
     btn.addEventListener("click", () => startModelDownload(m, btn, state, panel));
     row.append(name, state, btn);
     host.append(row);
+    if (!m.installed) attachModelStatusPoll(panel, m, btn, state);
   }
 }
 
@@ -678,7 +803,8 @@ function setProgress(panel, mode, text, pct) {
   wrap.hidden = false;
   const uploadBar = panel.querySelector("#uploadBar");
   uploadBar.max = 100;
-  uploadBar.value = Math.max(0, Math.min(100, Number(pct) || 0));
+  if (pct == null) uploadBar.removeAttribute("value"); // indeterminate: no real progress yet
+  else uploadBar.value = Math.max(0, Math.min(100, Number(pct) || 0));
   panel.querySelector("#progressLabel").textContent = text;
 }
 
@@ -687,19 +813,18 @@ function elapsedSec(panel) {
   return st.jobStart ? Math.floor((Date.now() - st.jobStart) / 1000) : 0;
 }
 
-function expectedSeconds(job) {
-  if (job.engine === "hunyuan-xpu") {
-    const stepFactor = (job.steps || 20) / 20;
-    const octreeFactor = Math.pow((job.octree || 256) / 256, 2);
-    return Math.round(390 * stepFactor * octreeFactor);
-  }
-  if (job.engine === "cpu-free") return 50;
-  if (job.engine === "online") return 120;
-  return 10;
-}
-
-function workingPercent(job, panel) {
-  return Math.min(95, Math.round((elapsedSec(panel) / Math.max(1, expectedSeconds(job))) * 100));
+async function refreshJobProgress(panel, job) {
+  const preset = presets.find((p) => p.id === (job.preset || panel.dataset.presetId));
+  const kind = mediaKind(preset);
+  if (kind === "3d" || kind === "none") return; // runner gives no step counter
+  try {
+    const g = await (await fetch('/api/comfy/progress')).json();
+    if (!g || !(Number(g.max) > 0) || g.pct == null) return;
+    const label = kind === "video" ? "วิดีโอ" : "รูปภาพ";
+    setProgress(panel, "working",
+      `กำลัง gen ${label}... ขั้นที่ ${Math.round(g.value)}/${g.max} (${g.pct}%) · รอมาแล้ว ${elapsedSec(panel)} วิ`,
+      g.pct);
+  } catch { /* keep the elapsed-time display */ }
 }
 
 function showInPanel(job, panel) {
@@ -717,8 +842,9 @@ function showInPanel(job, panel) {
     "preset: " + (job.preset || "-"),
   ];
   if (job.status === "queued" || job.status === "running") {
-    const pct = workingPercent(job, panel);
-    setProgress(panel, "working", `กำลังทำฟิกเกอร์... ${pct}% (รอมาแล้ว ${elapsedSec(panel)} วินาที)`, pct);
+    const kind = mediaKind(presets.find((p) => p.id === (job.preset || panel.dataset.presetId)));
+    const label = kind === "3d" ? "ทำฟิกเกอร์" : "gen รูปภาพ";
+    setProgress(panel, "working", `กำลัง${label}... รอมาแล้ว ${elapsedSec(panel)} วินาที`, null);
     lines.push("งานอยู่ในคิว — runner จะเริ่มอัตโนมัติ");
   } else {
     setProgress(panel, "hide");
@@ -766,6 +892,7 @@ async function poll(panel) {
   if (!res.ok) { panel.querySelector("#status").textContent = "ไม่พบงานนี้แล้ว"; clearInterval(st.timer); return; }
   const job = await res.json();
   showInPanel(job, panel);
+  if (job.status === "queued" || job.status === "running") await refreshJobProgress(panel, job);
   if (job.status === "done" || job.status === "failed") clearInterval(st.timer);
 }
 
@@ -808,25 +935,7 @@ async function startModelDownload(m, btn, state, panel) {
     });
     const body = await res.json();
     if (!res.ok && !body.alreadyInstalled) throw new Error(body.error || res.status);
-    const timer = setInterval(async () => {
-      try {
-        const r = await fetch(`/api/models/${encodeURIComponent(m.id)}/status`);
-        const s = await r.json();
-        const last = (s.log || []).slice(-1)[0] || "";
-        state.textContent = `${s.status}${last ? " — " + last.slice(0, 80) : ""}`;
-        if (s.status === "done" || s.status === "failed") {
-          clearInterval(timer);
-          btn.textContent = s.status === "done" ? "✓ ติดตั้งแล้ว" : "ลองใหม่";
-          btn.disabled = s.status === "done";
-          if (s.status === "done") {
-            const fresh = await (await fetch("/api/models")).json();
-            models = fresh.models || [];
-            const preset = presets.find((p) => p.id === panel.dataset.presetId);
-            if (preset) renderModels(panel, preset);
-          }
-        }
-      } catch { /* retry */ }
-    }, 1500);
+    attachModelStatusPoll(panel, m, btn, state);
   } catch (err) {
     state.textContent = "โหลดไม่สำเร็จ: " + (err.message || err);
     btn.disabled = false;
@@ -871,7 +980,7 @@ function renderFormFields(panel, preset) {
 }
 
 async function runImageGeneration(panel, preset, params) {
-  setProgress(panel, "working", "กำลัง gen รูปภาพ... 50%", 50);
+  setProgress(panel, "working", "กำลังเริ่ม gen รูปภาพ...", null);
   let gr;
   try {
     if (preset.uploadImage) {
@@ -901,7 +1010,7 @@ async function runImageGeneration(panel, preset, params) {
   st.jobId = gj.id; st.jobStart = Date.now();
   localStorage.setItem("figurineJobId:" + preset.id, gj.id);
   localStorage.removeItem("figurinePending:" + preset.id);
-  setProgress(panel, "working", "กำลัง gen รูปภาพ... 50%", 50);
+  setProgress(panel, "working", "กำลังเริ่ม gen รูปภาพ...", null);
   clearInterval(st.timer);
   st.timer = setInterval(() => poll(panel), 3000);
 }

@@ -1,0 +1,93 @@
+// tests/comfy-timeout.test.js — generation waits long enough for the requested
+// steps and interrupts ComfyUI when the client gives up.
+const assert = require("node:assert/strict");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+
+// 1. Timeout scales with steps and resolution (hand-derived: 180s model load
+//    + 60s per step at 1024x1024, 10min floor / 45min ceiling).
+const preset = {
+  workflow: {
+    6: { class_type: "EmptyLatentImage", inputs: { width: 1024, height: 1024, batch_size: 1 } },
+  },
+};
+const big = {
+  workflow: {
+    6: { class_type: "EmptyLatentImage", inputs: { width: 2048, height: 2048, batch_size: 1 } },
+  },
+};
+assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 8 }), 660000);
+assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 20 }), 1380000);
+assert.equal(require("../comfy").generationTimeoutMs(big, { steps: 8 }), 2100000);
+
+// 2. Real sampler progress is parsed from ComfyUI's websocket messages.
+{
+  const comfy = require("../comfy");
+  comfy.applyProgressMessage(JSON.stringify({
+    type: "progress_state",
+    data: { prompt_id: "p1", nodes: { 3: { max: 1, value: 1 }, 7: { max: 8, value: 3 } } },
+  }));
+  const p = comfy.progress();
+  assert.equal(p.prompt_id, "p1");
+  assert.equal(p.max, 8);
+  assert.equal(p.value, 3);
+  assert.equal(p.pct, 38);
+  comfy.applyProgressMessage(JSON.stringify({
+    type: "progress", data: { prompt_id: "p1", value: 8, max: 8 },
+  }));
+  assert.equal(comfy.progress().pct, 100);
+}
+
+// 3. A timed-out client stops the GPU work instead of leaving it running.
+async function main() {
+  let interrupted = 0;
+  let freed = 0;
+  const server = http.createServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/system_stats" && req.method === "GET") return res.end("{}");
+    if (req.url === "/prompt" && req.method === "POST") return res.end(JSON.stringify({ prompt_id: "p1" }));
+    if (req.url === "/history/p1" && req.method === "GET") return res.end("{}");
+    if (req.url === "/interrupt" && req.method === "POST") { interrupted++; return res.end("{}"); }
+    if (req.url === "/free" && req.method === "POST") { freed++; return res.end("{}"); }
+    res.statusCode = 404;
+    res.end("{}");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  process.env.COMFY_URL = `http://127.0.0.1:${server.address().port}`;
+  delete require.cache[require.resolve("../comfy")]; // BASE is read at module load
+  const comfy = require("../comfy");
+
+  let message = "";
+  try {
+    await comfy.generate(preset, { steps: 8, timeoutMs: 1000 });
+  } catch (err) {
+    message = String(err && err.message ? err.message : err);
+  }
+  assert.match(message, /timed out/i);
+  assert.equal(interrupted, 1, "timeout must interrupt the running ComfyUI prompt");
+  assert.equal(freed, 1, "timeout must free VRAM so the next run does not OOM");
+
+  const stopped = await comfy.stopGeneration();
+  assert.deepEqual(stopped, { interrupted: true, freed: true });
+  assert.equal(interrupted, 2);
+  assert.equal(freed, 2);
+
+  // The UI's stop button reaches the same behavior through the HTTP endpoint.
+  process.env.DATA_DIR = path.join(os.tmpdir(), "fig-comfy-stop-" + process.pid);
+  const app = require("../server");
+  const listener = app.start(0);
+  await new Promise((resolve) => listener.once("listening", resolve));
+  const res = await fetch(`http://127.0.0.1:${listener.address().port}/api/comfy/stop`, { method: "POST" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { interrupted: true, freed: true });
+  assert.equal(interrupted, 3);
+  assert.equal(freed, 3);
+  await new Promise((resolve) => listener.close(resolve));
+  listener.stopRunner();
+
+  await new Promise((resolve) => server.close(resolve));
+  console.log("figurine-comfy-timeout tests PASS");
+}
+
+main().catch((err) => { console.error(err); process.exit(1); });

@@ -43,8 +43,10 @@ async function main() {
     "viewer hint must explain horizontal=Y and vertical=X drag");
   assert.ok(html.includes("camera.up.set(0, 0, 1)") && html.includes("function cameraAngles"),
     "viewer must compute orbit around the model's Z-up vertical axis");
-  assert.ok(html.includes("function workingPercent") && html.includes("uploadBar.value ="),
-    "progress bar must be determinate with a percentage");
+  assert.ok(html.includes("function refreshJobProgress") && html.includes("/api/comfy/progress"),
+    "generation progress must come from ComfyUI's real step counter");
+  assert.ok(html.includes("uploadBar.value =") && html.includes("removeAttribute(\"value\")"),
+    "progress bar must be determinate only when a real percentage exists");
   assert.ok(html.includes("import_glb.py"), "UI must point to textured GLB import path");
   assert.ok(html.includes("localStorage") && html.includes("figurineJobId"),
     "UI must restore the active job after reload");
@@ -56,6 +58,17 @@ async function main() {
     html.includes("/api/import-glb"), "UI must have a GLB import button wired to the endpoint");
   assert.ok(html.includes('id="presetTabs"') && html.includes('id="presetModels"') &&
     html.includes("/api/models/download"), "UI must put model downloads inside each preset tab");
+  assert.ok(html.includes('id="stopBtn"') && html.includes('fetch("/api/comfy/stop"'),
+    "UI must have a stop button that interrupts generation and frees VRAM");
+  assert.ok(html.includes('id="gpuGraph"') && html.includes('id="cpuGraph"') &&
+    html.includes('id="memGraph"') && html.includes("fetch('/api/metrics')"),
+    "fixed header must draw live GPU/CPU/MEM graphs");
+  assert.ok(html.includes('position:fixed') && html.includes('padding-top:'),
+    "metrics header must be fixed without covering page content");
+  assert.ok(html.includes("function attachModelStatusPoll") && html.includes("clearModelPolls(panel)"),
+    "model status polling must be re-attached after a page refresh");
+  assert.ok(html.includes("/api/models/${encodeURIComponent(m.id)}/status"),
+    "restored polls must read each model's live server status");
   assert.ok(html.includes('m.repoId.split("/").pop()'),
     "model labels must include repo name so variants are distinguishable");
   assert.ok(html.includes('id="jobPanelTemplate"') && html.includes("tab-panel"),

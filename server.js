@@ -4,6 +4,7 @@
 
 const express = require("express");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { execFile } = require("node:child_process");
@@ -24,6 +25,7 @@ app.use(express.json());
 const ROOT = __dirname;
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data");
 const STAGING_DIR = path.join(DATA_DIR, "_staging");
+const activeDownloads = new Set(); // model ids with a live downloader in this server
 
 fs.mkdirSync(STAGING_DIR, { recursive: true });
 
@@ -404,8 +406,9 @@ app.get("/api/models/:id/status", (req, res) => {
 });
 
 function startDownload(m) {
-  if (!m || m.installed) return null;
+  if (!m || m.installed || activeDownloads.has(m.id)) return null;
   fs.mkdirSync(path.dirname(m.localPath), { recursive: true });
+  activeDownloads.add(m.id);
   downloads.start(m.id, {
     name: m.name, repoId: m.repoId, filename: m.filename,
     localPath: m.localPath, gb: m.gb || null,
@@ -424,8 +427,18 @@ function startDownload(m) {
   };
   child.stdout.on("data", consume);
   child.stderr.on("data", consume);
-  child.on("error", (e) => { downloads.log(m.id, String(e)); downloads.done(m.id, false); });
+  child.on("error", (e) => {
+    activeDownloads.delete(m.id);
+    downloads.log(m.id, String(e));
+    downloads.done(m.id, false);
+  });
   child.on("close", (code) => {
+    activeDownloads.delete(m.id);
+    if (code === 3) {
+      // Another session owns the lock; leave its status/progress untouched.
+      downloads.log(m.id, "another downloader is active; kept existing status");
+      return;
+    }
     if (code === 0 && fs.existsSync(m.localPath)) {
       downloads.progress(m.id, 100);
       downloads.done(m.id, true);
@@ -450,9 +463,64 @@ app.post("/api/models/download", (req, res) => {
   if (!m) return res.status(404).json({ error: "unknown model id" });
   if (m.installed) return res.status(200).json({ id: m.id, status: "done", alreadyInstalled: true });
   const existing = downloads.get(m.id);
-  if (existing && existing.status === "running") return res.status(202).json({ id: m.id, status: "running" });
+  if (activeDownloads.has(m.id) || (existing && existing.status === "running")) {
+    return res.status(202).json({ id: m.id, status: "running" });
+  }
   startDownload(m);
   return res.status(202).json({ id: m.id, status: "running", path: m.localPath });
+});
+
+// CPU % from successive os.cpus() snapshots (sampled on each metrics request).
+let cpuPrev = os.cpus().map((c) => c.times);
+function cpuPercent() {
+  const cur = os.cpus().map((c) => c.times);
+  let idle = 0;
+  let used = 0;
+  for (let i = 0; i < cur.length; i++) {
+    const a = cpuPrev[i] || {};
+    const b = cur[i];
+    idle += Math.max(0, (b.idle || 0) - (a.idle || 0));
+    used += Math.max(0,
+      ((b.user || 0) + (b.nice || 0) + (b.sys || 0) + (b.irq || 0)) -
+      ((a.user || 0) + (a.nice || 0) + (a.sys || 0) + (a.irq || 0)));
+  }
+  cpuPrev = cur;
+  const total = idle + used;
+  return total > 0 ? Math.round((used * 1000) / total) / 10 : 0;
+}
+
+app.get("/api/metrics", async (_req, res) => {
+  const total = os.totalmem();
+  const free = os.freemem();
+  const out = {
+    cpu: cpuPercent(),
+    mem: { total, free, usedPct: Math.round(((total - free) * 1000) / total) / 10 },
+    gpu: null,
+    ts: Date.now(),
+  };
+  const stats = await comfy.systemStats();
+  const d = stats && stats.devices && stats.devices[0];
+  if (d) {
+    const vramTotal = Number(d.torch_vram_total || d.vram_total || 0);
+    const vramFree = Number(d.torch_vram_free ?? d.vram_free ?? 0);
+    out.gpu = {
+      name: d.name || "",
+      total: vramTotal,
+      free: vramFree,
+      usedPct: vramTotal ? Math.round(((vramTotal - vramFree) * 1000) / vramTotal) / 10 : 0,
+    };
+  }
+  return res.json(out);
+});
+
+app.get("/api/comfy/progress", (_req, res) => res.json(comfy.progress() || {}));
+
+app.post("/api/comfy/stop", async (_req, res) => {
+  try {
+    return res.json(await comfy.stopGeneration());
+  } catch (err) {
+    return res.status(500).json({ error: String(err && err.message ? err.message : err) });
+  }
 });
 
 app.get("/api/jobs/:id", (req, res) => {

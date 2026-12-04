@@ -28,6 +28,9 @@ const DIR = process.env.COMFY_DIR ||
   "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI";
 const ROOT = path.join(__dirname, "data", "comfy");
 let child = null;
+let progressSocket = null;
+let progressWatch = null;
+let lastProgress = null;
 
 async function alive() {
   try {
@@ -151,6 +154,123 @@ function buildWorkflow(preset, opts) {
   return wf;
 }
 
+// Model loading (~3min) plus ~60s per step at 1024x1024, scaled by the
+// workflow's actual resolution/batch. Measured Krea 2 Turbo runs took >6min
+// for 8 steps on the Arc 130T, so 8 steps get 11min and 20 steps get 23min.
+function generationTimeoutMs(preset, opts = {}) {
+  let width = 1024;
+  let height = 1024;
+  let batch = 1;
+  for (const node of Object.values((preset && preset.workflow) || {})) {
+    if (node.class_type === "EmptyLatentImage" && node.inputs) {
+      width = Number(node.inputs.width) || width;
+      height = Number(node.inputs.height) || height;
+      batch = Number(node.inputs.batch_size) || batch;
+    }
+  }
+  const steps = Math.max(1, Number(opts.steps) || 8);
+  const scale = (width * height * batch) / (1024 * 1024);
+  const raw = 180000 + steps * 60000 * scale;
+  return Math.min(45 * 60 * 1000, Math.max(10 * 60 * 1000, Math.ceil(raw / 1000) * 1000));
+}
+
+// ComfyUI publishes real sampler progress over its websocket to clients using
+// the same client_id as the submitted prompt. The HTTP API has no /progress.
+function applyProgressMessage(raw) {
+  try {
+    const msg = JSON.parse(raw);
+    if (msg.type === "progress_state" && msg.data && msg.data.nodes) {
+      for (const node of Object.values(msg.data.nodes)) {
+        if (Number(node.max) > 1 && node.value != null) {
+          lastProgress = {
+            prompt_id: msg.data.prompt_id || "",
+            value: Number(node.value),
+            max: Number(node.max),
+            ts: Date.now(),
+          };
+          return lastProgress;
+        }
+      }
+    }
+    if (msg.type === "progress" && msg.data && Number(msg.data.max) > 0) {
+      lastProgress = {
+        prompt_id: msg.data.prompt_id || "",
+        value: Number(msg.data.value),
+        max: Number(msg.data.max),
+        ts: Date.now(),
+      };
+    }
+  } catch { /* ignore non-JSON messages */ }
+  return lastProgress;
+}
+
+function progress() {
+  if (!lastProgress || Date.now() - lastProgress.ts > 60000) return null;
+  return {
+    ...lastProgress,
+    pct: Math.min(100, Math.max(0, Math.round((lastProgress.value / lastProgress.max) * 100))),
+  };
+}
+
+function startProgressWatch() {
+  if (progressWatch || typeof WebSocket === "undefined") return;
+  const url = new URL(BASE);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = "/ws";
+  url.searchParams.set("clientId", "figurine-design");
+  url.searchParams.set("token", TOKEN);
+  const endpoint = url.toString();
+  const connect = () => {
+    if (progressSocket && progressSocket.readyState === WebSocket.OPEN) return;
+    try {
+      const socket = new WebSocket(endpoint);
+      socket.onmessage = (e) => applyProgressMessage(String(e.data));
+      socket.onclose = () => { progressSocket = null; };
+      socket.onerror = () => { try { socket.close(); } catch { /* ignore */ } };
+      progressSocket = socket;
+    } catch { /* retry on next tick */ }
+  };
+  connect();
+  progressWatch = setInterval(connect, 2000);
+  progressWatch.unref?.();
+}
+
+async function systemStats() {
+  try {
+    const r = await fetch(BASE + "/system_stats", {
+      headers: { Authorization: "Bearer " + TOKEN },
+      signal: AbortSignal.timeout(2000),
+    });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function interrupt() {
+  try {
+    await api("/interrupt", { method: "POST" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Krea 2 Turbo loads >14GB on a 16GB Arc; leftover models cause an XPU OOM on
+// the next run. /free unloads them and empties PyTorch's cached memory.
+async function freeMemory() {
+  try {
+    await api("/free", { method: "POST", body: { unload_models: true, free_memory: true } });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function stopGeneration() {
+  return { interrupted: await interrupt(), freed: await freeMemory() };
+}
+
 async function generate(preset, opts, onLog = () => {}) {
   if (!(await ensure())) throw new Error("ComfyUI could not start from the installed AI Playground code");
   const wf = buildWorkflow(preset, opts);
@@ -160,8 +280,12 @@ async function generate(preset, opts, onLog = () => {}) {
   })).json();
   const id = created.prompt_id;
   if (!id) throw new Error("ComfyUI did not return prompt_id: " + JSON.stringify(created));
+  lastProgress = null;
+  startProgressWatch();
 
-  for (let i = 0; i < 180; i++) {
+  const timeoutMs = Number(opts.timeoutMs) || generationTimeoutMs(preset, opts);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 2000));
     const hist = await (await api("/history/" + encodeURIComponent(id))).json();
     const entry = hist[id];
@@ -179,7 +303,12 @@ async function generate(preset, opts, onLog = () => {}) {
       return { buffer: Buffer.from(await res.arrayBuffer()), filename: img.filename };
     }
   }
-  throw new Error("ComfyUI generation timed out");
+  await stopGeneration();
+  throw new Error(`ComfyUI generation timed out after ${Math.round(timeoutMs / 1000)}s (prompt ${id} interrupted, VRAM freed)`);
 }
 
-module.exports = { BASE, alive, ensure, stop, comfyArgs, buildWorkflow, generate };
+module.exports = {
+  BASE, alive, ensure, stop, comfyArgs, buildWorkflow,
+  generationTimeoutMs, applyProgressMessage, progress, systemStats,
+  interrupt, freeMemory, stopGeneration, generate,
+};
