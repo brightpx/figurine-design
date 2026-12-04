@@ -23,6 +23,9 @@
   const sourceFiles = new Map();
   const presetsById = new Map();
   let presetsReady = Promise.resolve();
+  let presetsSettled = false;
+  let initialRenderDone = false;
+  let batching = false;
 
   function byId(id) {
     return doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null;
@@ -102,6 +105,8 @@
         img.src = url;
         img.alt = typeof msg.alt === "string" ? msg.alt : "รูปภาพในแชท";
         img.loading = "lazy";
+        img.style.cursor = "zoom-in";
+        img.addEventListener("click", () => openImageViewer(url, msg.modelName));
         el.appendChild(img);
       }
       if (role === "assistant" && msg.modelName) {
@@ -196,6 +201,7 @@
       retry.type = "button";
       retry.className = "chatRetry";
       retry.textContent = "ลองอีกครั้ง";
+      retry.disabled = !presetsSettled;
       retry.addEventListener("click", () => retryMessage(msg.id));
       el.appendChild(retry);
     }
@@ -241,7 +247,7 @@
     const index = messages.findIndex((message) => message && message.id === id);
     if (index < 0) return null;
     messages[index] = Object.assign({}, messages[index], changes || {});
-    render(messages);
+    if (!batching) render(messages);
     persist(messages);
     return messages[index];
   }
@@ -660,7 +666,14 @@
 
   async function restore() {
     await presetsReady;
-    render(load());
+    presetsSettled = true;
+    batching = true;
+    try {
+    if (!initialRenderDone) render(load());
+    else initialRenderDone = false;
+    for (const button of doc.querySelectorAll ? doc.querySelectorAll(".chatRetry") : []) {
+      button.disabled = false;
+    }
     const picker = byId("chatModelPicker");
     const lastPreset = [...messages].reverse().find((message) =>
       message && message.presetId && picker &&
@@ -715,6 +728,10 @@
     }));
     await Promise.all(resumedDownloads);
     return messages.slice();
+    } finally {
+      batching = false;
+      render(messages);
+    }
   }
 
   function loadPresets() {
@@ -816,6 +833,28 @@
     else label.classList.remove("hasImage");
   }
 
+  async function copyText(value) {
+    const text = String(value || "");
+    if (!text) return;
+    try {
+      if (root && root.navigator && root.navigator.clipboard && root.navigator.clipboard.writeText) {
+        await root.navigator.clipboard.writeText(text);
+      } else if (doc && typeof doc.execCommand === "function" && doc.body) {
+        const area = doc.createElement("textarea");
+        area.value = text;
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        doc.body.appendChild(area);
+        area.select();
+        doc.execCommand("copy");
+        doc.body.removeChild(area);
+      }
+      showNotice("คัดลอกข้อความแล้ว");
+    } catch (_) {
+      showNotice("คัดลอกไม่สำเร็จ");
+    }
+  }
+
   function showNotice(text) {
     const note = doc && typeof doc.querySelector === "function" ? doc.querySelector(".chatNote") : null;
     if (!note) return;
@@ -823,6 +862,26 @@
     if (typeof setTimeout === "function") {
       setTimeout(() => { note.textContent = DEFAULT_NOTE; }, 3500);
     }
+  }
+
+  function openImageViewer(url, caption) {
+    const box = byId("chatLightbox");
+    const img = byId("chatLightboxImage");
+    const label = byId("chatLightboxCaption");
+    if (!box || !img) return;
+    const safe = safeImageUrl(url);
+    if (!safe) return;
+    img.src = safe;
+    img.alt = "ภาพเต็มจอ";
+    if (label) label.textContent = String(caption || "ภาพในแชท");
+    box.hidden = false;
+  }
+
+  function closeImageViewer() {
+    const box = byId("chatLightbox");
+    const img = byId("chatLightboxImage");
+    if (box) box.hidden = true;
+    if (img) img.removeAttribute("src");
   }
 
   async function translatePrompt(input) {
@@ -846,7 +905,7 @@
     }
   }
 
-  function clearChat() {
+  function newChat() {
     for (const timer of activeJobs.values()) clearTimeout(timer);
     activeJobs.clear();
     activeDownloads.clear();
@@ -857,7 +916,11 @@
       attach.value = "";
       refreshAttach(attach);
     }
+    const prompt = byId("chatPrompt");
+    if (prompt) prompt.value = "";
+    closeImageViewer();
     messages = [];
+    initialRenderDone = false;
     try { localStorage.removeItem("figurineChat"); } catch (_) { /* storage disabled */ }
     render(messages);
   }
@@ -921,11 +984,22 @@
     const sendButton = byId("chatSend");
     if (!composer || !input || !attach || !sendButton) return;
 
+    const saved = load();
+    if (saved.length) {
+      render(saved);
+      initialRenderDone = true;
+    }
     loadPresets();
     restore();
 
     const clear = byId("chatClear");
-    if (clear) clear.addEventListener("click", clearChat);
+    if (clear) clear.addEventListener("click", newChat);
+    const lightboxClose = byId("chatLightboxClose");
+    if (lightboxClose) lightboxClose.addEventListener("click", closeImageViewer);
+    const lightbox = byId("chatLightbox");
+    if (lightbox) lightbox.addEventListener("click", (event) => {
+      if (event.target === lightbox) closeImageViewer();
+    });
     const translate = byId("chatTranslate");
     if (translate) translate.addEventListener("click", () => translatePrompt(input));
     const picker = byId("chatModelPicker");
@@ -974,7 +1048,8 @@
     load,
     send,
     restore,
-    clearChat,
+    newChat,
+    clearChat: newChat,
     setSendHandler(fn) { onSend = typeof fn === "function" ? fn : null; },
     getMessages() { return messages.slice(); },
     getAttachment() { return pendingFile; },

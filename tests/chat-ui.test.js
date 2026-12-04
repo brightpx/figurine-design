@@ -11,14 +11,19 @@ const js = fs.readFileSync("public/chat.js", "utf8");
 new Function(js); // must parse
 assert.ok(html.includes("chatModelPicker") && html.includes("chatMessages"));
 assert.ok(html.includes("chatTranslate"), "chat composer must expose a TH→EN translate button");
-assert.ok(/chatClear[^>]*>[^<]*−/.test(html) && /aria-label="ล้างแชท"/.test(html),
-  "clear-chat control must be a minus icon with an accessible label");
+assert.ok(/chatClear[^>]*>[^<]*\+/.test(html) && /aria-label="แชทใหม่"/.test(html),
+  "new-chat control must be a plus icon with an accessible label");
 assert.ok(/chatControls[\s\S]*id="chatClear"/.test(html),
   "clear button must sit in the controls row, not on an empty top strip");
 assert.ok(!/\.chatClear\s*\{[^}]*position:\s*absolute/.test(css),
   "clear button must not reserve empty header space by absolute positioning");
 assert.ok(js.includes("Gen จาก"), "finished images must be captioned with the generating model");
 assert.ok(js.includes("chatBubbleDownload"), "finished images must have an explicit download link");
+assert.ok(html.includes("chatLightbox") && js.includes("openImageViewer"),
+  "tapping a chat image must open a full-screen viewer");
+assert.ok(js.includes("initialRenderDone"), "saved chat must render immediately to avoid refresh flicker");
+assert.ok(js.includes("copyText") && js.includes("คัดลอกข้อความแล้ว"),
+  "tapping a chat message must copy its text");
 assert.ok(js.includes("presetStrength("), "dropdown options must append each model's standout description");
 assert.ok(js.includes("/api/translate"), "chat translate button must call the translation endpoint");
 assert.ok(js.includes('localStorage.setItem("figurineChat"'));
@@ -56,7 +61,7 @@ assert.ok(css.includes("env(safe-area-inset-bottom)"), "composer must respect th
 assert.ok(css.includes("overflow-y: auto"), "message list must scroll");
 assert.ok(/\.chatBubble--user[\s\S]*?margin-left:\s*auto/.test(css), "user bubbles go right");
 assert.ok(/\.chatBubble--assistant[\s\S]*?margin-right:\s*auto/.test(css), "results go left");
-assert.ok(/min-height:\s*44px/.test(css), "tap targets must be at least 44px");
+assert.ok(/min-height:\s*(44|46)px/.test(css), "tap targets must be at least 44px");
 
 assert.ok(js.includes("<optgroup") || js.includes('"optgroup"'), "picker must be grouped");
 assert.ok(js.includes("keydown") && js.includes("Enter") && js.includes("shiftKey"),

@@ -35,5 +35,9 @@ assert.ok(js.includes('chatSkeleton') && js.includes('chatProgressBar'),
 assert.ok(/async function refreshJobProgress[\s\S]*รอมาแล้ว/.test(js),
   "chat progress must show elapsed time even when ComfyUI has no step counter");
 const init = js.slice(js.indexOf("function init()"), js.indexOf("const api ="));
-assert.ok(!init.includes("render(load())"),
-  "init must not render saved retry actions before restore's preset ordering guard");
+assert.ok(/render\(saved\)|render\(load\(\)\)/.test(init) && /initialRenderDone/.test(init),
+  "init must render saved chat immediately so reload does not flicker");
+assert.ok(/if \(!initialRenderDone\)[\s\S]*render\(load\(\)\)/.test(restore),
+  "restore must not re-render chat that was already painted at init");
+assert.ok(/batching\s*=\s*true/.test(restore) && /render\(messages\)/.test(restore),
+  "restore must batch state updates into one final render to avoid flicker");

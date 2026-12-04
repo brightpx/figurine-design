@@ -9,7 +9,6 @@
 <body>
 <div id="chatApp">
   <header class="chatHeader">
-    <a class="chatBack" href="/" aria-label="กลับหน้าหลัก">←</a>
     <strong class="chatBrand"><span class="chatAccent">AI</span> PLAYGROUND <span class="chatStudio">studio</span></strong>
     <div class="chatControls">
       <label class="chatLabel" for="chatModelPicker">โมเดล
@@ -23,7 +22,7 @@
           <option value="1536">1536</option>
         </select>
       </label>
-      <button id="chatClear" type="button" class="chatClear" aria-label="ล้างแชท" title="ล้างแชท">−</button>
+      <button id="chatClear" type="button" class="chatClear" aria-label="แชทใหม่" title="แชทใหม่">+</button>
       <p id="chatModelStrength" class="chatModelStrength" aria-live="polite"></p>
     </div>
   </header>
@@ -39,6 +38,11 @@
     <button id="chatSend" type="submit">ส่ง</button>
   </form>
   <p class="chatNote">แนบได้เฉพาะภาพ ขนาดไม่เกิน 15MB · ประมวลผลในเครื่อง</p>
+</div>
+<div id="chatLightbox" class="chatLightbox" hidden role="dialog" aria-modal="true" aria-label="ดูภาพเต็มจอ">
+  <button id="chatLightboxClose" class="chatLightboxClose" type="button" aria-label="ปิด">×</button>
+  <img id="chatLightboxImage" class="chatLightboxImage" alt="ภาพเต็มจอ">
+  <p id="chatLightboxCaption" class="chatLightboxCaption"></p>
 </div>
 <script src="/chat-context.js"></script>
 <script src="/chat.js"></script>
