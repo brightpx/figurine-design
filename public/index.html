@@ -98,6 +98,7 @@
   <div id="presetModels" style="margin-top:0.8rem"></div>
 </div>
 <div id="status">ยังไม่มีงาน — เลือกรูปแล้วกดเริ่มได้เลย</div>
+<img id="generatedImage" alt="ผลลัพธ์รูปภาพ" style="max-width:100%;margin-top:0.8rem;border-radius:8px;display:none">
 <div id="progressWrap" class="progress-wrap" hidden>
   <progress id="uploadBar" value="0" max="100"></progress>
   <span id="progressLabel"></span>
@@ -533,11 +534,18 @@ function showInPanel(job, panel) {
   panel.querySelector("#status").textContent = lines.join("\n");
 
   const dl = panel.querySelector("#downloadBtn");
+  const img = panel.querySelector("#generatedImage");
   panel.querySelector("#deleteBtn").hidden = false;
   panel.querySelector("#retryBtn").hidden = false;
   if (job.status === "done") {
     dl.hidden = false;
     dl.href = "/api/jobs/" + encodeURIComponent(job.id) + "/model";
+    if (job.preset && job.preset !== "3d-image-to-model") {
+      img.style.display = "block";
+      img.src = "/api/jobs/" + encodeURIComponent(job.id) + "/image";
+    } else {
+      img.style.display = "none";
+    }
     if (activeId === panel.dataset.presetId) {
       if (window.__loadViewerModel) window.__loadViewerModel(dl.href);
       else window.__pendingModelUrl = dl.href;
@@ -679,6 +687,28 @@ function bindPanel(panel, preset) {
     const consent = form.querySelector('[name="consentOnline"]');
     if (data.get("engine") === "online" && consent && !consent.checked) {
       panel.querySelector("#status").textContent = "เลือก online ต้องติ๊กยินยอมก่อน";
+      return;
+    }
+    if (preset.id !== "3d-image-to-model") {
+      setProgress(panel, "working", "กำลัง gen รูปภาพ...", 30);
+      let gr;
+      try {
+        gr = await fetch("/api/generate-image", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ presetId: preset.id, ...params }),
+        });
+      } catch {
+        panel.querySelector("#status").textContent = "ต่อเซิร์ฟเวอร์ไม่ได้";
+        setProgress(panel, "hide"); return;
+      }
+      const gj = await gr.json();
+      if (!gr.ok) { panel.querySelector("#status").textContent = "gen ไม่สำเร็จ: " + (gj.error || gr.status); setProgress(panel, "hide"); return; }
+      const gst = panel._state;
+      gst.jobId = gj.id; gst.jobStart = Date.now();
+      localStorage.setItem("figurineJobId:" + preset.id, gj.id);
+      setProgress(panel, "working", "กำลัง gen รูปภาพ... 50%", 50);
+      clearInterval(gst.timer);
+      gst.timer = setInterval(() => poll(panel), 3000);
       return;
     }
     setProgress(panel, "upload", "กำลังอัปโหลดรูป... 0%", 0);

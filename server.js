@@ -13,6 +13,7 @@ const jobs = require("./jobs");
 const { startRunner } = require("./runner");
 const modelCatalog = require("./model-catalog");
 const presetCatalog = require("./preset-catalog");
+const comfy = require("./comfy");
 const downloads = require("./model-downloads");
 const { select_engine } = require("./worker/engines");
 
@@ -227,6 +228,47 @@ app.post("/api/import-glb", uploadGlb.single("glb"), async (req, res) => {
 });
 
 // Model Manager: catalog from presets + on-demand Hugging Face downloads.
+app.post("/api/generate-image", async (req, res) => {
+  const id = req.body && req.body.presetId;
+  const preset = id ? presetCatalog.get(id) : undefined;
+  if (!preset || !preset.workflow) return res.status(404).json({ error: "preset has no image workflow" });
+  if (!comfy.token()) {
+    return res.status(503).json({ error: "AI Playground ไม่ได้เปิด — กรุณาเปิดแอปก่อน gen รูปภาพ" });
+  }
+  let job;
+  try {
+    job = jobs.createJob({
+      fullBodyPath: "generated-image", heightCm: 10, engine: "mock",
+      preset: preset.id,
+      params: { prompt: req.body.prompt || "", negativePrompt: req.body.negativePrompt || "nsfw",
+                steps: req.body.steps || 20, cfg: req.body.cfg || 7 },
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  jobs.setStatus(job.id, "running", "image generation started");
+  (async () => {
+    try {
+      const out = await comfy.generate(preset, req.body, (msg) => jobs.setStatus(job.id, "running", msg));
+      fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });
+      fs.writeFileSync(path.join(jobs.jobDir(job.id), "image.png"), out.buffer);
+      jobs.setStatus(job.id, "done", `image saved: ${out.filename}`);
+    } catch (err) {
+      jobs.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
+    }
+  })();
+  return res.status(202).json({ id: job.id, status: "running" });
+});
+
+app.get("/api/jobs/:id/image", (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+  const job = jobs.getJob(req.params.id);
+  if (!job) return res.status(404).json({ error: "job not found" });
+  const p = path.join(jobs.jobDir(job.id), "image.png");
+  if (!fs.existsSync(p)) return res.status(404).json({ error: "image not ready" });
+  return res.sendFile(p);
+});
+
 app.get("/api/presets", (_req, res) => {
   return res.json({ presets: presetCatalog.all() });
 });

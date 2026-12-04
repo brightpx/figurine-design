@@ -34,6 +34,7 @@ for (const file of fs.readdirSync(PRESETS).filter((f) => f.endsWith(".json")).so
         return true;
       });
     })(),
+    workflow: raw.comfyUiApiWorkflow || null,
   });
 }
 fs.writeFileSync(OUT, JSON.stringify(presets, null, 2) + "\n");
