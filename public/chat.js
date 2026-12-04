@@ -889,7 +889,24 @@
     if (typeof handler === "function") handler(msg, file);
   }
 
+  function preventHorizontalScroll() {
+    if (!root || typeof root.innerWidth !== "number") return;
+    const app = byId("chatApp");
+    if (app && typeof app.style !== "undefined") {
+      app.style.maxWidth = Math.min(root.innerWidth, 768) + "px";
+      app.style.overflowX = "hidden";
+    }
+    if (doc && doc.documentElement && doc.documentElement.style) {
+      doc.documentElement.style.overflowX = "hidden";
+      doc.documentElement.style.maxWidth = "100vw";
+    }
+  }
+
   function init() {
+    preventHorizontalScroll();
+    if (root && typeof root.addEventListener === "function") {
+      root.addEventListener("resize", preventHorizontalScroll);
+    }
     const composer = byId("chatComposer");
     const input = byId("chatPrompt");
     const attach = byId("chatAttach");

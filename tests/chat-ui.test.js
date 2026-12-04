@@ -25,6 +25,13 @@ assert.ok(/chatControls[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(
 assert.ok(/chatModelStrength[\s\S]*text-overflow:\s*ellipsis/.test(mobileCss),
   "mobile model description must truncate instead of wrapping");
 assert.ok(html.includes('<option value="512" selected>'), "resolution must start at 512");
+const baseCss = css.slice(0, css.indexOf("@media"));
+assert.ok(/html,\s*body[\s\S]*max-width:\s*100vw[\s\S]*overflow-x:\s*hidden/.test(baseCss),
+  "page must never scroll horizontally");
+assert.ok(/#chatApp[\s\S]*overflow-x:\s*hidden/.test(baseCss),
+  "chat app shell must clip horizontal overflow");
+assert.ok(js.includes("preventHorizontalScroll"),
+  "chat must clamp its width on resize as a runtime guard");
 
 // Additional pins from the brief / controller ruling.
 for (const id of [
