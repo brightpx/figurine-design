@@ -149,6 +149,7 @@
       <option value="mock">mock — ทำในเครื่อง (ค่าเริ่ม)</option>
       <option value="cpu-free">cpu-free — ทำในเครื่องฟรี (TripoSR / Stable Fast 3D)</option>
       <option value="hunyuan-xpu" selected>hunyuan-xpu — ทำบน Intel Arc (ค่าเริ่ม)</option>
+      <option value="hunyuan21-xpu">hunyuan21-xpu — Hunyuan3D 2.1 บน Intel Arc</option>
       <option value="online">online — ส่งประมวลผลข้างนอก (ต้องติ๊กยินยอม)</option>
     </select>
   </label>
@@ -845,9 +846,13 @@ function renderFormFields(panel, preset) {
   const glbHost = panel.querySelector("#glbHost");
   host.replaceChildren();
   glbHost.replaceChildren();
-  if (preset.id === "3d-image-to-model") {
+  if (mediaKind(preset) === "3d") {
     host.append(threeTpl.content.cloneNode(true));
     glbHost.append(glbTpl.content.cloneNode(true));
+    if (preset.id === "hunyuan3d-21") {
+      const engine = host.querySelector('[name="engine"]');
+      if (engine) engine.value = "hunyuan21-xpu";
+    }
   } else {
     for (const s of preset.settings) {
       if (s.type !== "image" && s.type !== "inpaintMask") continue;

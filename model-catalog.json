@@ -648,5 +648,25 @@
     "filename": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
     "preset": "Wan2.2-14B-i2v",
     "gb": 1.23
+  },
+  {
+    "id": "aHVueXVhbjNkOjp0ZW5jZW50L0h1bnl1YW4zRC0yLjEvaHVueXVhbjNkLWRpdC12Mi0xL21vZGVsLmZwMTYuY2twdA",
+    "name": "tencent/Hunyuan3D-2.1/hunyuan3d-dit-v2-1/model.fp16.ckpt",
+    "type": "hunyuan3d",
+    "backend": "comfyui",
+    "repoId": "tencent/Hunyuan3D-2.1",
+    "filename": "hunyuan3d-dit-v2-1/model.fp16.ckpt",
+    "preset": "Hunyuan3D 2.1",
+    "gb": 7.37
+  },
+  {
+    "id": "aHVueXVhbjNkOjp0ZW5jZW50L0h1bnl1YW4zRC0yLjEvaHVueXVhbjNkLWRpdC12Mi0xL2NvbmZpZy55YW1s",
+    "name": "tencent/Hunyuan3D-2.1/hunyuan3d-dit-v2-1/config.yaml",
+    "type": "hunyuan3d",
+    "backend": "comfyui",
+    "repoId": "tencent/Hunyuan3D-2.1",
+    "filename": "hunyuan3d-dit-v2-1/config.yaml",
+    "preset": "Hunyuan3D 2.1",
+    "gb": 0.0
   }
 ]

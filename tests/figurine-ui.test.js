@@ -24,7 +24,7 @@ fs.mkdirSync(tmpDir, { recursive: true });
 
 async function main() {
   const html = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
-  const scripts = [...html.matchAll(/<script(?![^>]*type="importmap")[^>]*>([\s\S]*?)<\/script>/g)];
+  const scripts = [...html.matchAll(/<script(?![^>]*type="importmap")(?![^>]*type="module")[^>]*>([\s\S]*?)<\/script>/g)];
   for (const s of scripts) new Function(s[1]);
 
   // Step 1 (plan): form fields present.

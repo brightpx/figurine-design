@@ -41,6 +41,9 @@ async function main() {
     select_engine({ hasFace: true, extraCount: 0, consentOnline: false, engine: "cpu-free" }),
     "cpu-free",
   );
+  assert.equal(select_engine({ engine: "hunyuan21-xpu" }), "hunyuan21-xpu",
+    "Hunyuan3D 2.1 must stay local XPU");
+  assert.equal(select_engine({ engine: "hunyuan-2.1" }), "hunyuan21-xpu");
 
   // 3. Cloud-leak pin: wantOnline without consent throws /consent required/.
   assert.throws(
@@ -71,6 +74,7 @@ async function main() {
     "assert select_engine() == 'mock'",
     "assert select_engine(has_face=True, extra_count=0, consent_online=False) == 'mock'",
     "assert select_engine(consent_online=False, engine='cpu-free') == 'cpu-free'",
+    "assert select_engine(engine='hunyuan21-xpu') == 'hunyuan21-xpu'",
     "assert select_engine(consent_online=True, want_online=True) == 'online'",
     "assert select_engine(consent_online=True, engine='online') == 'online'",
     "try:",
@@ -135,6 +139,11 @@ async function main() {
     assert.equal(r.status, 201, `expected 201 for online + consent, got ${r.status} ${JSON.stringify(r.body)}`);
     assert.equal(r.body.engine, "online");
     assert.equal(r.body.consentOnline, true);
+
+    // Hunyuan3D 2.1 XPU stays local (no consent).
+    r = await postJob({ engine: "hunyuan21-xpu" });
+    assert.equal(r.status, 201, `expected 201 for hunyuan21-xpu, got ${r.status}`);
+    assert.equal(r.body.engine, "hunyuan21-xpu");
 
     // Default (no engine) stays local mock.
     r = await postJob({});

@@ -35,6 +35,10 @@ def main():
     ap.add_argument("--voxel", default="surface net", choices=["surface net", "basic"])
     ap.add_argument("--model-path", default=None,
                     help="override model path (Playground ComfyUI checkpoint dir)")
+    ap.add_argument("--subfolder", default=None,
+                    help="HF subfolder for Hunyuan3D 2.1 (hunyuan3d-dit-v2-1)")
+    ap.add_argument("--no-safetensors", action="store_true",
+                    help="load .ckpt weights (Hunyuan3D 2.1 ships model.fp16.ckpt)")
     args = ap.parse_args()
 
     from clean_mesh import make_print_ready
@@ -50,10 +54,14 @@ def main():
     else:
         dev = "cpu"
     model_path = args.model_path or "tencent/Hunyuan3D-2"
-    print(f"loading Hunyuan3D-2 DiT ({dev}) from {model_path}...", flush=True)
-    pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-        model_path, device=dev, dtype=torch.float16
-    )
+    kwargs = {"device": dev, "dtype": torch.float16}
+    if args.subfolder:
+        kwargs["subfolder"] = args.subfolder
+    if args.no_safetensors:
+        kwargs["use_safetensors"] = False
+    print(f"loading Hunyuan3D DiT ({dev}) from {model_path} "
+          f"(subfolder={args.subfolder or 'hunyuan3d-dit-v2-0'})...", flush=True)
+    pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(model_path, **kwargs)
     print("model loaded in %.1fs" % (time.time() - t0), flush=True)
 
     image = Image.open(args.input).convert("RGB")

@@ -8426,5 +8426,96 @@
     },
     "unsupported": false,
     "unsupportedReason": null
+  },
+  {
+    "id": "hunyuan3d-21",
+    "name": "Hunyuan3D 2.1",
+    "category": "edit-images",
+    "mediaType": "model3d",
+    "description": "Hunyuan3D 2.1 shape-only model for smoother, higher-quality figurines",
+    "extendedDescription": "Generate a 3D mesh from a single photo using Hunyuan3D 2.1, then repair and export a watertight STL for 3D printing. First run downloads about 7.4 GB of weights in the background. Select hunyuan21-xpu as the engine.",
+    "settings": [
+      {
+        "type": "image",
+        "label": "Input Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      },
+      {
+        "type": "number",
+        "label": "Number of Chunks",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 8000,
+        "min": 1000,
+        "max": 12000,
+        "step": 250,
+        "nodeTitle": "VAEDecodeHunyuan3D",
+        "nodeInput": "num_chunks"
+      },
+      {
+        "type": "number",
+        "label": "Octree Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 256,
+        "min": 128,
+        "max": 512,
+        "step": 128,
+        "nodeTitle": "VAEDecodeHunyuan3D",
+        "nodeInput": "octree_resolution"
+      },
+      {
+        "type": "number",
+        "label": "Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 20,
+        "min": 1,
+        "max": 50,
+        "step": 1,
+        "nodeTitle": "KSampler",
+        "nodeInput": "steps"
+      },
+      {
+        "type": "number",
+        "label": "CFG Scale",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 8,
+        "min": 1,
+        "max": 20,
+        "step": 0.5,
+        "nodeTitle": "KSampler",
+        "nodeInput": "cfg"
+      },
+      {
+        "type": "stringList",
+        "label": "Voxel Algorithm",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "surface net",
+        "nodeTitle": "VoxelToMesh",
+        "nodeInput": "algorithm",
+        "options": ["surface net", "basic"]
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "hunyuan3d",
+        "model": "tencent/Hunyuan3D-2.1/hunyuan3d-dit-v2-1/model.fp16.ckpt"
+      },
+      {
+        "type": "hunyuan3d",
+        "model": "tencent/Hunyuan3D-2.1/hunyuan3d-dit-v2-1/config.yaml"
+      }
+    ],
+    "workflow": null,
+    "unsupported": false,
+    "unsupportedReason": null
   }
 ]

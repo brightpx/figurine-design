@@ -13,6 +13,9 @@ const PLAYGROUND_PYTHON =
   "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI\\.venv\\Scripts\\python.exe";
 const HY3D_MODEL =
   process.env.HY3D_MODEL || path.join(ROOT, "data", "models", "Hunyuan3D-2");
+const HY3D21_MODEL =
+  process.env.HY3D21_MODEL ||
+  path.join(require("./model-catalog").PLAYGROUND_MODELS, "hunyuan3d", "tencent---Hunyuan3D-2.1");
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data");
 
 function python() {
@@ -59,6 +62,22 @@ function commandFor(job) {
              "--chunks", String(job.numChunks || 8000),
              "--voxel", job.voxelAlgo || "surface net",
              "--xpu", "--model-path", HY3D_MODEL, "--out", out],
+      out,
+      timeoutMs: 45 * 60 * 1000,
+    };
+  }
+  if (engine === "hunyuan21-xpu") {
+    return {
+      cmd: PLAYGROUND_PYTHON,
+      args: [path.join(ROOT, "worker", "hunyuan_spike.py"),
+             "--input", photo, "--height", h,
+             "--steps", String(job.steps || 20),
+             "--octree", String(job.octree || 256),
+             "--cfg", String(job.cfg || 8),
+             "--chunks", String(job.numChunks || 8000),
+             "--voxel", job.voxelAlgo || "surface net",
+             "--xpu", "--model-path", HY3D21_MODEL,
+             "--subfolder", "hunyuan3d-dit-v2-1", "--no-safetensors", "--out", out],
       out,
       timeoutMs: 45 * 60 * 1000,
     };
