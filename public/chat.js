@@ -552,8 +552,8 @@
   }
 
   async function restore() {
-    render(load());
     await presetsReady;
+    render(load());
     for (const message of messages) {
       if (!message || !message.jobId) continue;
       if (message.status === "done" && !message.imageUrl) {
@@ -735,7 +735,6 @@
     const sendButton = byId("chatSend");
     if (!composer || !input || !attach || !sendButton) return;
 
-    render(load());
     loadPresets();
     restore();
 
