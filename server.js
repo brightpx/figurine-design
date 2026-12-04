@@ -556,6 +556,10 @@ app.get("/api/jobs/:id/model", (req, res) => {
   return res.sendFile(stlPath);
 });
 
+// บนมือถือให้เปิดหน้าแชทแทนหน้าหลัก (เดสก์ท็อปยังใช้หน้าเดิม)
+app.get("/chat", (_req, res) => {
+  res.sendFile("chat.html", { root: path.join(ROOT, "public") });
+});
 app.use(express.static(path.join(ROOT, "public")));
 app.get("/", (_req, res) => {
   res.sendFile(path.join(ROOT, "public", "index.html"));

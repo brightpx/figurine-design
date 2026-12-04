@@ -1,0 +1,81 @@
+// tests/chat-context.test.js — pure context assembly, job reconciliation and preset grouping
+const assert = require("node:assert/strict");
+const C = require("../public/chat-context");
+
+const msgs = [
+  { role: "user", type: "text", text: "a cat astronaut" },
+  { role: "assistant", type: "image", imageUrl: "/api/jobs/j1/image", jobId: "j1", status: "done" },
+  { role: "user", type: "text", text: "make the suit blue" },
+];
+let c = C.buildContext(msgs, "flux2-klein-4b-edit", 1024);
+assert.equal(c.inputImage, "/api/jobs/j1/image");
+assert.match(c.prompt, /make the suit blue/);
+assert.equal(c.resolution, 1024);
+c = C.buildContext(msgs, "krea2-turbo", 512);
+assert.equal(c.inputImage, null, "text-to-image must not attach the remembered image");
+assert.equal(c.resolution, 512);
+const jobs = { j1: { id: "j1", status: "running", log: ["gen 40%"] } };
+assert.equal(C.reconcileJobs(msgs, jobs)[1].status, "running");
+assert.equal(C.reconcileJobs(msgs, { j1: { status: "done" } })[1].status, "done");
+const groups = C.groupPresets([
+  { id: "x", name: "Pro 2 Image", category: "create-images", mediaType: "image", unsupported: false },
+  { id: "y", name: "Video", category: "create-videos", mediaType: "video", unsupported: false },
+]);
+assert.deepEqual(groups.map((g) => g.name), ["Image Gen"]);
+
+// Extra pins from the task brief / controller ruling.
+assert.deepEqual(groups[0].presets.map((p) => p.id), ["x"]);
+
+const remembered = C.buildContext([
+  { role: "user", type: "text", text: "first" },
+  { role: "user", type: "image", imageUrl: "/uploads/old.png" },
+  { role: "user", type: "image", imageUrl: "/uploads/fresh.png" },
+  { role: "user", type: "text", text: "latest" },
+], "flux2-klein-4b-edit", 768);
+assert.equal(remembered.inputImage, "/uploads/fresh.png", "fresh attachment beats remembered image");
+assert.equal(remembered.resolution, 768);
+
+const windowed = C.buildContext([
+  { role: "assistant", type: "text", text: "one" },
+  { role: "user", type: "text", text: "two" },
+  { role: "assistant", type: "text", text: "three" },
+  { role: "user", type: "text", text: "four" },
+], "krea2-turbo", 1024);
+assert.deepEqual(windowed.prompt.split("\n"), ["two", "three", "four"], "keep last 3 text prompts");
+assert.ok(!windowed.prompt.includes("one"));
+
+const grouped = C.groupPresets([
+  { id: "g1", name: "GLB", category: "create-images", mediaType: "model3d", unsupported: false },
+  { id: "g2", name: "Edit", category: "edit-images", mediaType: "image", unsupported: false },
+  { id: "g3", name: "Gen", category: "create-images", mediaType: "image", unsupported: false },
+  { id: "g4", name: "Bad", category: "edit-images", mediaType: "image", unsupported: true },
+  { id: "g5", name: "Audio", category: "create-audios", mediaType: "audio", unsupported: false },
+]);
+assert.deepEqual(grouped.map((g) => g.name), ["3D", "Image Gen", "Image Edit"]);
+assert.deepEqual(grouped[0].presets.map((p) => p.id), ["g1"], "model3d wins over edit-images category");
+assert.deepEqual(grouped[1].presets.map((p) => p.id), ["g3"]);
+assert.deepEqual(grouped[2].presets.map((p) => p.id), ["g2"]);
+assert.ok(!grouped.some((g) => g.presets.some((p) => p.unsupported)));
+
+const reconciled = C.reconcileJobs(msgs, {});
+assert.notEqual(reconciled, msgs, "reconcileJobs returns a copy");
+assert.deepEqual(reconciled, msgs, "missing jobs leave messages untouched");
+assert.equal(C.reconcileJobs(msgs, { j1: { status: "failed" } })[1].status, "failed");
+
+// Model strengths: every chat-selectable preset must expose a Thai standout line.
+const catalog = require("../preset-catalog.json");
+const selectable = catalog.filter((p) => !p.unsupported &&
+  (p.category === "create-images" || p.category === "edit-images") &&
+  !["video", "audio", "chat"].includes(p.mediaType));
+assert.ok(selectable.length > 0);
+for (const p of selectable) {
+  const strength = C.presetStrength(p.id);
+  assert.ok(typeof strength === "string" && strength.trim(),
+    `${p.id} must have a standout strength`);
+  assert.match(strength, /[\u0E00-\u0E7F]/, `${p.id} strength must be Thai`);
+}
+assert.equal(C.presetStrength("no-such-model"), "", "unknown presets get no strength line");
+assert.equal(C.presetStrength(""), "");
+assert.equal(C.presetStrength(null), "");
+
+console.log("figurine-chat-context tests PASS");

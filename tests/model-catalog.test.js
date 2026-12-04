@@ -5,6 +5,11 @@ const os = require("node:os");
 const path = require("node:path");
 
 process.env.DATA_DIR = path.join(os.tmpdir(), "figurine-models-test-" + process.pid);
+// Isolate installed-model detection from whatever is on this machine.
+process.env.PLAYGROUND_MODELS = path.join(os.tmpdir(), "figurine-models-root-" + process.pid);
+const sdxlDir = path.join(process.env.PLAYGROUND_MODELS, "checkpoints", "RunDiffusion---Juggernaut-XL-v9");
+fs.mkdirSync(sdxlDir, { recursive: true });
+fs.writeFileSync(path.join(sdxlDir, "Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"), "fixture");
 
 const ROOT = path.join(__dirname, "..");
 
