@@ -104,6 +104,12 @@
         img.loading = "lazy";
         el.appendChild(img);
       }
+      if (role === "assistant" && msg.modelName) {
+        const caption = doc.createElement("span");
+        caption.className = "chatBubbleModel";
+        caption.textContent = "รูปนี้ Gen จาก " + String(msg.modelName);
+        el.appendChild(caption);
+      }
     }
 
     const busy = role === "assistant" && !url &&
@@ -315,12 +321,14 @@
   function assistantFor(message, presetId) {
     let assistant = messages.find((item) => item && item.sourceMessageId === message.id);
     if (assistant) return assistant;
+    const preset = presetsById.get(String(presetId || ""));
     assistant = {
       id: newId(),
       role: "assistant",
       type: presetId ? outputType(presetId) : "image",
       status: "checking",
       sourceMessageId: message.id,
+      modelName: (preset && preset.name) ? preset.name : String(presetId || ""),
       createdAt: Date.now(),
     };
     append(assistant);
@@ -742,7 +750,9 @@
           for (const preset of group.presets) {
             const option = doc.createElement("option");
             option.value = preset.id;
-            option.textContent = preset.name || preset.id;
+            const strength = root.ChatContext && typeof root.ChatContext.presetStrength === "function"
+              ? String(root.ChatContext.presetStrength(preset.id) || "") : "";
+            option.textContent = (preset.name || preset.id) + (strength ? " — " + strength : "");
             available.add(preset.id);
             optgroup.appendChild(option);
           }

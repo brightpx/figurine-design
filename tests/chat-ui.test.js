@@ -11,6 +11,10 @@ const js = fs.readFileSync("public/chat.js", "utf8");
 new Function(js); // must parse
 assert.ok(html.includes("chatModelPicker") && html.includes("chatMessages"));
 assert.ok(html.includes("chatTranslate"), "chat composer must expose a TH→EN translate button");
+assert.ok(/chatClear[^>]*>[^<]*−/.test(html) && /aria-label="ล้างแชท"/.test(html),
+  "clear-chat control must be a minus icon at the top right with an accessible label");
+assert.ok(js.includes("Gen จาก"), "finished images must be captioned with the generating model");
+assert.ok(js.includes("presetStrength("), "dropdown options must append each model's standout description");
 assert.ok(js.includes("/api/translate"), "chat translate button must call the translation endpoint");
 assert.ok(js.includes('localStorage.setItem("figurineChat"'));
 assert.ok(js.includes("/api/presets") && js.includes("ChatContext.groupPresets"));
