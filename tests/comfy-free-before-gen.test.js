@@ -39,7 +39,9 @@ async function main() {
   process.env.COMFY_FREE_BEFORE_GEN = "0";
   calls.length = 0;
   await comfy.generate(preset, { steps: 8, timeoutMs: 800 }).catch(() => {});
-  assert.ok(!calls.some((c) => c.path === "/free"), "COMFY_FREE_BEFORE_GEN=0 must opt out");
+  const promptIndex2 = calls.findIndex((c) => c.path === "/prompt");
+  assert.ok(!calls.some((c, i) => c.path === "/free" && i < promptIndex2),
+    "COMFY_FREE_BEFORE_GEN=0 must skip the pre-gen free (post-timeout free is expected)");
 
   await new Promise((r) => server.close(r));
   console.log("figurine-comfy-free-before-gen tests PASS");
