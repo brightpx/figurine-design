@@ -133,9 +133,9 @@
   <label>ความสูงฟิกเกอร์ (cm, 5–30) <input type="number" name="heightCm" value="10" min="5" max="30"></label>
   <label>เครื่องประมวลผล (engine)
     <select name="engine">
-      <option value="mock" selected>mock — ทำในเครื่อง (ค่าเริ่ม)</option>
+      <option value="mock">mock — ทำในเครื่อง (ค่าเริ่ม)</option>
       <option value="cpu-free">cpu-free — ทำในเครื่องฟรี (TripoSR / Stable Fast 3D)</option>
-      <option value="hunyuan-xpu">hunyuan-xpu — ทำบน Intel Arc (ละเอียดสุด)</option>
+      <option value="hunyuan-xpu" selected>hunyuan-xpu — ทำบน Intel Arc (ค่าเริ่ม)</option>
       <option value="online">online — ส่งประมวลผลข้างนอก (ต้องติ๊กยินยอม)</option>
     </select>
   </label>
@@ -768,7 +768,7 @@ function bindPanel(panel, preset) {
     }
     const data = new FormData(form);
     if (!data.get("heightCm")) data.set("heightCm", "10");
-    if (!data.get("engine")) data.set("engine", "mock");
+    if (!data.get("engine")) data.set("engine", "hunyuan-xpu");
     const params = collectParams(panel);
     data.set("params", JSON.stringify(params));
     data.set("preset", preset.id);

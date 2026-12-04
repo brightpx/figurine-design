@@ -78,6 +78,8 @@ async function main() {
     "each parameter must have a Thai explanation");
   assert.ok(html.includes('id="generatedImage"') && html.includes("/api/generate-image"),
     "image presets must generate and display an image");
+  assert.ok(html.includes('value="hunyuan-xpu" selected') && html.includes('data.set("engine", "hunyuan-xpu")'),
+    "engine selector must default to XPU");
   assert.ok(html.includes('id="presetTabs"') && html.includes('id="dynamicSettings"') &&
     html.includes("/api/presets"), "UI must render model-specific settings from preset catalog");
   assert.ok(html.includes('id="presetTabs"') && html.includes("requiredModels"),
