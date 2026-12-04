@@ -79,7 +79,8 @@ body {
 }
 .chatBubble--assistant { margin-right: auto; border-bottom-left-radius: 6px; }
 @keyframes bubbleIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.chatBubbleText { margin: 0; white-space: pre-wrap; }
+.chatBubbleText { margin: 0; white-space: pre-wrap; cursor: copy; -webkit-user-select: none; user-select: none; }
+.chatBubbleText:active { opacity: 0.7; }
 .chatBubbleImage { display: block; max-width: 100%; height: auto; margin-top: 0.5rem; border-radius: 14px; box-shadow: 0 6px 18px rgba(20,40,70,.12); }
 .chatBubbleLink { display: inline-block; margin-top: 0.5rem; color: var(--accent); font-weight: 600; text-decoration: none; }
 .chatBubbleModel { display: block; margin-top: 0.45rem; font-size: 0.72rem; color: var(--muted); }

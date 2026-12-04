@@ -79,6 +79,7 @@
     const el = doc.createElement("div");
     const role = String(msg.role || "assistant").toLowerCase();
     el.className = "chatBubble " + (role === "user" ? "chatBubble--user" : "chatBubble--assistant");
+    el.setAttribute("data-message-id", String(msg.id || ""));
     el.setAttribute("data-role", role);
     if (msg.type) el.setAttribute("data-type", String(msg.type));
     if (msg.status) el.setAttribute("data-status", String(msg.status));
@@ -87,6 +88,11 @@
       const text = doc.createElement("p");
       text.className = "chatBubbleText";
       text.textContent = msg.text; // Thai text is data, never HTML.
+      text.setAttribute("role", "button");
+      text.setAttribute("title", "แตะเพื่อคัดลอก");
+      if (typeof text.addEventListener === "function") {
+        text.addEventListener("click", () => copyText(text.textContent));
+      }
       el.appendChild(text);
     }
 
@@ -245,11 +251,44 @@
     return msg;
   }
 
+  function patchMessage(id, changes) {
+    const host = byId("chatMessages");
+    if (!host || !Array.isArray(host.children) || typeof host.querySelector !== "function") return false;
+    const bubble = host.children.find((el) => el && typeof el.getAttribute === "function" &&
+      el.getAttribute("data-message-id") === String(id));
+    if (!bubble) return false;
+    if (Object.hasOwn(changes, "status")) {
+      const status = String(changes.status || "");
+      bubble.setAttribute("data-status", status);
+      const label = bubble.querySelector(".chatStatus");
+      if (label) label.textContent = STATUS_TEXT[status] || status;
+    }
+    if (Object.hasOwn(changes, "progressText")) {
+      const label = bubble.querySelector(".chatProgressLabel");
+      if (label) label.textContent = String(changes.progressText || "");
+    }
+    if (Object.hasOwn(changes, "progressPct")) {
+      const bar = bubble.querySelector(".chatProgressBar");
+      if (bar) {
+        const pct = Number(changes.progressPct);
+        if (Number.isFinite(pct) && pct >= 0) bar.value = Math.max(0, Math.min(100, pct));
+        else if (typeof bar.removeAttribute === "function") bar.removeAttribute("value");
+      }
+    }
+    if (Object.hasOwn(changes, "error")) {
+      const error = bubble.querySelector(".chatError");
+      if (error) error.textContent = String(changes.error || "");
+    }
+    return true;
+  }
+
   function updateMessage(id, changes) {
     const index = messages.findIndex((message) => message && message.id === id);
     if (index < 0) return null;
+    const structural = changes && (Object.hasOwn(changes, "imageUrl") ||
+      Object.hasOwn(changes, "modelRequirements") || Object.hasOwn(changes, "retry"));
     messages[index] = Object.assign({}, messages[index], changes || {});
-    if (!batching) render(messages);
+    if (!batching && (structural || !patchMessage(id, changes || {}))) render(messages);
     persist(messages);
     return messages[index];
   }

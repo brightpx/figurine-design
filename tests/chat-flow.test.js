@@ -43,6 +43,8 @@ assert.ok(/batching\s*=\s*true/.test(restore) && /render\(messages\)/.test(resto
   "restore must batch state updates into one final render to avoid flicker");
 assert.ok(js.includes("/api/comfy/stop"),
   "retry must clear a stuck ComfyUI prompt and free XPU memory before resending");
+assert.ok(js.includes("data-message-id") && js.includes("function patchMessage"),
+  "polling must patch the changed bubble in place instead of re-rendering the whole chat");
 assert.ok(/hasActive[\s\S]*api\/comfy\/stop/.test(js),
   "retry must not interrupt another job that is still running");
 assert.ok(/assistant\.status !== "failed"/.test(js),

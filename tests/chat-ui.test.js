@@ -24,6 +24,8 @@ assert.ok(html.includes("chatLightbox") && js.includes("openImageViewer"),
 assert.ok(js.includes("initialRenderDone"), "saved chat must render immediately to avoid refresh flicker");
 assert.ok(js.includes("copyText") && js.includes("คัดลอกข้อความแล้ว"),
   "tapping a chat message must copy its text");
+assert.ok(/chatBubbleText[\s\S]*addEventListener\("click"[\s\S]*copyText/.test(js),
+  "message text bubbles must wire the copy handler");
 assert.ok(js.includes("presetStrength("), "dropdown options must append each model's standout description");
 assert.ok(js.includes("/api/translate"), "chat translate button must call the translation endpoint");
 assert.ok(js.includes('localStorage.setItem("figurineChat"'));
