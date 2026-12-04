@@ -71,14 +71,23 @@ cloudflared tunnel route dns figurine figurine.example.com
 cloudflared tunnel run figurine
 ```
 
-จากนั้นเปิด PowerShell **แบบ Run as Administrator** ติดตั้งให้เริ่มอัตโนมัติและถอดออกได้ด้วย:
+จากนั้นเปิด PowerShell **แบบ Run as Administrator** — Windows service รันภายใต้บัญชี Local System ซึ่ง `%USERPROFILE%` คือ `C:\Windows\System32\config\systemprofile` ไม่ใช่โฟลเดอร์ของผู้ใช้ที่รัน `cloudflared tunnel login` ดังนั้นต้องก็อป `config.yml` และไฟล์ credential JSON ไปยังโฟลเดอร์ของ service แล้วระบุ config ให้ service ใช้ชัดเจน (แทนที่ `<TUNNEL-UUID>` กับ `<ชื่อผู้ใช้>` ด้วยค่าจริงก่อนรัน):
 
 ```powershell
+$svcDir = "C:\Windows\System32\config\systemprofile\.cloudflared"
+New-Item -ItemType Directory -Force -Path $svcDir | Out-Null
+Copy-Item "$env:USERPROFILE\.cloudflared\config.yml" "$svcDir\config.yml" -Force
+Copy-Item "$env:USERPROFILE\.cloudflared\<TUNNEL-UUID>.json" "$svcDir\<TUNNEL-UUID>.json" -Force
+$cfg = "$svcDir\config.yml"
+(Get-Content $cfg).Replace("C:\Users\<ชื่อผู้ใช้>\.cloudflared\<TUNNEL-UUID>.json", "$svcDir\<TUNNEL-UUID>.json") | Set-Content $cfg
 cloudflared service install
+$exe = (Get-Command cloudflared).Source
+Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Cloudflared" -Name ImagePath -Value "`"$exe`" --config `"$cfg`" tunnel run"
+Start-Service cloudflared
 sc query cloudflared
 cloudflared service uninstall
 ```
 
-service จะอ่าน `config.yml` เดิม หลังติดตั้งให้เปิด `https://figurine.example.com/chat` จากมือถือเพื่อทดสอบ ถ้าไม่ติด ให้เช็กว่า `npm start` ยังรันอยู่, เครื่องยังเปิดอยู่, DNS เป็น Proxied และ UUID ใน config ตรงกับ tunnel
+service จะอ่าน `config.yml` ในโฟลเดอร์ Local System ที่มี `--config` ระบุไว้ใน `ImagePath` (ตรวจด้วย `Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Cloudflared"`) ไม่ใช่ config ในโปรไฟล์ผู้ใช้ หลังติดตั้งให้เปิด `https://figurine.example.com/chat` จากมือถือเพื่อทดสอบ ถ้าไม่ติด ให้เช็กว่า `npm start` ยังรันอยู่, เครื่องยังเปิดอยู่, DNS เป็น Proxied และ UUID ใน config ตรงกับ tunnel
 
 **จำไว้:** เนื่องจากไม่มีการเข้าสู่ระบบ ใครที่มีลิงก์สาธารณะก็สามารถสั่งสร้างและดาวน์โหลดได้ — ใช้กับคนที่เชื่อใจเท่านั้น
