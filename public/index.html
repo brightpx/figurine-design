@@ -921,7 +921,36 @@ async function checkAndGenerate(panel, preset, params) {
     row.append(name, bar, pct);
     missingListEl.append(row);
   }
+  watchDownloads(need.missing, panel, preset, params);
   return true;
+}
+
+let modalWatch = null;
+function watchDownloads(missing, panel, preset, params) {
+  clearInterval(modalWatch);
+  const ids = missing.map((m) => m.id);
+  const gbById = Object.fromEntries(missing.map((m) => [m.id, m.gb]));
+  modalWatch = setInterval(async () => {
+    const states = await Promise.all(ids.map((id) =>
+      fetch(`/api/models/${encodeURIComponent(id)}/status`).then((r) => r.json()).catch(() => ({ status: "failed" }))));
+    states.forEach((s, i) => {
+      const key = ids[i].replace(/[^A-Za-z0-9_-]/g, "_");
+      const bar = document.getElementById("downloadPercent-" + key);
+      const out = document.getElementById("downloadPercentText-" + key);
+      if (bar) bar.value = s.percent || 0;
+      if (out) out.textContent = `${s.percent || 0}%` +
+        (s.speed ? ` · ${s.speed}` : "") +
+        (gbById[ids[i]] ? ` · ~${gbById[ids[i]]} GB` : "");
+    });
+    if (states.every((s) => s.status === "done" || s.status === "failed")) {
+      clearInterval(modalWatch);
+      const ok = states.every((s) => s.status === "done");
+      missingModal.hidden = true;
+      startMissingBtn.disabled = false;
+      startMissingBtn.textContent = "โหลดแล้ว gen ต่อ";
+      if (ok && panel && preset) await runImageGeneration(panel, preset, params);
+    }
+  }, 1500);
 }
 
 async function startMissingDownloads() {
@@ -937,30 +966,9 @@ async function startMissingDownloads() {
       });
     } catch { /* retry later */ }
   }
-  const ids = (need.missing || []).map((m) => m.id);
-  const gbById = Object.fromEntries((need.missing || []).map((m) => [m.id, m.gb]));
-  const timer = setInterval(async () => {
-    const states = await Promise.all(ids.map((id) =>
-      fetch(`/api/models/${encodeURIComponent(id)}/status`).then((r) => r.json()).catch(() => ({ status: "failed" }))));
-    states.forEach((s, i) => {
-      const key = ids[i].replace(/[^A-Za-z0-9_-]/g, "_");
-      const bar = document.getElementById("downloadPercent-" + key);
-      const out = document.getElementById("downloadPercentText-" + key);
-      if (bar) bar.value = s.percent || 0;
-      if (out) out.textContent = `${s.percent || 0}%` +
-        (s.speed ? ` · ${s.speed}` : "") +
-        (gbById[ids[i]] ? ` · ~${gbById[ids[i]]} GB` : "");
-    });
-    if (states.every((s) => s.status === "done" || s.status === "failed")) {
-      clearInterval(timer);
-      const ok = states.every((s) => s.status === "done");
-      missingModal.hidden = true;
-      startMissingBtn.disabled = false;
-      startMissingBtn.textContent = "โหลดแล้ว gen ต่อ";
-      if (ok && pendingPanel) await runImageGeneration(pendingPanel, pendingPreset,
-        JSON.parse(localStorage.getItem("figurinePending:" + pendingPreset.id) || "{}"));
-    }
-  }, 1500);
+  const need = await (await fetch(`/api/presets/${encodeURIComponent(pendingPreset.id)}/requirements`)).json();
+  watchDownloads(need.missing || [], pendingPanel, pendingPreset,
+    JSON.parse(localStorage.getItem("figurinePending:" + pendingPreset.id) || "{}"));
 }
 
 document.getElementById("cancelMissingDownloads").addEventListener("click", () => {
