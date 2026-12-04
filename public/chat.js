@@ -1093,6 +1093,13 @@
     const picker = byId("chatModelPicker");
     if (picker) picker.addEventListener("change", refreshModelStrength);
 
+    const attachLabel = attach.parentElement;
+    if (attachLabel && typeof attachLabel.addEventListener === "function") {
+      attachLabel.addEventListener("click", (event) => {
+        event.preventDefault();
+        attach.click();
+      });
+    }
     attach.addEventListener("change", () => {
       const file = attach.files && attach.files[0] ? attach.files[0] : null;
       pendingFile = null;

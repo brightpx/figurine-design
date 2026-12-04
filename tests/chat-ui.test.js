@@ -18,6 +18,8 @@ assert.ok(/<label class="chatAttach" for="chatAttach"/.test(html) &&
   "bottom + must be a labeled image input that opens the Android gallery");
 assert.ok(!/id="chatAttach"[^>]*hidden/.test(html) && css.includes("chatAttachInput"),
   "file input must be visually hidden rather than attribute-hidden for Android");
+assert.ok(/attachLabel[\s\S]*attach\.click\(\)/.test(js),
+  "bottom + label must explicitly open the file picker as an Android fallback");
 assert.ok(/chatClear[^>]*>[^<]*\+/.test(html) && /aria-label="แชทใหม่"/.test(html),
   "new-chat control must be a plus icon with an accessible label");
 assert.ok(/chatControls[\s\S]*id="chatClear"/.test(html),
