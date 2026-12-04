@@ -6,6 +6,7 @@ const express = require("express");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { execFile } = require("node:child_process");
 const crypto = require("node:crypto");
 const multer = require("multer");
 
@@ -228,6 +229,34 @@ app.post("/api/import-glb", uploadGlb.single("glb"), async (req, res) => {
 });
 
 // Model Manager: catalog from presets + on-demand Hugging Face downloads.
+app.post("/api/translate", async (req, res) => {
+  const text = String((req.body && req.body.text) || "").trim();
+  if (!text) return res.status(400).json({ error: "text required" });
+  const from = String((req.body && req.body.from) || "th");
+  const to = String((req.body && req.body.to) || "en");
+  try {
+    const url = new URL("https://translate.googleapis.com/translate_a/single");
+    url.searchParams.set("client", "gtx");
+    url.searchParams.set("sl", from);
+    url.searchParams.set("tl", to);
+    url.searchParams.set("dt", "t");
+    url.searchParams.set("q", text);
+    const stdout = await new Promise((resolve, reject) => {
+      execFile("curl.exe", ["-s", "--max-time", "15", url.toString()],
+        { windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
+        (err, out) => err ? reject(err) : resolve(out));
+    });
+    const translated = process.env.TRANSLATE_MOCK || (() => {
+      const data = JSON.parse(stdout);
+      return (data[0] || []).map((part) => part[0] || "").join("");
+    })();
+    if (!translated) throw new Error("translation empty");
+    return res.json({ text: translated, from, to });
+  } catch (err) {
+    return res.status(502).json({ error: String(err && err.message ? err.message : err) });
+  }
+});
+
 app.post("/api/generate-image", async (req, res) => {
   const id = req.body && req.body.presetId;
   const preset = id ? presetCatalog.get(id) : undefined;

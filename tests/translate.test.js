@@ -1,0 +1,45 @@
+// tests/translate.test.js — Thai prompt translation endpoint
+const assert = require("node:assert/strict");
+const os = require("node:os");
+const path = require("node:path");
+
+process.env.DATA_DIR = path.join(os.tmpdir(), "figurine-translate-test-" + process.pid);
+process.env.TRANSLATE_MOCK = "astronaut";
+
+const origFetch = global.fetch;
+global.fetch = async (url, init) => {
+  if (String(url).includes("translate.googleapis.com")) {
+    return new Response(JSON.stringify([[[["astronaut", "นักบินอวกาศ", null, null, 3]]]], null, "th", null, null, null, []), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+  }
+  return origFetch(url, init);
+};
+
+const server = require("../server");
+
+async function main() {
+  const listener = server.start(0);
+  await new Promise((resolve) => listener.once("listening", resolve));
+  const base = `http://127.0.0.1:${listener.address().port}`;
+
+  const bad = await fetch(base + "/api/translate", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "" }),
+  });
+  assert.equal(bad.status, 400, await bad.text());
+
+  const res = await fetch(base + "/api/translate", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "นักบินอวกาศ" }),
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.text, "astronaut");
+
+  await new Promise((resolve) => listener.close(resolve));
+  listener.stopRunner();
+  console.log("figurine-translate tests PASS");
+}
+
+main().catch((err) => { console.error(err); process.exit(1); });

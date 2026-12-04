@@ -558,6 +558,28 @@ function renderSettings(panel, preset) {
       input.style.flex = "1";
       input.style.resize = "vertical";
       row.append(input);
+      if (s.label === "Prompt") {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "แปล TH→EN";
+        btn.style.flex = "none";
+        btn.addEventListener("click", async () => {
+          if (!input.value.trim()) return;
+          btn.disabled = true;
+          btn.textContent = "กำลังแปล...";
+          try {
+            const r = await fetch("/api/translate", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text: input.value, from: "th", to: "en" }),
+            });
+            const data = await r.json();
+            if (r.ok && data.text) input.value = data.text;
+          } catch { /* keep original text */ }
+          btn.textContent = "แปล TH→EN";
+          btn.disabled = false;
+        });
+        row.append(btn);
+      }
     } else {
       input = document.createElement("input");
       input.type = "text";

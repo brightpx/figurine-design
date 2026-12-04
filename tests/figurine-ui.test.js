@@ -76,6 +76,8 @@ async function main() {
     "all tabs must expose variant, device, megapixels, aspect ratio and seed controls");
   assert.ok(html.includes("GROUP_ORDER") && html.includes("group-label"),
     "tabs must be sorted into visible category groups");
+  assert.ok(html.includes("/api/translate") && html.includes("แปล TH→EN"),
+    "each prompt field must have a Thai-to-English translate button");
   assert.ok(html.includes("installedGB") && !html.includes("sizeMB} MB"),
     "installed model sizes must be displayed in GB");
   assert.ok(html.includes("SETTING_HELP") && html.includes('"Seed"'),
