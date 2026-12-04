@@ -4,6 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 process.env.DATA_DIR = path.join(os.tmpdir(), "figurine-new-presets-" + process.pid);
+process.env.PLAYGROUND_MODELS = path.join(os.tmpdir(), "figurine-new-presets-models-" + process.pid);
 const ROOT = path.join(__dirname, "..");
 const presets = JSON.parse(require("node:fs").readFileSync(path.join(ROOT, "preset-catalog.json"), "utf8"));
 const comfy = require("../comfy");

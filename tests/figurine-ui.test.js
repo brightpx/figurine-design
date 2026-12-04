@@ -11,11 +11,14 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
+const os = require("node:os");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
 // Isolate persistence per test run via temp DATA_DIR (must be set before requiring server).
-const tmpDir = path.join(ROOT, "data", "_test-ui-tmp");
+// Express sendFile denies dotfile path segments (e.g. .worktrees), so keep
+// this fixture outside the repo instead of under its working directory.
+const tmpDir = path.join(os.tmpdir(), "figurine-ui-test-" + process.pid);
 process.env.DATA_DIR = tmpDir;
 if (fs.existsSync(tmpDir)) {
   fs.rmSync(tmpDir, { recursive: true, force: true });
