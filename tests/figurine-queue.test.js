@@ -66,6 +66,13 @@ async function main() {
   assert.equal(fastJobs.getJob(hy.id).status, "running",
     "hunyuan-xpu must not use the 20-minute default timeout");
 
+  // Image-generation jobs carry a preset and can take longer than 20 minutes.
+  const img = fastJobs.createJob({ fullBodyPath: "generated-image", engine: "mock", preset: "z-image" });
+  fastJobs.setStatus(img.id, "running");
+  await sleep(600);
+  assert.equal(fastJobs.getJob(img.id).status, "running",
+    "preset image jobs must not use the 20-minute default timeout");
+
   const withParams = fastJobs.createJob({
     fullBodyPath: "p.jpg", preset: "upscale", params: { upscaleFactor: "3" },
   });
