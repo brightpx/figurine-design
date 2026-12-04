@@ -18,6 +18,10 @@
   let messages = [];
   let pendingFile = null;
   let onSend = null;
+  const activeJobs = new Map();
+  const activeDownloads = new Map();
+  const sourceFiles = new Map();
+  const presetsById = new Map();
 
   function byId(id) {
     return doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null;
@@ -105,6 +109,46 @@
       error.textContent = String(msg.error);
       el.appendChild(error);
     }
+
+    if (Array.isArray(msg.modelRequirements) && msg.modelRequirements.length) {
+      const card = doc.createElement("section");
+      card.className = "chatModelPopup";
+      const heading = doc.createElement("strong");
+      heading.textContent = "ต้องดาวน์โหลดโมเดลก่อนสร้าง";
+      card.appendChild(heading);
+      for (const model of msg.modelRequirements) {
+        const row = doc.createElement("div");
+        row.className = "chatModelProgressRow";
+        const label = doc.createElement("span");
+        label.textContent = String(model.name || model.id);
+        const progress = doc.createElement("span");
+        progress.className = "chatModelProgress";
+        const percent = Number(model.percent);
+        progress.textContent = (Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0) +
+          "%" + (model.speed ? " · " + String(model.speed) : "") +
+          (model.status === "done" ? " · เสร็จแล้ว" : model.status === "failed" ? " · ดาวน์โหลดไม่สำเร็จ" : "");
+        row.appendChild(label);
+        row.appendChild(progress);
+        card.appendChild(row);
+      }
+      const download = doc.createElement("button");
+      download.type = "button";
+      download.className = "chatModelDownload";
+      download.textContent = msg.downloading ? "กำลังดาวน์โหลด..." : "โหลดแล้ว gen ต่อ";
+      download.disabled = !!msg.downloading;
+      download.addEventListener("click", () => continueAfterDownload(msg.id));
+      card.appendChild(download);
+      el.appendChild(card);
+    }
+
+    if (msg.status === "failed" && msg.sourceMessageId) {
+      const retry = doc.createElement("button");
+      retry.type = "button";
+      retry.className = "chatRetry";
+      retry.textContent = "ลองอีกครั้ง";
+      retry.addEventListener("click", () => retryMessage(msg.id));
+      el.appendChild(retry);
+    }
     return el;
   }
 
@@ -143,6 +187,319 @@
     return msg;
   }
 
+  function updateMessage(id, changes) {
+    const index = messages.findIndex((message) => message && message.id === id);
+    if (index < 0) return null;
+    messages[index] = Object.assign({}, messages[index], changes || {});
+    render(messages);
+    persist(messages);
+    return messages[index];
+  }
+
+  function getMessage(id) {
+    return messages.find((message) => message && message.id === id) || null;
+  }
+
+  async function requestJson(url, options) {
+    if (typeof fetch !== "function") throw new Error("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ในเครื่องได้");
+    const response = await fetch(url, options);
+    let data = {};
+    try { data = await response.json(); } catch (_) { /* empty response */ }
+    if (!response || !response.ok) {
+      const error = new Error(data && data.error ? String(data.error) : "คำขอไม่สำเร็จ");
+      error.status = response && response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function errorText(error) {
+    return error && error.message ? String(error.message) : "เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ";
+  }
+
+  function localPreset(presetId) {
+    return presetsById.get(presetId) || null;
+  }
+
+  function contextFor(message) {
+    const contextApi = root && root.ChatContext;
+    if (!contextApi || typeof contextApi.buildContext !== "function") {
+      throw new Error("ไม่พบข้อมูลบริบทของแชท");
+    }
+    return contextApi.buildContext(messages, message.presetId, message.resolution);
+  }
+
+  function outputType(presetId) {
+    const preset = localPreset(presetId);
+    if (preset && String(preset.mediaType || "").toLowerCase() === "model3d") return "model3d";
+    return "image";
+  }
+
+  function assistantFor(message, presetId) {
+    let assistant = messages.find((item) => item && item.sourceMessageId === message.id);
+    if (assistant) return assistant;
+    assistant = {
+      id: newId(),
+      role: "assistant",
+      type: presetId ? outputType(presetId) : "image",
+      status: "checking",
+      sourceMessageId: message.id,
+      createdAt: Date.now(),
+    };
+    append(assistant);
+    return assistant;
+  }
+
+  function applyJob(messageId, job) {
+    const message = getMessage(messageId);
+    if (!message || !job) return;
+    const status = String(job.status || "");
+    const changes = { status };
+    if (status === "done") {
+      changes.imageUrl = message.type === "model3d"
+        ? "/api/jobs/" + encodeURIComponent(message.jobId) + "/model"
+        : "/api/jobs/" + encodeURIComponent(message.jobId) + "/image";
+      changes.error = "";
+      activeJobs.delete(message.jobId);
+    } else if (status === "failed") {
+      const logs = Array.isArray(job.log) ? job.log : [];
+      changes.error = String(job.error || logs[logs.length - 1] || job.hint || "งานไม่สำเร็จ");
+      activeJobs.delete(message.jobId);
+    } else {
+      changes.error = "";
+    }
+    updateMessage(messageId, changes);
+  }
+
+  function scheduleJobPoll(messageId, jobId) {
+    if (!jobId || activeJobs.has(jobId)) return;
+    const timer = setTimeout(async () => {
+      activeJobs.delete(jobId);
+      const message = getMessage(messageId);
+      if (!message || message.jobId !== jobId) return;
+      try {
+        const job = await requestJson("/api/jobs/" + encodeURIComponent(jobId));
+        if (root && root.ChatContext && typeof root.ChatContext.reconcileJobs === "function") {
+          messages = root.ChatContext.reconcileJobs(messages, { [jobId]: job });
+          persist(messages);
+        }
+        applyJob(messageId, job);
+        if (job.status === "running" || job.status === "queued") scheduleJobPoll(messageId, jobId);
+      } catch (error) {
+        updateMessage(messageId, {
+          status: "failed",
+          error: error.status === 404 ? "ไม่พบงานนี้บนเซิร์ฟเวอร์ สามารถลองสร้างใหม่ได้" : errorText(error),
+        });
+        activeJobs.delete(jobId);
+      }
+    }, 3000);
+    activeJobs.set(jobId, timer);
+  }
+
+  async function sourceBlob(file, context) {
+    if (file) return file;
+    if (!context.inputImage) throw new Error("โมเดลนี้ต้องใช้ภาพ กรุณาแนบภาพก่อนส่ง");
+    const response = await fetch(safeUrl(context.inputImage) || context.inputImage);
+    if (!response || !response.ok) throw new Error("ไม่สามารถเปิดภาพต้นทางได้ กรุณาแนบภาพอีกครั้ง");
+    return response.blob();
+  }
+
+  function addUpload(form, blob, name) {
+    const filename = blob && blob.name ? blob.name : name;
+    form.append("fullBody", blob, filename || "chat-image.png");
+  }
+
+  async function postGeneration(message, assistant, file, context) {
+    const preset = localPreset(message.presetId);
+    const type = outputType(message.presetId);
+    const edit = !!(preset && preset.category === "edit-images");
+    let endpoint;
+    let options;
+
+    if (type === "model3d" || edit) {
+      const blob = await sourceBlob(file, context);
+      const form = new FormData();
+      addUpload(form, blob, file && file.name ? file.name : "chat-image.png");
+      if (type === "model3d") {
+        endpoint = "/api/jobs";
+        form.append("preset", message.presetId);
+        form.append("engine", "mock");
+      } else {
+        endpoint = "/api/generate-edit";
+        form.append("presetId", message.presetId);
+      }
+      form.append("params", JSON.stringify({
+        prompt: context.prompt,
+        resolution: context.resolution,
+        negativePrompt: "nsfw",
+      }));
+      options = { method: "POST", body: form };
+    } else {
+      endpoint = "/api/generate-image";
+      options = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          presetId: message.presetId,
+          prompt: context.prompt,
+          inputImage: context.inputImage,
+          resolution: context.resolution,
+          negativePrompt: "nsfw",
+          safetyCheck: 0,
+          engine: "xpu",
+        }),
+      };
+    }
+
+    updateMessage(assistant.id, { status: "running", error: "" });
+    const result = await requestJson(endpoint, options);
+    const jobId = String(result.id || result.jobId || "");
+    if (!jobId) throw new Error("เซิร์ฟเวอร์ไม่ส่งรหัสงานกลับมา");
+    updateMessage(assistant.id, { jobId, status: result.status || "running" });
+    if (result.status === "done" || result.status === "failed") {
+      applyJob(assistant.id, result);
+    } else {
+      scheduleJobPoll(assistant.id, jobId);
+    }
+  }
+
+  async function send(message, file) {
+    if (!message || typeof message !== "object") return;
+    const presetId = String(message.presetId || "").trim();
+    const assistant = assistantFor(message, presetId);
+    if (!presetId) {
+      updateMessage(assistant.id, {
+        status: "failed",
+        error: "กำลังโหลดรายชื่อโมเดลหรือยังไม่ได้เลือกโมเดล กรุณาเลือกโมเดลก่อนส่ง",
+      });
+      return;
+    }
+    if (file) sourceFiles.set(message.id, file);
+    try {
+      const requirements = await requestJson("/api/presets/" + encodeURIComponent(presetId) + "/requirements");
+      const missing = Array.isArray(requirements.missing) ? requirements.missing : [];
+      if (missing.length) {
+        updateMessage(assistant.id, {
+          status: "checking",
+          modelRequirements: missing.map((model) => Object.assign({}, model, {
+            percent: 0,
+            status: "waiting",
+          })),
+          downloading: false,
+        });
+        return;
+      }
+      await postGeneration(message, assistant, file, contextFor(message));
+    } catch (error) {
+      updateMessage(assistant.id, { status: "failed", error: errorText(error), modelRequirements: null });
+    }
+  }
+
+  async function pollModel(messageId, modelId) {
+    while (true) {
+      const response = await requestJson("/api/models/" + encodeURIComponent(modelId) + "/status");
+      const current = getMessage(messageId);
+      if (!current) return;
+      const rows = (current.modelRequirements || []).map((model) => model.id === modelId
+        ? Object.assign({}, model, {
+          percent: Number(response.percent) || 0,
+          speed: response.speed || "",
+          status: response.status || "running",
+        }) : model);
+      updateMessage(messageId, { modelRequirements: rows });
+      if (response.status === "done") return;
+      if (response.status === "failed") throw new Error("ดาวน์โหลด " + (response.name || modelId) + " ไม่สำเร็จ");
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+  }
+
+  async function continueAfterDownload(messageId) {
+    if (activeDownloads.has(messageId)) return;
+    const assistant = getMessage(messageId);
+    if (!assistant || !Array.isArray(assistant.modelRequirements)) return;
+    activeDownloads.set(messageId, true);
+    updateMessage(messageId, { downloading: true, status: "downloading" });
+    try {
+      const models = assistant.modelRequirements;
+      await Promise.all(models.map(async (model) => {
+        const result = await requestJson("/api/models/download", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: model.id }),
+        });
+        if (result.status !== "done") await pollModel(messageId, model.id);
+        const current = getMessage(messageId);
+        if (current) updateMessage(messageId, {
+          modelRequirements: current.modelRequirements.map((row) => row.id === model.id
+            ? Object.assign({}, row, { percent: 100, status: "done" }) : row),
+        });
+      }));
+      const sourceMessage = getMessage(assistant.sourceMessageId);
+      if (!sourceMessage) throw new Error("ไม่พบข้อความต้นทาง");
+      const refreshedAssistant = getMessage(messageId);
+      updateMessage(messageId, { modelRequirements: null, downloading: false });
+      await postGeneration(
+        sourceMessage,
+        refreshedAssistant,
+        sourceFiles.get(sourceMessage.id) || null,
+        contextFor(sourceMessage)
+      );
+    } catch (error) {
+      updateMessage(messageId, {
+        downloading: false,
+        status: "failed",
+        error: errorText(error),
+      });
+    } finally {
+      activeDownloads.delete(messageId);
+    }
+  }
+
+  function retryMessage(messageId) {
+    const assistant = getMessage(messageId);
+    const source = assistant && getMessage(assistant.sourceMessageId);
+    if (!source) return;
+    send(source, sourceFiles.get(source.id) || null);
+  }
+
+  async function restore() {
+    render(load());
+    for (const message of messages) {
+      if (!message || !message.jobId) continue;
+      if (message.status === "done" && !message.imageUrl) {
+        updateMessage(message.id, {
+          imageUrl: message.type === "model3d"
+            ? "/api/jobs/" + encodeURIComponent(message.jobId) + "/model"
+            : "/api/jobs/" + encodeURIComponent(message.jobId) + "/image",
+        });
+      }
+    }
+    const withJobs = messages.filter((message) => message && message.jobId &&
+      message.status !== "done" && message.status !== "failed");
+    await Promise.all(withJobs.map(async (message) => {
+      try {
+        const job = await requestJson("/api/jobs/" + encodeURIComponent(message.jobId));
+        if (root && root.ChatContext && typeof root.ChatContext.reconcileJobs === "function") {
+          messages = root.ChatContext.reconcileJobs(messages, { [message.jobId]: job });
+          persist(messages);
+        }
+        applyJob(message.id, job);
+        if (job.status === "running" || job.status === "queued") scheduleJobPoll(message.id, message.jobId);
+      } catch (error) {
+        if (error.status === 404) {
+          updateMessage(message.id, {
+            status: "failed",
+            error: "ไม่พบงานนี้บนเซิร์ฟเวอร์ สามารถลองสร้างใหม่ได้",
+          });
+        } else {
+          updateMessage(message.id, { error: errorText(error) });
+          scheduleJobPoll(message.id, message.jobId);
+        }
+      }
+    }));
+    return messages.slice();
+  }
+
   function loadPresets() {
     const picker = byId("chatModelPicker");
     if (!picker || typeof fetch !== "function") return;
@@ -159,6 +516,10 @@
       })
       .then((data) => {
         const presets = Array.isArray(data) ? data : (data && Array.isArray(data.presets) ? data.presets : []);
+        presetsById.clear();
+        for (const preset of presets) {
+          if (preset && preset.id) presetsById.set(String(preset.id), preset);
+        }
         // Register categories before any buildContext call depends on them.
         const groups = root.ChatContext && typeof root.ChatContext.groupPresets === "function"
           ? root.ChatContext.groupPresets(presets) : [];
@@ -269,7 +630,6 @@
       refreshAttach(attach);
     }
 
-    // Later tasks attach the generation pipeline here.
     const handler = typeof api.send === "function" ? api.send : onSend;
     if (typeof handler === "function") handler(msg, file);
   }
@@ -283,6 +643,7 @@
 
     render(load());
     loadPresets();
+    restore();
 
     attach.addEventListener("change", () => {
       const file = attach.files && attach.files[0] ? attach.files[0] : null;
@@ -325,6 +686,8 @@
     append,
     persist,
     load,
+    send,
+    restore,
     setSendHandler(fn) { onSend = typeof fn === "function" ? fn : null; },
     getMessages() { return messages.slice(); },
     getAttachment() { return pendingFile; },
