@@ -8,8 +8,8 @@ The user wants to reclaim disk space on the PC without losing the ability to dow
 
 - Add a **Models** page/tab to the PC UI showing every catalog entry with installed state, approximate GB, absolute installed path, and which presets use it.
 - Delete one model, or delete all models required by a preset (**group = preset**, e.g. HD Image, Pro 2 Image, Edit By Prompt).
-- Deletion removes the real file from the Playground model tree to reclaim disk; it does **not** remove the preset, catalog entry, or download button.
-- Before deleting, show a confirmation popup with model name(s), total GB, and absolute path(s); a simple OK is enough (no typed confirmation).
+- Deletion removes the real file from the Playground model tree **and its Hugging Face cache blob/snapshot** to actually reclaim disk (hardlinks mean deleting only one path frees ~0 bytes); it does **not** remove the preset, catalog entry, or download button.
+- Before deleting, show a confirmation popup with model name(s), total GB, and **both** absolute paths (Playground installed path + HF cache path); a simple OK is enough (no typed confirmation). Warn that the HF cache is shared with AI Playground/other HF tools.
 - After deletion, mark the model as “ต้องโหลดใหม่”, clear any persisted download status for that id, and show disk freed.
 - Warn when a model is shared by multiple presets, but still allow the delete.
 
@@ -43,7 +43,8 @@ The user wants to reclaim disk space on the PC without losing the ability to dow
 
 - New API: `POST /api/models/delete` accepts `{id}` or `{presetId}`, resolves ids only from the catalog, deletes with `fs.rmSync`, returns `{deleted: [{id,name,gb,path}], skipped: [...], freedBytes, freeBefore, freeAfter}`.
 - Never derive a filesystem path from user input directly — only from `modelCatalog.get(id).localPath`.
-- Delete persisted download state for deleted ids (call `downloads.forget(id)`; add that function if absent).
+- Delete persisted download state for deleted ids (call `downloads.forget(id)`; add that function if absent). Re-download fetches fresh from Hugging Face because both the installed file and cache blob are gone.
+- Cache deletion ruling: also remove the HF cache snapshot/blob returned by `modelCatalog.cacheFile(entry)`; count freed bytes once even when the installed file was a hardlink to it. This affects shared HF cache users — the confirmation must say so.
 - The UI shows `usedBy` presets computed from `preset-catalog.json` `requiredModels` and flags `shared: true` when more than one preset uses the file.
 - Group delete deduplicates ids shared across multiple requiredModels and skips `openvino-image` (no file).
 - Disk free is read via `fs.statfsSync` where available, else omitted.

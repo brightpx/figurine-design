@@ -17,6 +17,7 @@ const modelCatalog = require("./model-catalog");
 const presetCatalog = require("./preset-catalog");
 const comfy = require("./comfy");
 const downloads = require("./model-downloads");
+const jobLog = require("./job-log");
 const { select_engine } = require("./worker/engines");
 
 const app = express();
@@ -75,6 +76,14 @@ const uploadGlb = multer({
     else cb(new Error("only .glb / .gltf files are allowed"));
   },
 });
+
+function recordEvent(type, message, extra = {}) {
+  jobLog.appendEvent({
+    kind: "event",
+    id: `event:${Date.now()}:${crypto.randomBytes(4).toString("hex")}`,
+    type, status: "failed", message, ...extra,
+  });
+}
 
 function parseConsentOnline(value) {
   return value === true || value === "true" || value === "1" || value === "on";
@@ -295,8 +304,12 @@ app.post("/api/translate", async (req, res) => {
 app.post("/api/generate-image", async (req, res) => {
   const id = req.body && req.body.presetId;
   const preset = id ? presetCatalog.get(id) : undefined;
-  if (!preset || !preset.workflow) return res.status(404).json({ error: "preset has no image workflow" });
+  if (!preset || !preset.workflow) {
+    recordEvent("generate-image", `unknown preset: ${id || ""}`, { presetId: id });
+    return res.status(404).json({ error: "preset has no image workflow" });
+  }
   if (!(await comfy.ensure())) {
+    recordEvent("generate-image", "ComfyUI backend could not start", { presetId: id });
     return res.status(503).json({ error: "ComfyUI จากโค้ด AI Playground ไม่สามารถสตาร์ทได้" });
   }
   let job;
@@ -333,7 +346,10 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
   const id = req.body && req.body.presetId;
   const preset = id ? presetCatalog.get(id) : undefined;
   const staged = req.file ? [req.file] : [];
-  if (!preset || !preset.workflow) { cleanup(staged); return res.status(404).json({ error: "edit preset not found" }); }
+  if (!preset || !preset.workflow) {
+    recordEvent("generate-edit", `unknown edit preset: ${id || ""}`, { presetId: id });
+    cleanup(staged); return res.status(404).json({ error: "edit preset not found" });
+  }
   if (!req.file) return res.status(400).json({ error: "source image required" });
   const missing = missingModels(preset).missing;
   if (missing.length) {
