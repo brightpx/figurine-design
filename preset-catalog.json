@@ -9361,9 +9361,9 @@
       {
         "type": "string",
         "label": "Resolution",
-        "displayed": false,
+        "displayed": true,
         "modifiable": true,
-        "defaultValue": "1024x1024",
+        "defaultValue": "768x768",
         "settingName": "resolution"
       },
       {

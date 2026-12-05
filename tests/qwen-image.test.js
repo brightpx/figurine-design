@@ -30,6 +30,9 @@ assert.ok(edit, "Qwen-Image-2.1 Edit preset must exist");
 assert.equal(edit.category, "edit-images");
 assert.equal(edit.mediaType, "image");
 assert.equal(edit.uploadImage, true);
+const editRes = edit.settings.find((s) => s.settingName === "resolution");
+assert.ok(editRes && editRes.displayed && editRes.defaultValue === "768x768",
+  "PC edit tab exposes a fast 768px default");
 assert.equal(edit.unsupported, false);
 assert.equal(edit.requiredModels.length, 4);
 const ewf = edit.workflow;
@@ -50,6 +53,10 @@ const builtEdit = comfy.buildWorkflow(edit, {
 });
 assert.equal(builtEdit["6"].inputs.image, "src.png");
 assert.equal(builtEdit["5"].inputs.prompt, "change the jacket to blue <image1>");
+const fastEdit = comfy.buildWorkflow(edit, { prompt: "x", resolution: 768 });
+assert.equal(fastEdit["5"].inputs.resolution, 768, "chat resolution must reach the edit conditioning node");
+const pcEdit = comfy.buildWorkflow(edit, { prompt: "x", resolution: "768x768" });
+assert.equal(pcEdit["5"].inputs.resolution, 768, "PC WxH resolution must also reach the edit node");
 
 const chatContext = require("../public/chat-context");
 const grouped = chatContext.groupPresets([{

@@ -141,16 +141,21 @@ function buildWorkflow(preset, opts) {
       }
     }
   }
-  // Chat resolution applies to image latent/scheduler nodes only — 3D worker
-  // settings and every other node type are left untouched. Only the four pinned
-  // chat sizes are accepted; anything else is ignored (no job failure).
+  // Chat/PC resolution applies to image latent nodes and to Qwen-Image-2.1's
+  // reference conditioning (its 64-channel latent comes from that node, not
+  // from EmptyLatentImage). Both "768" and "768x768" are accepted; other sizes
+  // are ignored so a bad client value cannot fail the job.
   if (opts.resolution !== undefined && opts.resolution !== null && opts.resolution !== "") {
-    const resolution = Number(opts.resolution);
+    const raw = String(opts.resolution);
+    const resolution = Number(raw.includes("x") ? raw.split("x")[0] : raw);
     if ([512, 768, 1024, 1536].includes(resolution)) {
       for (const node of Object.values(wf)) {
+        if (!node.inputs) continue;
+        if (node.class_type === "TextEncodeQwenImage21" && Object.hasOwn(node.inputs, "resolution")) {
+          node.inputs.resolution = resolution;
+        }
         if (!["EmptyLatentImage", "EmptyFlux2LatentImage", "EmptySD3LatentImage",
           "EmptyHiDreamO1LatentImage", "Flux2Scheduler"].includes(node.class_type)) continue;
-        if (!node.inputs) continue;
         if (Object.hasOwn(node.inputs, "width")) node.inputs.width = resolution;
         if (Object.hasOwn(node.inputs, "height")) node.inputs.height = resolution;
       }
