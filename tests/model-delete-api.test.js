@@ -67,6 +67,21 @@ async function main() {
     const second = await secondRes.json();
     assert.equal(second.deleted.length, 1);
     assert.ok(second.skipped.some((s) => /cache/i.test(s.reason)), "missing cache must be reported as skipped");
+
+    // A target that cannot be removed must not be reported as deleted or have its status forgotten.
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(path.join(installed, "keep.txt"), "locked");
+    downloads.start(entry.id, { name: entry.name });
+    downloads.done(entry.id, true);
+    const lockedRes = await post({ id: entry.id });
+    const locked = await lockedRes.json();
+    assert.equal(lockedRes.status, 200);
+    assert.equal(locked.deleted.length, 0, "failed removal must not be claimed as deleted");
+    assert.ok(locked.skipped.some((s) => /ลบไม่ได้/.test(s.reason)), "failed removal must be reported");
+    assert.ok(fs.existsSync(installed), "the surviving file must stay on disk");
+    assert.equal((await fetch(base + "/api/models/" + encodeURIComponent(entry.id) + "/status")).status, 200,
+      "download status must survive a failed removal");
+    fs.rmSync(installed, { recursive: true, force: true });
     console.log("figurine-model-delete-api tests PASS");
   } finally {
     listener.stopRunner();

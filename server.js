@@ -657,6 +657,7 @@ app.post("/api/models/delete", (req, res) => {
       ...(cache.blob ? [{ path: cache.blob, kind: "HF blob" }] : []),
       ...(cache.snapshot ? [{ path: cache.snapshot, kind: "HF snapshot" }] : []),
     ];
+    let installedRemoved = false;
     for (const target of targets) {
       let st;
       try { st = fs.statSync(target.path); } catch { continue; }
@@ -666,8 +667,17 @@ app.post("/api/models/delete", (req, res) => {
         seen.add(key);
         freedBytes += st.size;
       }
-      try { fs.rmSync(target.path, { force: true }); }
-      catch { skipped.push({ id: entry.id, name: entry.name, reason: `ลบไม่ได้: ${target.kind}` }); }
+      try {
+        fs.rmSync(target.path, { force: true });
+        if (target.kind === "installed" && !fs.existsSync(target.path)) installedRemoved = true;
+      } catch {
+        skipped.push({ id: entry.id, name: entry.name, reason: `ลบไม่ได้: ${target.kind}` });
+      }
+    }
+    // Never claim success or forget download state when the real file survived.
+    if (!installedRemoved) {
+      recordEvent("model-delete", `could not delete ${entry.name}`, { modelId: entry.id, status: "failed" });
+      continue;
     }
     downloads.forget(entry.id);
     deleted.push({
