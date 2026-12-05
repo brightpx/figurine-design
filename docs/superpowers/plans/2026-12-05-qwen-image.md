@@ -35,25 +35,25 @@
 
 **Files:** none in this repo (external ComfyUI checkout).
 
-- [ ] **Step 1: Back up dirty state**
+- [x] **Step 1: Back up dirty state**
 
 Run in `C:\Users\Public\AI Playground\resources\ComfyUI` with `resources\portable-git\bin\git.exe`:
 `git stash push -m pre-qwen-upgrade`
 Record `git rev-parse refs/stash` and `git status --porcelain` in the ledger. Expected: 14 modified tracked files stashed; the two untracked files `.aipg-comfyui-deps.json` and `aipg-variant.json` remain in the working tree.
 
-- [ ] **Step 2: Checkout the new tag**
+- [x] **Step 2: Checkout the new tag**
 
 Run `git checkout v0.37.4`. Expected: HEAD `8ff6dc38…` (v0.37.4), no checkout error about overwriting untracked files.
 
-- [ ] **Step 3: Verify the node and environment**
+- [x] **Step 3: Verify the node and environment**
 
 Run: `git show HEAD:comfy_extras/nodes_qwen.py | Select-String TextEncodeQwenImage21`, and check both untracked config files still exist. Expected: class present; configs present.
 
-- [ ] **Step 4: Verify ComfyUI starts and registers nodes**
+- [x] **Step 4: Verify ComfyUI starts and registers nodes**
 
 Start ComfyUI via `require("./comfy").ensure()` from the repo, then fetch `/object_info` from the local ComfyUI base. Expected: `TextEncodeQwenImage21`, `KSampler`, `VAELoader`, `UNETLoader`, `LoraLoaderModelOnly`, `SafetyChecker`, `CM_FloatBinaryOperation` are all present. Record the response keys. If startup fails, stop and report — do not patch ComfyUI internals.
 
-- [ ] **Step 5: Ledger the upgrade**
+- [x] **Step 5: Ledger the upgrade**
 
 Record the stash SHA, old HEAD, new HEAD, rollback command, and verification result. No repo commit for this task.
 
@@ -69,7 +69,7 @@ Record the stash SHA, old HEAD, new HEAD, rollback command, and verification res
 - Consumes: `modelCatalog.list()`, `GET /api/models`, existing `fast_download.py` path convention from `server.js:startDownload`.
 - Produces: four entries with ids from base64(`type::name`) and `type` values `unet`, `clip`, `vae`, `lora`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```js
 const assert = require("node:assert/strict");
@@ -95,21 +95,21 @@ for (const [name, type, filename] of expected) {
 
 Also assert `GET /api/models` includes all four ids when running through `server.start(0)` with a temp `DATA_DIR`.
 
-- [ ] **Step 2: Run it and verify it fails**
+- [x] **Step 2: Run it and verify it fails**
 
 Run: `node tests/qwen-catalog.test.js`
 Expected: FAIL — entries missing.
 
-- [ ] **Step 3: Append the catalog entries**
+- [x] **Step 3: Append the catalog entries**
 
 Use `repoId` `Comfy-Org/Qwen-Image-2.1` for the first three and `lightx2v/Qwen-Image-2.1-Lightning` for the LoRA; `backend: "comfyui"`; `preset: "Qwen-Image-2.1"`; `gb` values `6.76`, `8.71`, `0.63`, `0.06` (GiB, rounded from the HF byte sizes). No other field changes.
 
-- [ ] **Step 4: Run it and verify it passes**
+- [x] **Step 4: Run it and verify it passes**
 
 Run: `node tests/qwen-catalog.test.js && node tests/model-catalog.test.js && npm test`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `git add model-catalog.json tests/qwen-catalog.test.js && git commit -m "feat: add Qwen-Image-2.1 Lightning model catalog entries"`
 
@@ -127,7 +127,7 @@ Expected: PASS.
 - Consumes: catalog entries from Task 2, `comfy.buildWorkflow(preset, opts)` (already exported).
 - Produces: `qwen-image-21.workflow` API-format JSON, `unsupported` removed, prompt injection for `TextEncodeQwenImage21`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```js
 const assert = require("node:assert/strict");
@@ -152,12 +152,12 @@ assert.equal(built["6"].inputs.height, 768);
 assert.equal(built["7"].inputs.seed, 7);
 ```
 
-- [ ] **Step 2: Run it and verify it fails**
+- [x] **Step 2: Run it and verify it fails**
 
 Run: `node tests/qwen-image.test.js`
 Expected: FAIL — no workflow/unsupported preset.
 
-- [ ] **Step 3: Implement the workflow and prompt injection**
+- [x] **Step 3: Implement the workflow and prompt injection**
 
 Replace the `qwen-image-21` entry's `description`/`extendedDescription` with text that no longer says “needs newer ComfyUI”; set `unsupported: false`, remove `unsupportedReason`, fill `requiredModels` with the four catalog entries (`{type, model: <catalog name>}`), and set `workflow` to the JSON below.
 
@@ -179,12 +179,12 @@ Replace the `qwen-image-21` entry's `description`/`extendedDescription` with tex
 
 In `comfy.buildWorkflow()`, beside the existing `CLIPTextEncode` branch, add a `TextEncodeQwenImage21` branch that sets `inputs.prompt` to `prompt` and `inputs.negative_prompt` to `negative` when those fields are strings. Do not change injection for any other preset. Update `tests/chat-ui.test.js` and `tests/new-image-presets.test.js` to expect the preset enabled instead of unsupported.
 
-- [ ] **Step 4: Run it and verify it passes**
+- [x] **Step 4: Run it and verify it passes**
 
 Run: `node tests/qwen-image.test.js && node tests/new-image-presets.test.js && node tests/chat-ui.test.js && node tests/workflow.test.js && npm test`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `git add comfy.js preset-catalog.json tests/qwen-image.test.js tests/chat-ui.test.js tests/new-image-presets.test.js && git commit -m "feat: enable Qwen-Image-2.1 with 4-step Lightning workflow"`
 
@@ -194,18 +194,18 @@ Expected: PASS.
 
 **Files:** none (runtime operation).
 
-- [ ] **Step 1: Download the four models through the app**
+- [x] **Step 1: Download the four models through the app**
 
 Start the server with the real `PLAYGROUND_MODELS` root, POST `/api/models/download` for each of the four new ids, and poll `GET /api/models/<id>/status` until all are `done`. Check free disk before each download. Do not use a paid API.
 
-- [ ] **Step 2: Verify ComfyUI sees the files**
+- [x] **Step 2: Verify ComfyUI sees the files**
 
 Fetch `/object_info` and check each loader's enum contains the exact nested filename used in the workflow. Expected: all four present.
 
-- [ ] **Step 3: Generate one test image**
+- [x] **Step 3: Generate one test image**
 
 POST `/api/generate-image` with `presetId: "qwen-image-21"`, a short prompt, `steps: 4`, `resolution: 768`; poll its job until done or 15 minutes. Expected: `image.png` exists in the job directory and the job log contains no ComfyUI history error. If it fails, capture `/api/logs/<id>` into the ledger and stop — do not silently degrade to another preset.
 
-- [ ] **Step 4: Final verification**
+- [x] **Step 4: Final verification**
 
 Run `npm test` and record exit 0. Note the actual generation time and image dimensions in the ledger.
