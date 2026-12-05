@@ -56,6 +56,17 @@
   .slider-row output { width: 4rem; text-align: right; font-variant-numeric: tabular-nums; }
   .panel { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 1.2rem; margin-top: 1.4rem; }
   .panel h2 { margin: 0 0 0.5rem; font-size: 1.05rem; }
+  .log-panel { margin: 1rem 1.5rem; border: 1px solid var(--line); border-radius: 12px; padding: 0.8rem; background: var(--soft); }
+  .log-toolbar { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-bottom: 0.6rem; }
+  .log-toolbar input { padding: 0.35rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; min-width: 12rem; }
+  .log-summary { color: var(--muted); font-size: 0.8rem; margin-bottom: 0.5rem; }
+  .log-table-wrap { max-height: 28rem; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .log-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+  .log-table th, .log-table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  .log-table tbody tr { cursor: pointer; }
+  .log-table tbody tr:hover { background: #f7f9fb; }
+  .log-detail { margin-top: 0.8rem; max-height: 24rem; overflow: auto; background: #1e293b; color: #e2e8f0; padding: 0.8rem; border-radius: 8px; font-size: 0.78rem; white-space: pre-wrap; word-break: break-word; }
+  .log-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
   .footer { display: flex; justify-content: space-between; padding: 1.2rem 1.5rem; color: var(--muted); font-size: 0.78rem; border-top: 1px solid var(--line); }
   .footer a { color: var(--muted); }
   .viewer-controls { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; }
@@ -74,12 +85,35 @@
     <div class="metric"><span>CPU <b id="cpuVal">--</b></span><canvas id="cpuGraph" width="104" height="26"></canvas></div>
     <div class="metric"><span>RAM <b id="memVal">--</b></span><canvas id="memGraph" width="104" height="26"></canvas></div>
     <button id="stopBtn" type="button" class="ghost">🧹 คืน RAM / หยุด gen</button>
+  <button id="logBtn" type="button" class="ghost">📋 Log</button>
     <span>⚙ &nbsp; ?</span>
   </div>
 </div>
 <div class="wrap">
 <h1>Let's Generate</h1>
 <div id="presetTabs" class="preset-tabs"></div>
+<div id="logPanel" hidden class="log-panel">
+  <div class="log-toolbar">
+    <button type="button" class="ghost" data-log-filter="all">ทั้งหมด</button>
+    <button type="button" class="ghost" data-log-filter="done">เสร็จ</button>
+    <button type="button" class="ghost" data-log-filter="failed">ล้มเหลว</button>
+    <button type="button" class="ghost" data-log-filter="running">กำลังรัน</button>
+    <input id="logSearch" type="search" placeholder="ค้นหา preset/prompt/error">
+    <button type="button" class="ghost" id="logRefresh">รีเฟรช</button>
+  </div>
+  <div class="log-summary" id="logSummary"></div>
+  <div class="log-table-wrap">
+    <table id="logTable" class="log-table">
+      <thead><tr><th>สถานะ</th><th>Preset</th><th>Engine</th><th>เริ่ม</th><th>เวลา</th><th>สาเหตุ / สรุป</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <pre id="logDetail" class="log-detail" aria-live="polite"></pre>
+  <div class="log-actions">
+    <button type="button" class="ghost" id="logCopy">คัดลอก</button>
+    <button type="button" class="ghost" id="logDownload">ดาวน์โหลด</button>
+  </div>
+</div>
 <div id="modelMissingModal" hidden style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;z-index:50">
   <div style="background:#fff;padding:1.5rem;border-radius:12px;max-width:36rem;width:92%;max-height:80vh;overflow:auto">
     <h2 style="margin-top:0">ต้องการโมเดลเพิ่ม</h2>
@@ -1103,6 +1137,143 @@ document.getElementById("cancelMissingDownloads").addEventListener("click", () =
 });
 startMissingBtn.addEventListener("click", startMissingDownloads);
 
+const ANSI_RE = /\u001b\[[0-9;]*m/g;
+let logFilter = "all";
+let logQuery = "";
+let logRows = [];
+let selectedLogId = null;
+
+function stripAnsi(text) {
+  return String(text == null ? "" : text).replace(ANSI_RE, "");
+}
+
+async function loadLogPanel() {
+  const panel = document.getElementById("logPanel");
+  const body = panel.querySelector("tbody");
+  const summary = document.getElementById("logSummary");
+  if (!panel || !body) return;
+  panel.hidden = false;
+  body.replaceChildren();
+  const status = document.createElement("p");
+  status.className = "note";
+  status.textContent = "กำลังโหลด log...";
+  body.appendChild(status);
+  try {
+    const data = await (await fetch("/api/logs")).json();
+    logRows = Array.isArray(data.jobs) ? data.jobs.map((job) => ({ kind: "job", ...job })) : [];
+    if (Array.isArray(data.events)) {
+      logRows = logRows.concat(data.events.map((event) => ({ kind: "event", ...event })));
+    }
+    logRows.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+    renderLogTable();
+    if (summary) summary.textContent = "งานทั้งหมด " + logRows.length + " รายการ" +
+      (data.pruned ? " · ลบ log เก่า " + data.pruned + " ไฟล์" : "");
+  } catch (err) {
+    body.replaceChildren();
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = "โหลด log ไม่สำเร็จ: " + (err && err.message ? err.message : err);
+    body.appendChild(p);
+  }
+}
+
+function logCause(row) {
+  if (row.kind === "event") return String(row.message || row.type || "event");
+  const text = [row.error, ...(Array.isArray(row.log) ? row.log : [])]
+    .map((x) => String(x || "")).join("\n");
+  const match = text.match(/(XPU out of memory|execution_interrupted|prompt_no_outputs|prompt_outputs_failed_validation|timeout \d+min|fetch failed|ComfyUI \d{3}[^\\n]*)/i);
+  return match ? match[0] : (row.status === "failed" ? "ดู log ด้านล่าง" : "-");
+}
+
+function renderLogTable() {
+  const body = document.querySelector("#logTable tbody");
+  if (!body) return;
+  body.replaceChildren();
+  const query = logQuery.trim().toLowerCase();
+  const visible = logRows.filter((row) => {
+    const status = String(row.status || "");
+    if (logFilter !== "all" && status !== logFilter) return false;
+    if (!query) return true;
+    return [row.id, row.preset, row.engine, row.error, ...(row.log || [])]
+      .map((x) => String(x || "").toLowerCase()).join(" ").includes(query);
+  });
+  if (!visible.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.textContent = "ไม่มี log ตรงกับตัวกรอง";
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  for (const row of visible) {
+    const tr = document.createElement("tr");
+    const status = String(row.status || "-");
+    const cells = [
+      status,
+      String(row.preset || row.type || "-"),
+      String(row.engine || "-"),
+      String(row.createdAt || row.startedAt || "-").replace("T", " ").replace("Z", ""),
+      String(row.durationMs ? Math.round(row.durationMs / 1000) + "s" : "-"),
+      logCause(row),
+    ];
+    for (const value of cells) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.appendChild(td);
+    }
+    tr.addEventListener("click", () => openLog(row.id));
+    body.appendChild(tr);
+  }
+}
+
+async function openLog(id) {
+  const detail = document.getElementById("logDetail");
+  if (!detail) return;
+  selectedLogId = id;
+  detail.textContent = "กำลังโหลด log...";
+  try {
+    const data = await (await fetch("/api/logs/" + encodeURIComponent(id))).json();
+    const parts = ["=== " + id + " ===", "", stripAnsi(data.log || "")];
+    if (data.comfyLog) parts.push("", "=== ComfyUI log (best-effort) ===", "", stripAnsi(data.comfyLog));
+    detail.textContent = parts.join("\n");
+  } catch (err) {
+    detail.textContent = "โหลด log ไม่สำเร็จ: " + (err && err.message ? err.message : err);
+  }
+}
+
+function bindLogPanel() {
+  const btn = document.getElementById("logBtn");
+  const panel = document.getElementById("logPanel");
+  if (!btn || !panel) return;
+  btn.addEventListener("click", async () => {
+    if (panel.hidden) await loadLogPanel();
+    else panel.hidden = true;
+  });
+  for (const button of panel.querySelectorAll("[data-log-filter]")) {
+    button.addEventListener("click", () => {
+      logFilter = button.getAttribute("data-log-filter") || "all";
+      renderLogTable();
+    });
+  }
+  const search = document.getElementById("logSearch");
+  if (search) search.addEventListener("input", (event) => {
+    logQuery = String(event.target.value || "");
+    renderLogTable();
+  });
+  const refresh = document.getElementById("logRefresh");
+  if (refresh) refresh.addEventListener("click", () => loadLogPanel());
+  const copy = document.getElementById("logCopy");
+  if (copy) copy.addEventListener("click", () => {
+    const detail = document.getElementById("logDetail");
+    if (detail && typeof navigator !== "undefined" && navigator.clipboard) navigator.clipboard.writeText(detail.textContent).catch(() => {});
+  });
+  const download = document.getElementById("logDownload");
+  if (download) download.addEventListener("click", () => {
+    if (selectedLogId) window.open("/api/logs/" + encodeURIComponent(selectedLogId) + "/download", "_blank");
+  });
+}
+
 function bindPanel(panel, preset) {
   panel._state = { jobId: null, timer: null, jobStart: 0, lastJob: null };
   panel.querySelector("#presetTitle").textContent = "ตั้งค่า: " + preset.name;
@@ -1293,6 +1464,7 @@ async function loadAll() {
   }
 }
 
+bindLogPanel();
 loadAll();
 </script>
 </body>

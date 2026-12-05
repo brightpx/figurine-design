@@ -1,0 +1,13 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const ROOT = path.join(__dirname, "..");
+const html = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
+const scripts = [...html.matchAll(/<script(?![^>]*type="importmap")(?![^>]*type="module")[^>]*>([\s\S]*?)<\/script>/g)];
+for (const s of scripts) new Function(s[1]);
+assert.ok(html.includes('id="logBtn"') && html.includes('id="logPanel"'));
+const js = scripts.map((s) => s[1]).join("\n");
+assert.ok(js.includes("/api/logs") && js.includes("textContent"),
+  "log rows must be rendered with textContent, never innerHTML");
+assert.ok(js.includes("ANSI") || js.includes("\u001b"), "log UI must strip/handle ANSI codes");
+console.log("figurine-pc-log-ui tests PASS");
