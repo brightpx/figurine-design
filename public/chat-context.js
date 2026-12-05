@@ -91,6 +91,7 @@
       const job = jobs[message.jobId];
       if (job && JOB_STATUSES.has(job.status)) copy.status = job.status;
       if (job && job.queue && typeof job.queue === "object") copy.queue = job.queue;
+      if (copy.status === "done" || copy.status === "failed") delete copy.queue;
       return copy;
     });
   }

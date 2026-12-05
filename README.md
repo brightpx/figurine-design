@@ -4,6 +4,7 @@ Web รับรูปเก่า (เต็มตัว + หน้าตร�
 
 - Spec: `docs/superpowers/specs/2026-12-03-photo-to-figurine-design.md`
 - Plan: `docs/superpowers/plans/2026-12-03-photo-to-figurine.md`
+- แชทรับหลายข้อความต่อเนื่องได้ และรันงานทีละงานตามคิว (ส่งคิวถัดไปได้ระหว่างที่งานก่อนหน้ากำลังทำ)
 
 ## เข้าจากมือถือด้วย Cloudflare Tunnel
 

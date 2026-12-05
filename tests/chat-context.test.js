@@ -68,6 +68,20 @@ const queued = C.reconcileJobs([{ id: "a", jobId: "j1", status: "queued" }], {
 assert.deepEqual(queued[0].queue, { position: 2, remaining: 1, queued: 2, running: 1 }, "reconcileJobs must copy queue");
 assert.match(C.queueLabel(queued[0]), /ลำดับที่ 2.*เหลือ 1 คิว/);
 assert.equal(C.queueLabel({ queue: { position: null, remaining: 0, queued: 0, running: 1 }, status: "running" }), "");
+// restore across reload: a queued message keeps its queue; a finished job clears the label.
+const restored = C.reconcileJobs(
+  [{ id: "a", jobId: "j1", status: "queued", queue: { position: 2, remaining: 1, queued: 2, running: 1 } }],
+  { j1: { id: "j1", status: "queued", queue: { position: 2, remaining: 1, queued: 2, running: 1 } } },
+);
+assert.deepEqual(restored[0].queue, { position: 2, remaining: 1, queued: 2, running: 1 }, "queued message must keep queue through reconcileJobs");
+assert.match(C.queueLabel(restored[0]), /ลำดับที่ 2.*เหลือ 1 คิว/);
+const finished = C.reconcileJobs(
+  [{ id: "a", jobId: "j1", status: "queued", queue: { position: 1, remaining: 0, queued: 1, running: 1 } }],
+  { j1: { id: "j1", status: "done" } },
+);
+assert.equal(finished[0].status, "done");
+assert.equal(finished[0].queue, undefined, "done job must clear the queue label");
+assert.equal(C.queueLabel(finished[0]), "");
 // Model strengths: every chat-selectable preset must expose a Thai standout line.
 const catalog = require("../preset-catalog.json");
 const selectable = catalog.filter((p) => !p.unsupported &&
