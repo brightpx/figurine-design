@@ -49,7 +49,7 @@
   - `downloads.forget(id) -> void` — removes in-memory state and its persisted JSON file; never throws.
   - `POST /api/models/delete` with `{id}` → `200 {deleted:[{id,name,gb,path,cachePaths:[]}], skipped:[], freedBytes, freeBefore, freeAfter}`; `404 {error:"unknown model id"}` when the id is not in the catalog.
 
-- [ ] **Step 1: Write the failing test** (`tests/model-delete-api.test.js`)
+- [x] **Step 1: Write the failing test** (`tests/model-delete-api.test.js`)
 
 ```js
 const assert = require("node:assert/strict");
@@ -79,6 +79,7 @@ fs.mkdirSync(path.dirname(snapFile), { recursive: true });
 fs.linkSync(blob, snapFile);
 
 downloads.start(entry.id, { name: entry.name });
+downloads.done(entry.id, true); // avoid resumeDownloads() spawning a real download in this test
 const listener = server.start(0);
 await new Promise((r) => listener.once("listening", r));
 const base = `http://127.0.0.1:${listener.address().port}`;
@@ -126,21 +127,21 @@ async function main() {
 main().catch((e) => { console.error(e); process.exitCode = 1; });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `node tests/model-delete-api.test.js`
 Expected: FAIL — `cachePaths`/`forget` undefined and no delete route (404).
 
-- [ ] **Step 3: Implement catalog helper, forget and single delete**
+- [x] **Step 3: Implement catalog helper, forget and single delete**
 
 In `model-catalog.js`, add `snapshotPath(entry)` returning the `snapshots/<hash>/<filename>` path or `null`, and export `cachePaths(entry) -> {blob, snapshot}` where `blob` reuses `cacheFile(entry)`. In `model-downloads.js`, add `forget(id)`: `delete load()[id]`, `fs.rmSync(file(id), {force:true})` inside try/catch, export it. In `server.js`, add `POST /api/models/delete`: accept only `id` or `presetId` in the body (no other path input), reject with 404 when the catalog lookup fails, resolve `entry.localPath` and `cachePaths(entry)`, count unique `dev+ino` via `fs.statSync`, delete with `fs.rmSync(..., {force:true})`, skip pseudo entries with `filename: ""`, call `recordEvent("model-delete", ..., {modelId:id, status:"done"})` on success and `recordEvent("model-delete", error, {modelId:id})` on failure, and include `freeBefore`/`freeAfter` from `fs.statfsSync` when available.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `node tests/model-delete-api.test.js && node tests/model-catalog.test.js && node tests/model-download-resume.test.js`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `git add model-catalog.js model-downloads.js server.js tests/model-delete-api.test.js && git commit -m "feat: add model delete API with HF cache cleanup"`
 
@@ -156,7 +157,7 @@ Expected: PASS.
 - Consumes: `missingModels(preset)`'s matching rule (`:483-484`), `POST /api/models/delete` from Task 1, `presetCatalog.get(id)`.
 - Produces: `POST {presetId}` returns the same response shape plus `shared: {<id>: [presetId, ...]}` for ids used by more than one preset; `skipped` contains `{id, name, reason}` entries.
 
-- [ ] **Step 1: Write the failing test** (`tests/model-delete-group.test.js`)
+- [x] **Step 1: Write the failing test** (`tests/model-delete-group.test.js`)
 
 ```js
 const assert = require("node:assert/strict");
@@ -217,21 +218,21 @@ async function main() {
 main().catch((e) => { console.error(e); process.exitCode = 1; });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `node tests/model-delete-group.test.js`
 Expected: FAIL — response has no `shared`/`skipped` for a preset group.
 
-- [ ] **Step 3: Implement preset resolution and shared map**
+- [x] **Step 3: Implement preset resolution and shared map**
 
 Extract `presetModelIds(preset)` in `server.js` from `missingModels` (`:479-485`): same `type === "openvino-image"` skip and the same name+type then name-only lookup, returning `{ids, skipped}`. In the delete route, when `presetId` is present, call `presetCatalog.get(presetId)` (404 if missing), then `presetModelIds`; dedupe ids. Build `shared` by scanning every preset's `requiredModels` and mapping each matched `m.id` to the list of preset ids, including only arrays with length > 1. Delete each resolved id, accumulate `deleted`/`skipped`, and record one `model-delete` event with `{presetId, status:"done"}`.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `node tests/model-delete-group.test.js && node tests/model-delete-api.test.js && node tests/preset-catalog.test.js`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `git add server.js tests/model-delete-group.test.js && git commit -m "feat: delete all models required by a preset"`
 
@@ -247,13 +248,13 @@ Expected: PASS.
 - Consumes: `GET /api/models` → `{models, root}`, `GET /api/presets` → `{presets}`, `POST /api/models/delete` from Tasks 1–2.
 - Produces: `modelsTab` button (`dataset.modelsTab = "true"`), `#modelsPanel`, `activateModels()`, `loadModelsPanel()`, `renderModelsTable()`, `openDeleteModal(targets, label)`, `confirmDelete()`, `#modelDeleteResult` toast.
 
-- [ ] **Step 1: Write the failing test** (`tests/model-manager-ui.test.js`)
+- [x] **Step 1: Write the failing test** (`tests/model-manager-ui.test.js`)
 
 ```js
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const html = fs.readFileSync("public/index.html", "utf8");
-const scripts = [...html.matchAll(/<script(?![^>]*type="importmap")[^>]*>([\s\S]*?)<\/script>/g)];
+const scripts = [...html.matchAll(/<script(?![^>]*type="importmap")(?![^>]*type="module")[^>]*>([\s\S]*?)<\/script>/g)];
 for (const s of scripts) new Function(s[1]);
 const js = scripts.map((s) => s[1]).join("\n");
 
@@ -270,21 +271,21 @@ assert.ok(js.includes("modelMissingSummary") && js.includes("HF"),
 assert.ok(js.includes("textContent"), "model names and paths must never use innerHTML");
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `node tests/model-manager-ui.test.js`
 Expected: FAIL — no Models panel or tab.
 
-- [ ] **Step 3: Implement the tab and modal**
+- [x] **Step 3: Implement the tab and modal**
 
 Add a `#modelsPanel` next to `#logPanel` containing a table (name, GB, installed state, absolute install path, used-by presets, per-row delete button), a preset `<select id="modelPresetSelect">` plus `#deletePresetModels`, and a `#modelDeleteResult` toast. Add `#deleteModelsModal` with `#deleteModelsList`, `#deleteModelsSummary`, `#confirmDeleteModels` and `#cancelDeleteModels`. In `loadAll()`, append a Models tab button with `dataset.modelsTab = "true"` after the Log tab; `activateModels()` mirrors `activateLog()` (deactivate other tabs/panels, show Models panel, call `loadModelsPanel()`). Compute `usedBy` in JS from `GET /api/presets` `requiredModels` matched to each model by `model === m.name` and `type === m.type`; flag `shared` when more than one preset matches. `openDeleteModal` shows every target's name, GB and both paths (installed + HF cache when present) with a shared-cache warning; `confirmDelete()` POSTs `{id}` or `{presetId}`, then refetches `/api/models`, re-renders, and shows freed GB from `freedBytes`. Render all values with `textContent`; disable buttons while a request is in flight.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `node tests/model-manager-ui.test.js && node tests/figurine-ui.test.js && node tests/pc-log-ui.test.js`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `git add public/index.html tests/model-manager-ui.test.js && git commit -m "feat: add PC Models tab with delete confirmation"`
 
@@ -296,24 +297,24 @@ Expected: PASS.
 - Modify: `README.md:12`, `tests/cloudflare-doc.test.js:8`, `package.json:8`
 - No new code.
 
-- [ ] **Step 1: Update README warning**
+- [x] **Step 1: Update README warning**
 
 Append to the existing public-tunnel warning: `/api/models/delete` is reachable through the same link and permanently deletes model files and HF cache; anyone with the link can do it. Add `"/api/models/delete"` to the assertions in `tests/cloudflare-doc.test.js`.
 
-- [ ] **Step 2: Wire the two new tests into `npm test`**
+- [x] **Step 2: Wire the two new tests into `npm test`**
 
 Append `node tests/model-delete-api.test.js && node tests/model-delete-group.test.js && node tests/model-manager-ui.test.js` to the `test` script in `package.json:8`.
 
-- [ ] **Step 3: Run the full suite**
+- [x] **Step 3: Run the full suite**
 
 Run: `npm test`
 Expected: exit 0.
 
-- [ ] **Step 4: Browser check**
+- [x] **Step 4: Browser check**
 
 Start server on port 3002, open PC `/`, click the Models tab, confirm rows show installed grid / GB / used-by, click one row's delete button, confirm the modal lists both paths and the shared warning, cancel once, then delete a throwaway model in a temp `PLAYGROUND_MODELS` fixture and confirm the toast shows freed GB and the row changes to “ต้องโหลดใหม่”. Also confirm clicking the Models tab does not break preset tabs or the Log tab.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `git add README.md tests/cloudflare-doc.test.js package.json && git commit -m "docs: warn about public model-delete endpoint and wire tests"`
 

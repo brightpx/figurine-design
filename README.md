@@ -9,7 +9,7 @@ Web รับรูปเก่า (เต็มตัว + หน้าตร�
 
 ใช้ `cloudflared` บนเครื่อง Windows นี้เพื่อส่งลิงก์สาธารณะไปยังเว็บเซิร์ฟเวอร์เดิมที่ `http://localhost:3000` (หน้าแชทอยู่ที่ `/chat` หรือเปิดอัตโนมัติบนจอแคบ) ทุกขั้นตอนสร้างภาพ/โมเดลยังเกิดขึ้นบนเครื่องนี้ด้วยการ์ด Intel Arc — Cloudflare เป็นเพียงตัวส่งต่อ (tunnel) ไม่ได้รันโมเดล ไม่มีการอัปโหลดโมเดลขึ้นคลาวด์ และไม่ใช้ API แบบเสียเงิน
 
-> **คำเตือน: ใครได้ลิงก์ก็กดสร้างภาพ/สร้างโมเดลและดาวน์โหลดไฟล์ได้ทั้งหมด** — ไม่ได้เปิด Cloudflare Access และไม่มีรหัสผ่านแอป เพราะตกลงให้เปิดสาธารณะ (open by design)  Anyone with the link can trigger generation, downloads, and read /api/logs* (prompts and error details). อย่าแชร์ลิงก์ถ้าไม่ต้องการให้คนอื่นใช้เครื่องนี้
+> **คำเตือน: ใครได้ลิงก์ก็กดสร้างภาพ/สร้างโมเดลและดาวน์โหลดไฟล์ได้ทั้งหมด** — ไม่ได้เปิด Cloudflare Access และไม่มีรหัสผ่านแอป เพราะตกลงให้เปิดสาธารณะ (open by design)  Anyone with the link can trigger generation, downloads, read /api/logs* (prompts and error details), and call `/api/models/delete` — that endpoint permanently deletes installed model files and their HF cache. อย่าแชร์ลิงก์ถ้าไม่ต้องการให้คนอื่นใช้เครื่องนี้
 
 ข้อกำหนดก่อนเริ่ม:
 

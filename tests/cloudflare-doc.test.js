@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const doc = require("node:fs").readFileSync("README.md", "utf8");
 
-for (const s of ["cloudflared tunnel create", "cloudflared tunnel run", "hostname:", "http://localhost:3000", "figurine.example.com", "ใครได้ลิงก์", "/api/logs"]) {
+for (const s of ["cloudflared tunnel create", "cloudflared tunnel run", "hostname:", "http://localhost:3000", "figurine.example.com", "ใครได้ลิงก์", "/api/logs", "/api/models/delete"]) {
   assert.ok(doc.includes(s), `README must document ${s}`);
 }
 
