@@ -25,6 +25,16 @@ const sd3 = {
 assert.equal(require("../comfy").generationTimeoutMs(sd3, { steps: 8 }), 600000,
   "Z-Image's EmptySD3LatentImage must scale the timeout like other latent nodes");
 assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 8 }), 660000);
+const preset20 = {
+  workflow: {
+    1: { class_type: "EmptySD3LatentImage", inputs: { width: 1024, height: 1024, batch_size: 1 } },
+    2: { class_type: "KSampler", inputs: { steps: 20, cfg: 7 } },
+  },
+};
+assert.equal(require("../comfy").generationTimeoutMs(preset20, { resolution: 1536 }), 2700000,
+  "a 20-step 1536px chat job must not be timed as 8 steps at 1024px");
+assert.equal(require("../comfy").generationTimeoutMs(preset20, {}), 1380000,
+  "workflow KSampler steps must be used when opts.steps is omitted");
 assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 20 }), 1380000);
 assert.equal(require("../comfy").generationTimeoutMs(big, { steps: 8 }), 2100000);
 

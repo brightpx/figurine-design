@@ -202,6 +202,14 @@ app.post("/api/jobs", uploadFields, (req, res) => {
     const finalFace = req.files && req.files.face ? moveIn(req.files.face[0], "face") : null;
     const finalExtra = req.files && req.files.extra ? req.files.extra.map((f) => moveIn(f, "extra")) : [];
     jobs.setFiles(job.id, { fullBodyPath: finalFull, facePath: finalFace, extraPaths: finalExtra });
+    jobLog.beginJobLog(job.id, {
+      preset: req.body.preset || null,
+      engine: engine,
+      heightCm,
+      steps: req.body.steps || 20,
+      octree: req.body.octree || 256,
+      cfg: req.body.cfg || 8,
+    });
 
     // เก็บไฟล์ staging ที่เหลือ (ถ้ามี)
     cleanup(staged.filter((f) => fs.existsSync(f.path) && f.path.startsWith(STAGING_DIR)));
@@ -354,6 +362,7 @@ app.post("/api/generate-image", async (req, res) => {
     return res.status(400).json({ error: err.message });
   }
   jobs.setStatus(job.id, "running", "image generation started");
+  jobLog.beginJobLog(job.id, { preset: preset.id, prompt: req.body && req.body.prompt, resolution: req.body && req.body.resolution, engine: "xpu" });
   (async () => {
     try {
       const out = await comfy.generate(preset, { ...req.body, jobId: job.id },
@@ -363,8 +372,11 @@ app.post("/api/generate-image", async (req, res) => {
       fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });
       fs.writeFileSync(outPath, out.buffer);
       jobs.setStatus(job.id, "done", `image saved: ${out.filename}`);
+      jobLog.endJobLog(job.id, true);
     } catch (err) {
       jobs.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
+      jobLog.logJob(job.id, "ERROR: " + String(err && err.message ? err.message : err));
+      jobLog.endJobLog(job.id, false);
     }
   })();
   return res.status(202).json({ id: job.id, status: "running" });
@@ -413,6 +425,7 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
     return res.status(400).json({ error: err.message });
   }
   jobs.setStatus(job.id, "running", "image edit started");
+  jobLog.beginJobLog(job.id, { preset: preset.id, prompt: params.prompt, resolution: params.resolution, engine: "xpu" });
   (async () => {
     try {
       const out = await comfy.generate(preset, { ...params, inputImage: inputName, jobId: job.id },
@@ -421,8 +434,11 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
       fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });
       fs.writeFileSync(outPath, out.buffer);
       jobs.setStatus(job.id, "done", `image saved: ${out.filename}`);
+      jobLog.endJobLog(job.id, true);
     } catch (err) {
       jobs.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
+      jobLog.logJob(job.id, "ERROR: " + String(err && err.message ? err.message : err));
+      jobLog.endJobLog(job.id, false);
     }
   })();
   return res.status(202).json({ id: job.id, status: "running" });

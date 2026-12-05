@@ -177,18 +177,27 @@ function buildWorkflow(preset, opts) {
 // workflow's actual resolution/batch. Measured Krea 2 Turbo runs took >6min
 // for 8 steps on the Arc 130T, so 8 steps get 11min and 20 steps get 23min.
 function generationTimeoutMs(preset, opts = {}) {
-  let width = 1024;
-  let height = 1024;
+  const allowedResolutions = new Set([512, 768, 1024, 1536]);
+  const resolution = allowedResolutions.has(Number(opts.resolution)) ? Number(opts.resolution) : null;
+  let width = resolution || 1024;
+  let height = resolution || 1024;
   let batch = 1;
+  let steps = 0;
   for (const node of Object.values((preset && preset.workflow) || {})) {
     if (["EmptyLatentImage", "EmptySD3LatentImage", "EmptyFlux2LatentImage",
       "EmptyHiDreamO1LatentImage", "Flux2Scheduler"].includes(node.class_type) && node.inputs) {
-      width = Number(node.inputs.width) || width;
-      height = Number(node.inputs.height) || height;
+      if (resolution == null) {
+        width = Number(node.inputs.width) || width;
+        height = Number(node.inputs.height) || height;
+      }
       batch = Number(node.inputs.batch_size) || batch;
     }
+    if (["KSampler", "Flux2Scheduler", "BasicScheduler", "SamplerCustom"].includes(node.class_type) &&
+      node.inputs && node.inputs.steps != null) {
+      steps = Math.max(steps, Number(node.inputs.steps) || 0);
+    }
   }
-  const steps = Math.max(1, Number(opts.steps) || 8);
+  steps = Math.max(1, Number(opts.steps) || steps || 8);
   const scale = (width * height * batch) / (1024 * 1024);
   const raw = 180000 + steps * 60000 * scale;
   return Math.min(45 * 60 * 1000, Math.max(10 * 60 * 1000, Math.ceil(raw / 1000) * 1000));
