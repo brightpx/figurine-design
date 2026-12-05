@@ -708,5 +708,15 @@
     "filename": "checkpoints/hidream_o1_image_fp8_scaled.safetensors",
     "preset": "HiDream-O1 Image",
     "gb": 8.07
+  },
+  {
+    "id": "Y2hlY2twb2ludHM6OlNHMTYxMjIyL1JlYWxWaXNYTF9WNS4wL1JlYWxWaXNYTF9WNS4wX2ZwMTYuc2FmZXRlbnNvcnM",
+    "name": "SG161222/RealVisXL_V5.0/RealVisXL_V5.0_fp16.safetensors",
+    "type": "checkpoints",
+    "backend": "comfyui",
+    "repoId": "SG161222/RealVisXL_V5.0",
+    "filename": "RealVisXL_V5.0_fp16.safetensors",
+    "preset": "RealVisXL V5.0",
+    "gb": 6.94
   }
 ]

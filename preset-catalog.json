@@ -9493,5 +9493,227 @@
     },
     "unsupported": false,
     "unsupportedReason": null
+  },
+  {
+    "id": "realvisxl-v5",
+    "name": "RealVisXL V5.0",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "RealVisXL V5.0 — photoreal SDXL checkpoint, 25 steps on Intel Arc.",
+    "extendedDescription": "Realistic photography-style SDXL model from SG161222. Uses the same ComfyUI SDXL workflow as HD Image.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 25,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "string",
+        "label": "Negative Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "nsfw",
+        "settingName": "negativePrompt"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "checkpoints",
+        "model": "SG161222/RealVisXL_V5.0/RealVisXL_V5.0_fp16.safetensors"
+      }
+    ],
+    "workflow": {
+      "3": {
+        "inputs": {
+          "seed": 413053266758155,
+          "steps": 20,
+          "cfg": 7,
+          "sampler_name": "dpmpp_2m",
+          "scheduler": "karras",
+          "denoise": 1,
+          "model": [
+            "4",
+            0
+          ],
+          "positive": [
+            "6",
+            0
+          ],
+          "negative": [
+            "7",
+            0
+          ],
+          "latent_image": [
+            "5",
+            0
+          ]
+        },
+        "class_type": "KSampler",
+        "_meta": {
+          "title": "KSampler"
+        }
+      },
+      "4": {
+        "inputs": {
+          "ckpt_name": "SG161222---RealVisXL_V5.0\\RealVisXL_V5.0_fp16.safetensors"
+        },
+        "class_type": "CheckpointLoaderSimple",
+        "_meta": {
+          "title": "Load Checkpoint"
+        }
+      },
+      "5": {
+        "inputs": {
+          "width": 1024,
+          "height": 1024,
+          "batch_size": 1
+        },
+        "class_type": "EmptyLatentImage",
+        "_meta": {
+          "title": "Empty Latent Image"
+        }
+      },
+      "6": {
+        "inputs": {
+          "text": "upperbody shot,long hairs, happy, laugh, hugging a teddy bear, looking at viewers, dancing stand, cute, soft color, flowers in background, many flowers, among flowers, best quality, highres, delicate details,",
+          "clip": [
+            "4",
+            1
+          ]
+        },
+        "class_type": "CLIPTextEncode",
+        "_meta": {
+          "title": "prompt"
+        }
+      },
+      "7": {
+        "inputs": {
+          "text": "nsfw",
+          "clip": [
+            "4",
+            1
+          ]
+        },
+        "class_type": "CLIPTextEncode",
+        "_meta": {
+          "title": "negativePrompt"
+        }
+      },
+      "8": {
+        "inputs": {
+          "samples": [
+            "3",
+            0
+          ],
+          "vae": [
+            "4",
+            2
+          ]
+        },
+        "class_type": "VAEDecode",
+        "_meta": {
+          "title": "VAE Decode"
+        }
+      },
+      "9": {
+        "inputs": {
+          "filename_prefix": "AIPG_Image",
+          "images": [
+            "98",
+            0
+          ]
+        },
+        "class_type": "SaveImage",
+        "_meta": {
+          "title": "Save Image"
+        }
+      },
+      "98": {
+        "inputs": {
+          "threshold": [
+            "99",
+            0
+          ],
+          "cuda": false,
+          "image": [
+            "8",
+            0
+          ]
+        },
+        "class_type": "SafetyChecker",
+        "_meta": {
+          "title": "Intercept NSFW Outputs"
+        }
+      },
+      "99": {
+        "inputs": {
+          "op": "Sub",
+          "a": 1,
+          "b": 0.5
+        },
+        "class_type": "CM_FloatBinaryOperation",
+        "_meta": {
+          "title": "SafetyCheckerStrength"
+        }
+      }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
   }
 ]
