@@ -70,8 +70,15 @@ function get(id) {
   return s ? { ...s, log: [...(s.log || [])] } : undefined;
 }
 
+function forget(id) {
+  try {
+    delete load()[id];
+    fs.rmSync(file(id), { force: true });
+  } catch { /* read-only or missing status file */ }
+}
+
 function pending() {
   return Object.values(load()).filter((s) => s.status === "running" || s.status === "failed");
 }
 
-module.exports = { start, progress, log, done, get, pending };
+module.exports = { start, progress, log, done, get, forget, pending };

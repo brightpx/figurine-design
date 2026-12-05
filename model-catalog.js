@@ -26,17 +26,43 @@ function cacheDir(entry) {
   return path.join(HF_CACHE, "models--" + entry.repoId.replace("/", "--"));
 }
 
-function cacheFile(entry) {
+function snapshotPath(entry) {
   const snaps = path.join(cacheDir(entry), "snapshots");
   try {
     for (const hash of fs.readdirSync(snaps)) {
       const candidate = path.join(snaps, hash, entry.filename);
-      if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) {
-        return fs.realpathSync(candidate);
-      }
+      if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) return candidate;
     }
   } catch { /* no cache */ }
   return null;
+}
+
+// Both paths are needed to reclaim disk: HF snapshots are usually symlinks to
+// a blob, but a hardlinked snapshot shares its blob's inode under a different
+// name, so realpath alone cannot find the blob.
+function cachePaths(entry) {
+  const snapshot = snapshotPath(entry);
+  if (!snapshot) return { blob: null, snapshot: null };
+  let blob = null;
+  try { blob = fs.realpathSync(snapshot); } catch { /* no blob */ }
+  if (!blob || blob === snapshot) {
+    try {
+      const st = fs.statSync(snapshot);
+      const blobs = path.join(cacheDir(entry), "blobs");
+      for (const f of fs.readdirSync(blobs)) {
+        const candidate = path.join(blobs, f);
+        try {
+          const b = fs.statSync(candidate);
+          if (b.dev === st.dev && b.ino === st.ino) { blob = candidate; break; }
+        } catch { /* stale blob */ }
+      }
+    } catch { /* no blobs dir */ }
+  }
+  return { blob, snapshot };
+}
+
+function cacheFile(entry) {
+  return cachePaths(entry).blob;
 }
 
 function cleanJunk(entry) {
@@ -90,4 +116,7 @@ function get(id) {
   return list().find((m) => m.id === id);
 }
 
-module.exports = { all, list, get, installedPath, PLAYGROUND_MODELS, cacheFile, cleanJunk, importFromCache };
+module.exports = {
+  all, list, get, installedPath, PLAYGROUND_MODELS,
+  cacheFile, cachePaths, snapshotPath, cleanJunk, importFromCache,
+};

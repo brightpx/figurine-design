@@ -563,6 +563,66 @@ app.get("/api/models/:id/status", (req, res) => {
   return res.json(s);
 });
 
+function diskFreeBytes() {
+  try {
+    const s = fs.statfsSync(ROOT);
+    return s.bavail * s.bsize;
+  } catch { return null; }
+}
+
+app.post("/api/models/delete", (req, res) => {
+  const id = req.body && req.body.id;
+  if (typeof id !== "string" || !id) return res.status(400).json({ error: "id is required" });
+  // Resolve only from the catalog — never from client-supplied path text.
+  // Use all() instead of get(): get() calls list(), which would re-import a
+  // missing installed file from the cache immediately before deleting it.
+  const entry = modelCatalog.all().find((m) => m.id === id);
+  if (!entry) {
+    recordEvent("model-delete", `unknown model id: ${id}`, { modelId: id });
+    return res.status(404).json({ error: "unknown model id" });
+  }
+  const skipped = [];
+  const freeBefore = diskFreeBytes();
+  if (!entry.filename) {
+    skipped.push({ id, name: entry.name, reason: "ไม่มีไฟล์ให้ลบ (openvino-image)" });
+    return res.json({ deleted: [], skipped, freedBytes: 0, freeBefore, freeAfter: diskFreeBytes() });
+  }
+  const installed = modelCatalog.installedPath(entry);
+  const cache = modelCatalog.cachePaths(entry);
+  if (!cache.blob && !cache.snapshot) {
+    skipped.push({ id, name: entry.name, reason: "ไม่พบ HF cache" });
+  }
+  const targets = [
+    { path: installed, kind: "installed" },
+    ...(cache.blob ? [{ path: cache.blob, kind: "HF blob" }] : []),
+    ...(cache.snapshot ? [{ path: cache.snapshot, kind: "HF snapshot" }] : []),
+  ];
+  const seen = new Set();
+  let freedBytes = 0;
+  for (const target of targets) {
+    let st;
+    try { st = fs.statSync(target.path); } catch { continue; }
+    // Hardlinked installed file + cache blob are one physical file.
+    const key = `${st.dev}:${st.ino}`;
+    if (st.isFile() && !seen.has(key)) {
+      seen.add(key);
+      freedBytes += st.size;
+    }
+    try { fs.rmSync(target.path, { force: true }); }
+    catch { skipped.push({ id, name: entry.name, reason: `ลบไม่ได้: ${target.kind}` }); }
+  }
+  downloads.forget(id);
+  const freeAfter = diskFreeBytes();
+  recordEvent("model-delete", `deleted ${entry.name}`, { modelId: id, status: "done" });
+  return res.json({
+    deleted: [{
+      id, name: entry.name, gb: entry.gb || null, path: installed,
+      cachePaths: [cache.blob, cache.snapshot].filter(Boolean),
+    }],
+    skipped, freedBytes, freeBefore, freeAfter,
+  });
+});
+
 function startDownload(m) {
   if (!m || m.installed || activeDownloads.has(m.id)) return null;
   fs.mkdirSync(path.dirname(m.localPath), { recursive: true });
