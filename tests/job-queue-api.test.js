@@ -22,12 +22,15 @@ const server = require("../server");
 // immediate tick would move job b queued->running before the asserts run.
 const listener = server.app.listen(0, "127.0.0.1");
 await new Promise((r) => listener.once("listening", r));
+try {
 const base = `http://127.0.0.1:${listener.address().port}`;
 const q = await (await fetch(base + "/api/jobs/queue")).json();
 assert.equal(q.queued, 2);
 assert.equal(q.running, 1);
 const detail = await (await fetch(base + "/api/jobs/" + b.id)).json();
 assert.deepEqual(detail.queue, { position: 1, remaining: 1, queued: 2, running: 1 });
+} finally {
 await new Promise((r) => listener.close(r));
+}
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });
