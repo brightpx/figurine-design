@@ -49,8 +49,8 @@ assert.ok(/max-width:\s*767px/.test(css));
 const mobileCss = css.slice(css.indexOf("@media (max-width: 767px)"));
 assert.ok(/chatControls[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(mobileCss),
   "mobile model controls must share one compact row");
-assert.ok(/chatControls[^}]*grid-template-columns:[^;]*4\.2rem[^;]*4\.2rem[^;]*40px/.test(mobileCss),
-  "mobile header must fit model + resolution + vividness + clear without wrapping");
+assert.ok(/chatControls[^}]*grid-template-columns:[^;]*3\.6rem[^;]*3\.6rem[^;]*3\.6rem[^;]*40px/.test(mobileCss),
+  "mobile header must fit model + resolution + vividness + cfg + clear without wrapping");
 assert.ok(/input\[type="range"\][^}]*width:\s*100%/.test(mobileCss),
   "mobile vividness slider must shrink with the header");
 assert.ok(/chatModelStrength[\s\S]*text-overflow:\s*ellipsis/.test(mobileCss),
@@ -78,6 +78,8 @@ for (const px of [512, 768, 1024, 1536]) {
     "chat must expose the vividness slider for Qwen Edit");
   assert.ok(html.includes(".heic") && js.includes("isHeic"),
     "chat must accept HEIC uploads and skip browser-side decoding of them");
+  assert.ok(html.includes('id="chatCfg"') && js.includes("cfgValue"),
+    "chat must expose the CFG choice for Qwen Edit");
 }
 assert.ok(html.includes("15MB"), "15MB upload limit must be shown");
 

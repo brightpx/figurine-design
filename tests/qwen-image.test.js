@@ -88,6 +88,20 @@ assert.deepEqual(server.editParams("qwen-image-21-edit", { prompt: "already <ima
   { prompt: "already <image1>", steps: 4, cfg: 1 });
 assert.deepEqual(server.editParams("qwen-image-21-edit-25", { prompt: "x", steps: 4, cfg: 7 }),
   { prompt: "x <image1>", steps: 25, cfg: 2.5 });
+// User-selectable CFG: 1 or 2.5 honored, anything else falls back to preset default.
+assert.equal(server.editParams("qwen-image-21-edit", { prompt: "x", cfg: 2.5 }).cfg, 2.5);
+assert.equal(server.editParams("qwen-image-21-edit", { prompt: "x", cfg: 1 }).cfg, 1);
+assert.equal(server.editParams("qwen-image-21-edit-25", { prompt: "x", cfg: 1 }).cfg, 1);
+assert.equal(server.editParams("qwen-image-21-edit-25", { prompt: "x", cfg: 9 }).cfg, 2.5);
+const allPresetsForCfg = require("../preset-catalog.json");
+for (const [presetId, def] of [["qwen-image-21-edit", "1"], ["qwen-image-21-edit-25", "2.5"]]) {
+  const preset = allPresetsForCfg.find((x) => x.id === presetId);
+  const cfgSetting = preset.settings.find((s) => s.settingName === "cfg");
+  assert.ok(cfgSetting && cfgSetting.type === "stringList" &&
+    JSON.stringify(cfgSetting.options) === JSON.stringify(["1", "2.5"]) &&
+    cfgSetting.defaultValue === def,
+    `${presetId} must expose CFG choice 1 / 2.5 with default ${def}`);
+}
 const edit25 = require("../preset-catalog.json").find((p) => p.id === "qwen-image-21-edit-25");
 assert.ok(edit25, "25-step Qwen Edit preset must exist");
 assert.equal(edit25.category, "edit-images");

@@ -171,7 +171,7 @@ body {
   .chatControls {
     width: 100%; margin-left: 0; min-width: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 4.2rem) minmax(0, 4.2rem) 40px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3.6rem) minmax(0, 3.6rem) minmax(0, 3.6rem) 40px;
     gap: 0.3rem;
   }
   .chatControls > * { min-width: 0; }

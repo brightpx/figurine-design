@@ -43,6 +43,15 @@
     return Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : 1;
   }
 
+  function isQwenEdit(presetId) {
+    return presetId === "qwen-image-21-edit" || presetId === "qwen-image-21-edit-25";
+  }
+
+  function cfgValue() {
+    const el = byId("chatCfg");
+    return el && el.value === "2.5" ? 2.5 : 1;
+  }
+
   function hasActiveJob() {
     return messages.some((m) => m && (m.status === "running" || m.status === "queued"));
   }
@@ -406,10 +415,14 @@
   }
 
   function refreshModelStrength() {
-    const el = byId("chatModelStrength");
-    if (!el) return;
     const picker = byId("chatModelPicker");
     const presetId = picker ? String(picker.value || "") : "";
+    const cfgEl = byId("chatCfg");
+    if (cfgEl && isQwenEdit(presetId)) {
+      cfgEl.value = presetId === "qwen-image-21-edit-25" ? "2.5" : "1";
+    }
+    const el = byId("chatModelStrength");
+    if (!el) return;
     const contextApi = root && root.ChatContext;
     el.textContent = contextApi && typeof contextApi.presetStrength === "function"
       ? String(contextApi.presetStrength(presetId) || "")
@@ -605,6 +618,7 @@
         prompt: context.prompt,
         resolution: context.resolution,
         ...(message.presetId === "qwen-image-21-edit" ? { vividness: vividnessValue() } : {}),
+        ...(isQwenEdit(message.presetId) ? { cfg: cfgValue() } : {}),
       }));
       options = { method: "POST", body: form };
     } else {

@@ -9370,6 +9370,18 @@
         "settingName": "steps"
       },
       {
+        "type": "stringList",
+        "label": "CFG",
+        "displayed": true,
+        "modifiable": true,
+        "options": [
+          "1",
+          "2.5"
+        ],
+        "defaultValue": "1",
+        "settingName": "cfg"
+      },
+      {
         "type": "string",
         "label": "Resolution",
         "displayed": true,
@@ -9647,6 +9659,18 @@
         "modifiable": true,
         "defaultValue": 25,
         "settingName": "steps"
+      },
+      {
+        "type": "stringList",
+        "label": "CFG",
+        "displayed": true,
+        "modifiable": true,
+        "options": [
+          "1",
+          "2.5"
+        ],
+        "defaultValue": "2.5",
+        "settingName": "cfg"
       },
       {
         "type": "string",
