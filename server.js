@@ -109,9 +109,14 @@ function comfyLogSlice(log) {
   if (!starts.length) return null;
   const start = Number(starts[starts.length - 1][1]);
   const end = ends.length ? Number(ends[ends.length - 1][1]) : null;
+  const maxBytes = 256 * 1024;
   try {
-    const buf = fs.readFileSync(path.join(DATA_DIR, "comfy", "comfy.log"));
-    return stripAnsi(buf.subarray(Math.min(start, buf.length), Math.min(end == null ? buf.length : end, buf.length)).toString("utf8"));
+    const fd = fs.openSync(path.join(DATA_DIR, "comfy", "comfy.log"), "r");
+    const length = Math.min(end == null ? maxBytes : Math.max(0, end - start), maxBytes);
+    const buf = Buffer.alloc(length);
+    const bytesRead = fs.readSync(fd, buf, 0, length, start);
+    fs.closeSync(fd);
+    return stripAnsi(buf.subarray(0, bytesRead).toString("utf8"));
   } catch { return null; }
 }
 
@@ -722,6 +727,7 @@ const PORT = Number(process.env.PORT || 3000);
 
 function start(port = PORT) {
   resumeDownloads();
+  try { jobLog.pruneJobLogs(); } catch { /* never block startup */ }
   const runnerId = startRunner({ jobs });
   const server = app.listen(port, "127.0.0.1", () => {
     // eslint-disable-next-line no-console

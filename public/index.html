@@ -1153,10 +1153,12 @@ async function loadLogPanel() {
   if (!panel || !body) return;
   panel.hidden = false;
   body.replaceChildren();
-  const status = document.createElement("p");
-  status.className = "note";
-  status.textContent = "กำลังโหลด log...";
-  body.appendChild(status);
+  const statusRow = document.createElement("tr");
+  const statusCell = document.createElement("td");
+  statusCell.colSpan = 6;
+  statusCell.textContent = "กำลังโหลด log...";
+  statusRow.appendChild(statusCell);
+  body.appendChild(statusRow);
   try {
     const data = await (await fetch("/api/logs")).json();
     logRows = Array.isArray(data.jobs) ? data.jobs.map((job) => ({ kind: "job", ...job })) : [];
@@ -1169,10 +1171,12 @@ async function loadLogPanel() {
       (data.pruned ? " · ลบ log เก่า " + data.pruned + " ไฟล์" : "");
   } catch (err) {
     body.replaceChildren();
-    const p = document.createElement("p");
-    p.className = "note";
-    p.textContent = "โหลด log ไม่สำเร็จ: " + (err && err.message ? err.message : err);
-    body.appendChild(p);
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 6;
+    cell.textContent = "โหลด log ไม่สำเร็จ: " + (err && err.message ? err.message : err);
+    row.appendChild(cell);
+    body.appendChild(row);
   }
 }
 
@@ -1180,8 +1184,11 @@ function logCause(row) {
   if (row.kind === "event") return String(row.message || row.type || "event");
   const text = [row.error, ...(Array.isArray(row.log) ? row.log : [])]
     .map((x) => String(x || "")).join("\n");
-  const match = text.match(/(XPU out of memory|execution_interrupted|prompt_no_outputs|prompt_outputs_failed_validation|timeout \d+min|fetch failed|ComfyUI \d{3}[^\\n]*)/i);
-  return match ? match[0] : (row.status === "failed" ? "ดู log ด้านล่าง" : "-");
+  const match = text.match(/(XPU out of memory|execution_interrupted|prompt_no_outputs|prompt_outputs_failed_validation|timeout \d+min|timed out after \d+s|fetch failed|ComfyUI \d{3}[^\n]*)/i);
+  if (match) return match[0];
+  const prompt = row.params && row.params.prompt ? String(row.params.prompt) : "";
+  if (prompt) return prompt.slice(0, 80);
+  return row.status === "failed" ? "ดู log ด้านล่าง" : "-";
 }
 
 function renderLogTable() {
@@ -1191,9 +1198,9 @@ function renderLogTable() {
   const query = logQuery.trim().toLowerCase();
   const visible = logRows.filter((row) => {
     const status = String(row.status || "");
-    if (logFilter !== "all" && status !== logFilter) return false;
+    if (logFilter !== "all" && !(status === logFilter || (logFilter === "running" && status === "queued"))) return false;
     if (!query) return true;
-    return [row.id, row.preset, row.engine, row.error, ...(row.log || [])]
+    return [row.id, row.preset, row.engine, row.error, row.params && row.params.prompt, ...(row.log || [])]
       .map((x) => String(x || "").toLowerCase()).join(" ").includes(query);
   });
   if (!visible.length) {
@@ -1213,7 +1220,12 @@ function renderLogTable() {
       String(row.preset || row.type || "-"),
       String(row.engine || "-"),
       String(row.createdAt || row.startedAt || "-").replace("T", " ").replace("Z", ""),
-      String(row.durationMs ? Math.round(row.durationMs / 1000) + "s" : "-"),
+      (function () {
+        const start = Date.parse(row.startedAt || row.createdAt || "");
+        const end = Date.parse(row.updatedAt || "");
+        if (Number.isNaN(start) || Number.isNaN(end) || end < start) return "-";
+        return Math.round((end - start) / 1000) + "s";
+      })(),
       logCause(row),
     ];
     for (const value of cells) {
@@ -1230,9 +1242,13 @@ async function openLog(id) {
   const detail = document.getElementById("logDetail");
   if (!detail) return;
   selectedLogId = id;
+  const downloadBtn = document.getElementById("logDownload");
+  if (downloadBtn) downloadBtn.disabled = String(id).startsWith("event:");
   detail.textContent = "กำลังโหลด log...";
   try {
-    const data = await (await fetch("/api/logs/" + encodeURIComponent(id))).json();
+    const res = await fetch("/api/logs/" + encodeURIComponent(id));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data && data.error ? data.error : res.status);
     const parts = ["=== " + id + " ===", "", stripAnsi(data.log || "")];
     if (data.comfyLog) parts.push("", "=== ComfyUI log (best-effort) ===", "", stripAnsi(data.comfyLog));
     detail.textContent = parts.join("\n");
@@ -1265,12 +1281,29 @@ function bindLogPanel() {
   const copy = document.getElementById("logCopy");
   if (copy) copy.addEventListener("click", () => {
     const detail = document.getElementById("logDetail");
-    if (detail && typeof navigator !== "undefined" && navigator.clipboard) navigator.clipboard.writeText(detail.textContent).catch(() => {});
+    if (!detail) return;
+    if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(detail.textContent).catch(() => {});
+    } else if (typeof document !== "undefined" && document.execCommand) {
+      const area = document.createElement("textarea");
+      area.value = detail.textContent;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      document.body.removeChild(area);
+    }
   });
   const download = document.getElementById("logDownload");
-  if (download) download.addEventListener("click", () => {
-    if (selectedLogId) window.open("/api/logs/" + encodeURIComponent(selectedLogId) + "/download", "_blank");
-  });
+  if (download) {
+    download.disabled = !selectedLogId || String(selectedLogId).startsWith("event:");
+    download.addEventListener("click", () => {
+      if (selectedLogId && !String(selectedLogId).startsWith("event:")) {
+        window.open("/api/logs/" + encodeURIComponent(selectedLogId) + "/download", "_blank");
+      }
+    });
+  }
 }
 
 function bindPanel(panel, preset) {

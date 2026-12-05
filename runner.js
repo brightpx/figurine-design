@@ -6,6 +6,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const jobLog = require("./job-log");
 
 const ROOT = __dirname;
 const PLAYGROUND_PYTHON =
@@ -147,11 +148,17 @@ async function runNextJob({ jobs, spawn: spawnChild = spawn } = {}) {
     const text = `${result.stdout || ""}\n${result.stderr || ""}`.trim();
     if (result.status === 0 && fs.existsSync(out)) {
       jobs.setStatus(job.id, "done", text.slice(-800) || "runner finished");
+      jobLog.logJob(job.id, text.slice(-1500) || "runner finished");
+      jobLog.endJobLog(job.id, true);
     } else {
       jobs.setStatus(job.id, "failed", (text || `exit ${result.status}`).slice(-800));
+      jobLog.logJob(job.id, (text || `exit ${result.status}`).slice(-1500));
+      jobLog.endJobLog(job.id, false);
     }
   } catch (err) {
     jobs.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
+    jobLog.logJob(job.id, String(err && err.message ? err.message : err));
+    jobLog.endJobLog(job.id, false);
   }
   return jobs.getJob(job.id);
 }
