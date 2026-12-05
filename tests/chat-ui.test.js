@@ -174,7 +174,7 @@ async function main() {
       workflow: { t: { class_type: "Trellis2ShapeStage", inputs: {} } } },
     { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
     { id: "colorize", name: "Colorize", category: "edit-images", mediaType: "image", unsupported: false },
-    { id: "qwen-image-21", name: "Qwen-Image-2.1", category: "create-images", mediaType: "image", unsupported: true, unsupportedReason: reason },
+    { id: "qwen-image-21", name: "Qwen-Image-2.1", category: "create-images", mediaType: "image", unsupported: false },
     { id: "ltx-video", name: "LTX-Video", category: "create-videos", mediaType: "video", unsupported: false },
   ];
   const pickerSandbox = {
@@ -195,12 +195,10 @@ async function main() {
   assert.deepEqual(picker.children.map((g) => g.label), ["3D", "Image Gen", "Image Edit"],
     "only the three allowed groups may be shown");
   const options = picker.children.flatMap((g) => g.children);
-  const unsupported = options.find((o) => o.value === "qwen-image-21");
-  assert.ok(unsupported, "unsupported preset must appear as a row");
-  assert.equal(unsupported.disabled, true, "unsupported row must not be selectable");
-  assert.equal(unsupported.getAttribute("disabled"), "", "disabled attribute must be set");
-  assert.match(unsupported.textContent, /TextEncodeQwenImage21/, "reason must be visible in the row");
-  assert.equal(unsupported.title, reason, "full reason available on hover");
+  const qwen = options.find((o) => o.value === "qwen-image-21");
+  assert.ok(qwen, "Qwen-Image-2.1 must appear as a row");
+  assert.equal(qwen.disabled, false, "Qwen-Image-2.1 is now selectable");
+  assert.equal(qwen.getAttribute("disabled"), null, "no disabled attribute once the runtime is upgraded");
   assert.ok(options.some((o) => o.value === "krea2-turbo" && !o.disabled), "supported rows stay selectable");
   assert.ok(!options.some((o) => o.value === "ltx-video"), "video presets stay hidden");
   assert.ok(!options.some((o) => o.value === "pixel3d-trellis"),

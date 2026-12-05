@@ -46,8 +46,9 @@ function main() {
   assert.equal(ewf["11"].inputs.steps, 4);
 
   const qwen = presets.find((x) => x.id === "qwen-image-21");
-  assert.ok(qwen && qwen.unsupported && /TextEncodeQwenImage21/.test(qwen.unsupportedReason),
-    "Qwen-Image-2.1 must explain why it cannot run on the bundled ComfyUI");
+  assert.ok(qwen && qwen.unsupported === false && qwen.workflow &&
+    qwen.requiredModels.length === 4 && !qwen.unsupportedReason,
+    "Qwen-Image-2.1 must be enabled with a workflow and four required models");
 
   console.log("figurine-new-image-presets tests PASS");
 }

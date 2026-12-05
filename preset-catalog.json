@@ -9134,8 +9134,8 @@
     "name": "Qwen-Image-2.1",
     "category": "create-images",
     "mediaType": "image",
-    "description": "Qwen-Image-2.1 4-step Lightning — needs a newer ComfyUI core.",
-    "extendedDescription": "Qwen-Image-2.1 4-step Lightning — needs a newer ComfyUI core.",
+    "description": "Qwen-Image-2.1 4-step Lightning — local Intel Arc XPU image generation.",
+    "extendedDescription": "Qwen-Image-2.1 4-step Lightning — local Intel Arc XPU image generation.",
     "settings": [
       {
         "type": "string",
@@ -9199,10 +9199,151 @@
       }
     ],
     "variants": [],
-    "requiredModels": [],
-    "workflow": null,
-    "unsupported": true,
-    "unsupportedReason": "ComfyUI 0.34 bundled with AI Playground lacks the TextEncodeQwenImage21 node that Qwen-Image-2.1 workflows require; no local node is available. Use Krea 2 Turbo / FLUX.2 Klein / HiDream O1 instead."
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Comfy-Org/Qwen-Image-2.1/diffusion_models/qwen_image_2.1_int8_convrot.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/Qwen-Image-2.1/text_encoders/qwen3vl_8b_int8_convrot.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Qwen-Image-2.1/vae/qwen_image_2.1_vae_bf16.safetensors"
+      },
+      {
+        "type": "lora",
+        "model": "lightx2v/Qwen-Image-2.1-Lightning/pytorch_lora_weights.safetensors"
+      }
+    ],
+    "workflow": {
+      "1": {
+        "inputs": {
+          "unet_name": "Comfy-Org---Qwen-Image-2.1\\diffusion_models\\qwen_image_2.1_int8_convrot.safetensors",
+          "weight_dtype": "default"
+        },
+        "class_type": "UNETLoader"
+      },
+      "2": {
+        "inputs": {
+          "model": [
+            "1",
+            0
+          ],
+          "lora_name": "lightx2v---Qwen-Image-2.1-Lightning\\pytorch_lora_weights.safetensors",
+          "strength_model": 1
+        },
+        "class_type": "LoraLoaderModelOnly"
+      },
+      "3": {
+        "inputs": {
+          "clip_name": "Comfy-Org---Qwen-Image-2.1\\text_encoders\\qwen3vl_8b_int8_convrot.safetensors",
+          "type": "qwen_image",
+          "device": "default"
+        },
+        "class_type": "CLIPLoader"
+      },
+      "4": {
+        "inputs": {
+          "vae_name": "Comfy-Org---Qwen-Image-2.1\\vae\\qwen_image_2.1_vae_bf16.safetensors"
+        },
+        "class_type": "VAELoader"
+      },
+      "5": {
+        "inputs": {
+          "clip": [
+            "3",
+            0
+          ],
+          "prompt": "",
+          "negative_prompt": "",
+          "resolution": 1024
+        },
+        "class_type": "TextEncodeQwenImage21"
+      },
+      "6": {
+        "inputs": {
+          "width": 1024,
+          "height": 1024,
+          "batch_size": 1
+        },
+        "class_type": "EmptyLatentImage"
+      },
+      "7": {
+        "inputs": {
+          "seed": 0,
+          "steps": 4,
+          "cfg": 1,
+          "sampler_name": "euler",
+          "scheduler": "simple",
+          "denoise": 1,
+          "model": [
+            "2",
+            0
+          ],
+          "positive": [
+            "5",
+            0
+          ],
+          "negative": [
+            "5",
+            1
+          ],
+          "latent_image": [
+            "6",
+            0
+          ]
+        },
+        "class_type": "KSampler"
+      },
+      "8": {
+        "inputs": {
+          "samples": [
+            "7",
+            0
+          ],
+          "vae": [
+            "4",
+            0
+          ]
+        },
+        "class_type": "VAEDecode"
+      },
+      "9": {
+        "inputs": {
+          "threshold": [
+            "10",
+            0
+          ],
+          "cuda": false,
+          "image": [
+            "8",
+            0
+          ]
+        },
+        "class_type": "SafetyChecker"
+      },
+      "10": {
+        "inputs": {
+          "op": "Sub",
+          "a": 1,
+          "b": 0.5
+        },
+        "class_type": "CM_FloatBinaryOperation"
+      },
+      "11": {
+        "inputs": {
+          "filename_prefix": "AIPG_Image",
+          "images": [
+            "9",
+            0
+          ]
+        },
+        "class_type": "SaveImage"
+      }
+    },
+    "unsupported": false
   },
   {
     "id": "flux2-klein-4b-edit",

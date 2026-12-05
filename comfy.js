@@ -119,6 +119,12 @@ function buildWorkflow(preset, opts) {
       node.inputs.text = isNegative ? negative : prompt;
       changed++;
     }
+    // Qwen-Image-2.1 uses its own conditioning node, not CLIPTextEncode.
+    if (node.class_type === "TextEncodeQwenImage21" && node.inputs) {
+      if (typeof node.inputs.prompt === "string") node.inputs.prompt = prompt;
+      if (typeof node.inputs.negative_prompt === "string") node.inputs.negative_prompt = negative;
+      changed++;
+    }
     // Keep the workflow's own UNETLoader dtype ("default"). This ComfyUI
     // build only accepts default/fp8_* — forcing "fp16" fails validation.
     if (["KSampler", "Flux2Scheduler", "BasicScheduler", "SamplerCustom",

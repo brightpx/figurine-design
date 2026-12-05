@@ -1,0 +1,25 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const preset = require("../preset-catalog.json").find((p) => p.id === "qwen-image-21");
+const wf = preset.workflow;
+assert.ok(wf, "preset must have an API-format workflow");
+assert.equal(wf["5"].class_type, "TextEncodeQwenImage21");
+assert.equal(wf["7"].inputs.steps, 4);
+assert.equal(wf["7"].inputs.cfg, 1);
+assert.equal(wf["7"].inputs.sampler_name, "euler");
+assert.equal(wf["7"].inputs.scheduler, "simple");
+assert.equal(wf["3"].inputs.type, "qwen_image");
+assert.equal(preset.unsupported, false);
+assert.equal(preset.requiredModels.length, 4);
+
+const comfy = require("../comfy");
+const built = comfy.buildWorkflow(preset, {
+  prompt: "a red cat", negativePrompt: "nsfw", seed: 7, resolution: 768,
+});
+assert.equal(built["5"].inputs.prompt, "a red cat");
+assert.equal(built["5"].inputs.negative_prompt, "nsfw");
+assert.equal(built["6"].inputs.width, 768);
+assert.equal(built["6"].inputs.height, 768);
+assert.equal(built["7"].inputs.seed, 7);
+console.log("figurine-qwen-image tests PASS");
