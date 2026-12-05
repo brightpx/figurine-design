@@ -48,10 +48,10 @@
     const notice = byId("chatActiveNotice");
     if (notice) notice.hidden = !active;
     const send = byId("chatSend");
-    if (send) send.disabled = active;
+    if (send && !send.__submitting) send.disabled = false;
     if (doc && typeof doc.querySelectorAll === "function") {
-      for (const button of doc.querySelectorAll(".chatRetry")) button.disabled = active || !presetsSettled;
-      for (const button of doc.querySelectorAll(".chatModelDownload")) button.disabled = active;
+      for (const button of doc.querySelectorAll(".chatRetry")) button.disabled = !presetsSettled;
+      for (const button of doc.querySelectorAll(".chatModelDownload")) button.disabled = false;
     }
   }
 
@@ -187,7 +187,10 @@
     if (msg.status) {
       const status = doc.createElement("span");
       status.className = "chatStatus";
-      status.textContent = STATUS_TEXT[String(msg.status)] || String(msg.status);
+      const base = STATUS_TEXT[String(msg.status)] || String(msg.status);
+      const ql = root && root.ChatContext && typeof root.ChatContext.queueLabel === "function"
+        ? root.ChatContext.queueLabel(msg) : "";
+      status.textContent = (String(msg.status) === "queued" && ql) ? ql : base;
       el.appendChild(status);
     }
     if (msg.error) {
@@ -283,11 +286,20 @@
     const bubble = Array.from(host.children).find((el) => el && typeof el.getAttribute === "function" &&
       el.getAttribute("data-message-id") === String(id));
     if (!bubble) return false;
-    if (Object.hasOwn(changes, "status")) {
-      const status = String(changes.status || "");
-      bubble.setAttribute("data-status", status);
+    if (Object.hasOwn(changes, "status") || Object.hasOwn(changes, "queue")) {
+      const status = Object.hasOwn(changes, "status")
+        ? String(changes.status || "")
+        : String(bubble.getAttribute("data-status") || "");
+      if (Object.hasOwn(changes, "status")) bubble.setAttribute("data-status", status);
       const label = bubble.querySelector(".chatStatus");
-      if (label) label.textContent = STATUS_TEXT[status] || status;
+      if (label) {
+        const base = STATUS_TEXT[status] || status;
+        const msg = getMessage(id);
+        const merged = Object.assign({}, msg || {}, changes || {});
+        const ql = root && root.ChatContext && typeof root.ChatContext.queueLabel === "function"
+          ? root.ChatContext.queueLabel(merged) : "";
+        label.textContent = (status === "queued" && ql) ? ql : base;
+      }
     }
     if (Object.hasOwn(changes, "progressText")) {
       const label = bubble.querySelector(".chatProgressLabel");
@@ -563,10 +575,6 @@
   }
 
   async function postGeneration(message, assistant, file, context) {
-    if (hasActiveJob()) {
-      showNotice("งานกำลังสร้างอยู่ — รอเสร็จก่อนส่งงานใหม่");
-      return;
-    }
     const preset = localPreset(message.presetId);
     const type = outputType(message.presetId);
     const edit = !!(preset && preset.category === "edit-images");
@@ -1060,10 +1068,8 @@
   function submitComposer() {
     const input = byId("chatPrompt");
     if (!input) return;
-    if (hasActiveJob()) {
-      showNotice("งานกำลังสร้างอยู่ — รอเสร็จก่อนส่งงานใหม่");
-      return;
-    }
+    const sendButton = byId("chatSend");
+    if (sendButton && sendButton.disabled && sendButton.__submitting) return;
     const text = String(input.value || "").trim();
     const file = pendingFile;
     // Prompt-less sends are valid when an image is attached (e.g. the 3D flow).
@@ -1083,17 +1089,30 @@
     };
     if (file) msg.fileName = file.name;
 
-    append(msg);
-    input.value = "";
-    pendingFile = null;
-    const attach = byId("chatAttach");
-    if (attach) {
-      attach.value = "";
-      refreshAttach(attach);
+    if (sendButton) {
+      sendButton.__submitting = true;
+      sendButton.disabled = true;
     }
+    try {
+      append(msg);
+      input.value = "";
+      pendingFile = null;
+      const attach = byId("chatAttach");
+      if (attach) {
+        attach.value = "";
+        showAttachPreview(null);
+        refreshAttach(attach);
+      }
 
-    const handler = typeof api.send === "function" ? api.send : onSend;
-    if (typeof handler === "function") handler(msg, file);
+      const handler = typeof api.send === "function" ? api.send : onSend;
+      if (typeof handler === "function") handler(msg, file);
+    } finally {
+      if (sendButton) {
+        sendButton.__submitting = false;
+        sendButton.disabled = false;
+      }
+      updateActiveNotice();
+    }
   }
 
   function preventHorizontalScroll() {

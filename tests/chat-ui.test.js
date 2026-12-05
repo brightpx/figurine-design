@@ -15,8 +15,10 @@ assert.ok(html.includes("chatAttachPreview") && js.includes("createObjectURL"),
   "selected gallery image must show a local thumbnail before sending");
 assert.ok(html.includes("chatActiveNotice") && js.includes("updateActiveNotice"),
   "chat must warn the user while a generation job is still running");
-assert.ok(/send\.disabled\s*=\s*active/.test(js),
-  "send button must lock while running and unlock when the job finishes");
+assert.ok(!/send\.disabled\s*=\s*active/.test(js),
+  "send button must not lock while a job is active — queue allows continuous sends");
+assert.ok(js.includes("queueLabel"),
+  "chat must render queue position via queueLabel");
 assert.ok(/<button[^>]*id="chatAttachButton"/.test(html) &&
   /id="chatAttach"[^>]*type="file"[^>]*accept="image\/\*[^"]*"/.test(html),
   "bottom + must be a real button that opens the Android gallery");

@@ -90,8 +90,19 @@
       if (!message || !message.jobId) return copy;
       const job = jobs[message.jobId];
       if (job && JOB_STATUSES.has(job.status)) copy.status = job.status;
+      if (job && job.queue && typeof job.queue === "object") copy.queue = job.queue;
       return copy;
     });
+  }
+
+  function queueLabel(messageOrJob) {
+    const source = messageOrJob && typeof messageOrJob === "object" ? messageOrJob : {};
+    const queue = source.queue && typeof source.queue === "object" ? source.queue : null;
+    const position = queue ? Number(queue.position) : NaN;
+    const remaining = queue ? Number(queue.remaining) : NaN;
+    if (!Number.isFinite(position) || position < 1) return "";
+    const left = Number.isFinite(remaining) && remaining >= 0 ? remaining : 0;
+    return `อยู่ในคิว · ลำดับที่ ${position} (เหลือ ${left} คิว)`;
   }
 
   function groupPresets(presets) {
@@ -151,7 +162,7 @@
     return MODEL_STRENGTHS[id] || "";
   }
 
-  const api = { buildContext, reconcileJobs, groupPresets, setPresets, presetStrength, MODEL_STRENGTHS };
+  const api = { buildContext, reconcileJobs, queueLabel, groupPresets, setPresets, presetStrength, MODEL_STRENGTHS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.ChatContext = api;
 })(typeof window !== "undefined" ? window : null);

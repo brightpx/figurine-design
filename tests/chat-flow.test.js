@@ -45,12 +45,61 @@ assert.ok(js.includes("/api/comfy/stop"),
   "retry must clear a stuck ComfyUI prompt and free XPU memory before resending");
 assert.ok(js.includes("pollFailures") && js.includes("เชื่อมต่อใหม่"),
   "transient poll errors must retry with backoff instead of failing immediately");
-assert.ok(/hasActiveJob\(\)[\s\S]*postGeneration/.test(js),
-  "generation must not start while another job is active");
+const postGeneration = js.slice(js.indexOf("async function postGeneration"), js.indexOf("async function sourceBlob"));
+assert.ok(!/hasActiveJob\(\)/.test(postGeneration),
+  "postGeneration must not block when another job is active (server queues)");
+const submitComposer = js.slice(js.indexOf("function submitComposer"), js.indexOf("function preventHorizontalScroll"));
+assert.ok(!/hasActiveJob\(\)/.test(submitComposer),
+  "submitComposer must not block sends when another job is active");
 assert.ok(/consecutiveErrors|pollFailures|transientPoll/.test(js),
   "a single transient poll error must not mark a running job as failed");
-assert.ok(/hasActiveJob\(\)[\s\S]*chatModelDownload/.test(js) || /chatModelDownload[\s\S]*disabled = active/.test(js),
-  "generation must not start while another job is active");
+assert.ok(!/chatModelDownload[\s\S]*disabled = active/.test(js),
+  "model download must not be blocked by an active job (server queues)");
+assert.ok(js.includes("queue"), "chat flow must surface queue state");
+// A send while another job is running must still call the generation endpoint.
+const vm = require("node:vm");
+function fakeEl(tag) {
+  const el = { tagName: String(tag||"").toUpperCase(), children: [], attrs: {}, classList:{add(){},remove(){},contains(){return false;}},
+    style:{},
+    setAttribute(k,v){this.attrs[k]=String(v);}, getAttribute(k){return Object.prototype.hasOwnProperty.call(this.attrs,k)?this.attrs[k]:null;},
+    removeAttribute(k){delete this.attrs[k];},
+    appendChild(c){this.children.push(c); c.parentElement=this; return c;}, removeChild(c){const i=this.children.indexOf(c); if(i>=0)this.children.splice(i,1);},
+    replaceChildren(...n){this.children=[]; n.forEach(x=>this.appendChild(x));},
+    querySelector(sel){ return null; },
+    addEventListener(t,fn){(this.listeners=this.listeners||{})[t]=fn;},
+    value:"", textContent:"", label:"", title:"", disabled:false, files:[], parentElement:null, scrollTop:0, scrollHeight:100 };
+  Object.defineProperty(el, "firstChild", { get(){ return this.children[0]||null; } });
+  return el;
+}
+(async () => {
+  const els = {};
+  for (const id of ["chatApp","chatMessages","chatModelPicker","chatResolution","chatComposer","chatAttach","chatAttachButton","chatPrompt","chatSend","chatClear","chatModelStrength","chatVividness","chatActiveNotice","chatAttachPreviewWrap","chatAttachPreview","chatAttachRemove","chatTranslate","chatLightbox","chatLightboxClose","chatLightboxImage","chatLightboxCaption"]) els[id]=fakeEl("div");
+  els.chatResolution.value="1024"; els.chatAttach.parentElement=fakeEl("label");
+  const store = new Map();
+  const history = [
+    { id:"u1", role:"user", type:"text", text:"first", presetId:"krea2-turbo", resolution:1024 },
+    { id:"a1", role:"assistant", type:"image", status:"running", jobId:"j1", sourceMessageId:"u1" },
+  ];
+  store.set("figurineChat", JSON.stringify(history));
+  const calls = [];
+  const sandbox = { window:{ChatContext: require("../public/chat-context"), innerWidth:390, URL:{createObjectURL:()=>"",revokeObjectURL:()=>{}}}, document:{getElementById:(id)=>els[id]||null, createElement:(tag)=>fakeEl(tag), querySelector:()=>null, querySelectorAll:()=>[], body:fakeEl("body"), documentElement:{style:{}} },
+    localStorage:{getItem:(k)=>store.has(k)?store.get(k):null, setItem:(k,v)=>store.set(k,String(v)), removeItem:(k)=>store.delete(k)},
+    fetch:(url,opts)=>{ calls.push({url:String(url),opts}); const u=String(url);
+      if(u==="/api/presets") return Promise.resolve({ok:true,json:()=>Promise.resolve({presets:[{id:"krea2-turbo",name:"Krea 2 Turbo",category:"create-images",mediaType:"image",unsupported:false}]})});
+      if(u.includes("/requirements")) return Promise.resolve({ok:true,json:()=>Promise.resolve({missing:[]})});
+      if(u==="/api/generate-image") return Promise.resolve({ok:true,json:()=>Promise.resolve({id:"j2",status:"queued",queue:{position:1,remaining:0,queued:1,running:1}})});
+      if(u.startsWith("/api/jobs/")) return Promise.resolve({ok:true,json:()=>Promise.resolve({id:"j1",status:"running",queue:{position:null,remaining:0,queued:1,running:1}})});
+      return Promise.resolve({ok:true,json:()=>Promise.resolve({})});
+    }, Promise, setTimeout: () => 0, clearTimeout: () => {}, console, FormData, Blob, URL:{createObjectURL:()=>"", revokeObjectURL:()=>{}} };
+  vm.runInNewContext(js, sandbox);
+  await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r));
+  els.chatModelPicker.value = "krea2-turbo";
+  els.chatPrompt.value = "second";
+  els.chatComposer.listeners.submit({preventDefault(){}});
+  await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r));
+  assert.ok(calls.some(c=>c.url==="/api/generate-image"), "send while a job is running must still hit the generation endpoint");
+  console.log("figurine-chat-flow tests PASS");
+})().catch((e)=>{ console.error(e); process.exit(1); });
 assert.ok(js.includes("data-message-id") && js.includes("function patchMessage"),
   "polling must patch the changed bubble in place instead of re-rendering the whole chat");
 assert.ok(/host\.children[\s\S]*length/.test(js) && !/Array\.isArray\(host\.children\)/.test(js),

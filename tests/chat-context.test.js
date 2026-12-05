@@ -1,4 +1,4 @@
-// tests/chat-context.test.js — pure context assembly, job reconciliation and preset grouping
+// tests/chat-context.test.js โ€” pure context assembly, job reconciliation and preset grouping
 const assert = require("node:assert/strict");
 const C = require("../public/chat-context");
 
@@ -62,6 +62,12 @@ assert.notEqual(reconciled, msgs, "reconcileJobs returns a copy");
 assert.deepEqual(reconciled, msgs, "missing jobs leave messages untouched");
 assert.equal(C.reconcileJobs(msgs, { j1: { status: "failed" } })[1].status, "failed");
 
+const queued = C.reconcileJobs([{ id: "a", jobId: "j1", status: "queued" }], {
+  j1: { id: "j1", status: "queued", queue: { position: 2, remaining: 1, queued: 2, running: 1 } },
+});
+assert.deepEqual(queued[0].queue, { position: 2, remaining: 1, queued: 2, running: 1 }, "reconcileJobs must copy queue");
+assert.match(C.queueLabel(queued[0]), /ลำดับที่ 2.*เหลือ 1 คิว/);
+assert.equal(C.queueLabel({ queue: { position: null, remaining: 0, queued: 0, running: 1 }, status: "running" }), "");
 // Model strengths: every chat-selectable preset must expose a Thai standout line.
 const catalog = require("../preset-catalog.json");
 const selectable = catalog.filter((p) => !p.unsupported &&
