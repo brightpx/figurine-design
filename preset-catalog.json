@@ -9212,7 +9212,7 @@
         "inputs": {
           "clip_name": "Comfy-Org---Qwen-Image-2.1\\text_encoders\\qwen3vl_8b_w4a8.safetensors",
           "type": "qwen_image",
-          "device": "default"
+          "device": "cpu"
         },
         "class_type": "CLIPLoader"
       },
