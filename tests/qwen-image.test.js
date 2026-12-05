@@ -10,8 +10,11 @@ assert.equal(wf["7"].inputs.cfg, 1);
 assert.equal(wf["7"].inputs.sampler_name, "euler");
 assert.equal(wf["7"].inputs.scheduler, "simple");
 assert.equal(wf["3"].inputs.type, "qwen_image");
+assert.match(wf["3"].inputs.clip_name, /w4a8/, "the smaller w4a8 encoder must be used");
+assert.equal(wf["3"].inputs.device, "default", "w4a8 is small enough to stay on the XPU");
 assert.equal(preset.unsupported, false);
 assert.equal(preset.requiredModels.length, 4);
+assert.ok(preset.requiredModels.some((m) => /w4a8/.test(m.model)));
 
 const comfy = require("../comfy");
 const built = comfy.buildWorkflow(preset, {

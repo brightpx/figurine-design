@@ -9206,7 +9206,7 @@
       },
       {
         "type": "clip",
-        "model": "Comfy-Org/Qwen-Image-2.1/text_encoders/qwen3vl_8b_int8_convrot.safetensors"
+        "model": "Comfy-Org/Qwen-Image-2.1/text_encoders/qwen3vl_8b_w4a8.safetensors"
       },
       {
         "type": "vae",
@@ -9238,7 +9238,7 @@
       },
       "3": {
         "inputs": {
-          "clip_name": "Comfy-Org---Qwen-Image-2.1\\text_encoders\\qwen3vl_8b_int8_convrot.safetensors",
+          "clip_name": "Comfy-Org---Qwen-Image-2.1\\text_encoders\\qwen3vl_8b_w4a8.safetensors",
           "type": "qwen_image",
           "device": "default"
         },

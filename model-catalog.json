@@ -758,5 +758,15 @@
     "filename": "pytorch_lora_weights.safetensors",
     "preset": "Qwen-Image-2.1",
     "gb": 0.06
+  },
+  {
+    "id": "Y2xpcDo6Q29tZnktT3JnL1F3ZW4tSW1hZ2UtMi4xL3RleHRfZW5jb2RlcnMvcXdlbjN2bF84Yl93NGE4LnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/Qwen-Image-2.1/text_encoders/qwen3vl_8b_w4a8.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Qwen-Image-2.1",
+    "filename": "text_encoders/qwen3vl_8b_w4a8.safetensors",
+    "preset": "Qwen-Image-2.1",
+    "gb": 5.88
   }
 ]

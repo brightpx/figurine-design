@@ -10,6 +10,7 @@ const byName = (n) => modelCatalog.all().find((m) => m.name === n);
 const expected = [
   ["Comfy-Org/Qwen-Image-2.1/diffusion_models/qwen_image_2.1_int8_convrot.safetensors", "unet", "diffusion_models/qwen_image_2.1_int8_convrot.safetensors"],
   ["Comfy-Org/Qwen-Image-2.1/text_encoders/qwen3vl_8b_int8_convrot.safetensors", "clip", "text_encoders/qwen3vl_8b_int8_convrot.safetensors"],
+  ["Comfy-Org/Qwen-Image-2.1/text_encoders/qwen3vl_8b_w4a8.safetensors", "clip", "text_encoders/qwen3vl_8b_w4a8.safetensors"],
   ["Comfy-Org/Qwen-Image-2.1/vae/qwen_image_2.1_vae_bf16.safetensors", "vae", "vae/qwen_image_2.1_vae_bf16.safetensors"],
   ["lightx2v/Qwen-Image-2.1-Lightning/pytorch_lora_weights.safetensors", "lora", "pytorch_lora_weights.safetensors"],
 ];
