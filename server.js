@@ -85,6 +85,36 @@ function recordEvent(type, message, extra = {}) {
   });
 }
 
+const isValidLogId = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id) ||
+  (typeof id === "string" && id.startsWith("event:"));
+const ANSI_RE = /\u001b\[[0-9;]*m/g;
+const stripAnsi = (text) => String(text || "").replace(ANSI_RE, "");
+
+function listJobRecords() {
+  const out = [];
+  try {
+    for (const entry of fs.readdirSync(DATA_DIR, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const file = path.join(DATA_DIR, entry.name, "job.json");
+      try { out.push(JSON.parse(fs.readFileSync(file, "utf8"))); } catch { /* skip broken record */ }
+    }
+  } catch { /* no data dir */ }
+  out.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  return out;
+}
+
+function comfyLogSlice(log) {
+  const starts = [...String(log || "").matchAll(/comfy_log_offset=start=(\d+)/g)];
+  const ends = [...String(log || "").matchAll(/comfy_log_offset=end=(\d+)/g)];
+  if (!starts.length) return null;
+  const start = Number(starts[starts.length - 1][1]);
+  const end = ends.length ? Number(ends[ends.length - 1][1]) : null;
+  try {
+    const buf = fs.readFileSync(path.join(DATA_DIR, "comfy", "comfy.log"));
+    return stripAnsi(buf.subarray(Math.min(start, buf.length), Math.min(end == null ? buf.length : end, buf.length)).toString("utf8"));
+  } catch { return null; }
+}
+
 function parseConsentOnline(value) {
   return value === true || value === "true" || value === "1" || value === "on";
 }
@@ -453,7 +483,41 @@ app.get("/api/presets/:id", (req, res) => {
 });
 
 app.get("/api/logs", (_req, res) => {
-  return res.json({ jobs: [], events: jobLog.readEvents(), pruned: 0 });
+  const pruned = jobLog.pruneJobLogs();
+  return res.json({ jobs: listJobRecords(), events: jobLog.readEvents(), pruned });
+});
+
+app.get("/api/logs/:id/download", (req, res) => {
+  const id = req.params.id;
+  if (!isValidLogId(id)) {
+    return res.status(400).json({ error: "invalid id" });
+  }
+  const text = stripAnsi(jobLog.readJobLog(id));
+  if (!text) return res.status(404).json({ error: "log not found" });
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="job-${id}.log"`);
+  return res.send(text);
+});
+
+app.get("/api/logs/:id", (req, res) => {
+  const id = req.params.id;
+  if (!isValidLogId(id)) {
+    return res.status(400).json({ error: "invalid id" });
+  }
+  if (String(id).startsWith("event:")) {
+    const event = jobLog.readEvents().find((e) => e.id === id);
+    if (!event) return res.status(404).json({ error: "log not found" });
+    return res.json({ job: event, log: JSON.stringify(event, null, 2), comfyLog: null, error: null });
+  }
+  const job = listJobRecords().find((j) => j.id === id);
+  if (!job) return res.status(404).json({ error: "log not found" });
+  const raw = jobLog.readJobLog(id);
+  return res.json({
+    job,
+    log: raw ? stripAnsi(raw) : "ไม่มี log.txt",
+    comfyLog: comfyLogSlice(raw),
+    error: raw ? null : "no log file",
+  });
 });
 
 app.get("/api/models", (_req, res) => {
