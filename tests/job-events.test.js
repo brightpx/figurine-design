@@ -28,7 +28,7 @@ async function main() {
   const event = after.events.find((x) => x.type === "model-download" && x.modelId === huge);
   assert.ok(event, "huge model id must still record an event");
   assert.ok(String(event.message).length <= 2000, "event messages must be capped at 2000 chars");
-  assert.ok(/String\(record\.message \|\| ""\)\.slice\(0, 2000\)/.test(fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8")),
+  assert.ok(/record\.message = record\.message\.slice\(0, 2000\)/.test(fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8")),
     "recordEvent must cap message after spreading extra");
   await new Promise((r) => listener.close(r));
   console.log("figurine-job-events tests PASS");
