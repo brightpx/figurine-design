@@ -313,7 +313,8 @@ app.post("/api/generate-image", async (req, res) => {
   jobs.setStatus(job.id, "running", "image generation started");
   (async () => {
     try {
-      const out = await comfy.generate(preset, req.body, (msg) => jobs.setStatus(job.id, "running", msg));
+      const out = await comfy.generate(preset, { ...req.body, jobId: job.id },
+        (msg) => jobs.setStatus(job.id, "running", msg));
       const outPath = path.join(jobs.jobDir(job.id),
         /\.(mp4|webm|gif|mov)$/i.test(out.filename) ? "video." + out.filename.split(".").pop() : "image.png");
       fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });
@@ -364,7 +365,7 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
   jobs.setStatus(job.id, "running", "image edit started");
   (async () => {
     try {
-      const out = await comfy.generate(preset, { ...params, inputImage: inputName },
+      const out = await comfy.generate(preset, { ...params, inputImage: inputName, jobId: job.id },
         (msg) => jobs.setStatus(job.id, "running", msg));
       const outPath = path.join(jobs.jobDir(job.id), "image.png");
       fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });

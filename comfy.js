@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
+const jobLog = require("./job-log");
 
 const BASE = process.env.COMFY_URL || "http://127.0.0.1:49001";
 
@@ -290,6 +291,30 @@ async function stopGeneration() {
   return { interrupted: await interrupt(), freed: await freeMemory() };
 }
 
+function extractHistoryError(entry) {
+  const status = entry && entry.status;
+  if (!status || status.status_str !== "error") return null;
+  for (const item of Array.isArray(status.messages) ? status.messages : []) {
+    const data = Array.isArray(item) ? item[1] : null;
+    if (!data) continue;
+    if (data.exception_message || data.exception_type) {
+      return {
+        message: String(data.exception_message || data.exception_type || "ComfyUI execution error"),
+        detail: String(data.traceback || JSON.stringify(data)).slice(0, 4000),
+      };
+    }
+  }
+  return {
+    message: String(status.status_str),
+    detail: JSON.stringify(status).slice(0, 4000),
+  };
+}
+
+function comfyLogSize() {
+  try { return fs.statSync(path.join(__dirname, "data", "comfy", "comfy.log")).size; }
+  catch { return 0; }
+}
+
 async function generate(preset, opts, onLog = () => {}) {
   if (!(await ensure())) throw new Error("ComfyUI could not start from the installed AI Playground code");
   if (process.env.COMFY_FREE_BEFORE_GEN !== "0") {
@@ -297,12 +322,23 @@ async function generate(preset, opts, onLog = () => {}) {
     await freeMemory({ unloadModels: false });
   }
   const wf = buildWorkflow(preset, opts);
+  const jobId = opts && opts.jobId ? String(opts.jobId) : null;
+  const comfyLogStart = comfyLogSize();
+  if (jobId) jobLog.logJob(jobId, `comfy_log_offset=start=${comfyLogStart}`);
   onLog("submitting workflow to local ComfyUI");
-  const created = await (await api("/prompt", {
-    method: "POST", body: { prompt: wf, client_id: "figurine-design" },
-  })).json();
+  let created;
+  try {
+    created = await (await api("/prompt", {
+      method: "POST", body: { prompt: wf, client_id: "figurine-design" },
+    })).json();
+  } catch (error) {
+    if (jobId) jobLog.logJob(jobId, "ComfyUI prompt error: " + String(error && error.message ? error.message : error));
+    if (jobId) jobLog.logJob(jobId, `comfy_log_offset=end=${comfyLogSize()}`);
+    throw error;
+  }
   const id = created.prompt_id;
   if (!id) throw new Error("ComfyUI did not return prompt_id: " + JSON.stringify(created));
+  if (jobId) jobLog.logJob(jobId, `ComfyUI prompt ${id}`);
   onLog(`ComfyUI prompt ${id}`);
   lastProgress = null;
   startProgressWatch();
@@ -315,7 +351,13 @@ async function generate(preset, opts, onLog = () => {}) {
     const entry = hist[id];
     if (!entry) continue;
     if (entry.status && entry.status.status_str === "error") {
-      throw new Error("ComfyUI generation failed: " + JSON.stringify(entry.status).slice(0, 400));
+      const failure = extractHistoryError(entry) || { message: "ComfyUI generation failed", detail: "" };
+      if (jobId) {
+        jobLog.logJob(jobId, `ComfyUI history error: ${failure.message}`);
+        if (failure.detail) jobLog.logJob(jobId, failure.detail);
+        jobLog.logJob(jobId, `comfy_log_offset=end=${comfyLogSize()}`);
+      }
+      throw new Error(`ComfyUI generation failed: ${failure.message}`);
     }
     for (const node of Object.values(entry.outputs || {})) {
       const img = node.images && node.images[0];
@@ -324,15 +366,23 @@ async function generate(preset, opts, onLog = () => {}) {
         filename: img.filename, subfolder: img.subfolder || "", type: img.type || "output",
       });
       const res = await api("/view?" + q.toString());
+      if (jobId) {
+        jobLog.logJob(jobId, `ComfyUI image saved: ${img.filename}`);
+        jobLog.logJob(jobId, `comfy_log_offset=end=${comfyLogSize()}`);
+      }
       return { buffer: Buffer.from(await res.arrayBuffer()), filename: img.filename };
     }
   }
   await stopGeneration();
+  if (jobId) {
+    jobLog.logJob(jobId, `ComfyUI timeout after ${Math.round(timeoutMs / 1000)}s`);
+    jobLog.logJob(jobId, `comfy_log_offset=end=${comfyLogSize()}`);
+  }
   throw new Error(`ComfyUI generation timed out after ${Math.round(timeoutMs / 1000)}s (prompt ${id} interrupted, VRAM freed)`);
 }
 
 module.exports = {
   BASE, alive, ensure, stop, comfyArgs, buildWorkflow,
-  generationTimeoutMs, applyProgressMessage, progress, systemStats,
+  generationTimeoutMs, extractHistoryError, applyProgressMessage, progress, systemStats,
   interrupt, freeMemory, stopGeneration, generate,
 };
