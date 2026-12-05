@@ -69,9 +69,14 @@ const chatContext = require("../public/chat-context");
 const grouped = chatContext.groupPresets([{
   id: "qwen-image-21-edit", name: "Qwen-Image-2.1 Edit",
   category: "edit-images", mediaType: "image", unsupported: false,
+}, {
+  id: "qwen-image-21-edit-25", name: "Qwen-Image-2.1 Edit 25",
+  category: "edit-images", mediaType: "image", unsupported: false,
 }]);
 assert.ok(grouped.some((g) => g.name === "Image Edit" && g.presets.some((p) => p.id === "qwen-image-21-edit")),
   "chat picker must offer Qwen Edit under Image Edit");
+assert.ok(grouped.some((g) => g.name === "Image Edit" && g.presets.some((p) => p.id === "qwen-image-21-edit-25")),
+  "chat picker must offer Qwen Edit 25 steps under Image Edit");
 // Legacy clients send 20 steps / cfg 7; Lightning Qwen must override both to
 // avoid an oversized sampling graph and XPU OOM.
 const server = require("../server");
@@ -79,4 +84,24 @@ assert.deepEqual(server.imageParams("qwen-image-21", { prompt: "x", steps: 20, c
   { prompt: "x", steps: 4, cfg: 1 });
 assert.deepEqual(server.editParams("qwen-image-21-edit", { prompt: "x", steps: 20, cfg: 7 }),
   { prompt: "x", steps: 4, cfg: 1 });
+assert.deepEqual(server.editParams("qwen-image-21-edit-25", { prompt: "x", steps: 4, cfg: 7 }),
+  { prompt: "x", steps: 25, cfg: 1 });
+const edit25 = require("../preset-catalog.json").find((p) => p.id === "qwen-image-21-edit-25");
+assert.ok(edit25, "25-step Qwen Edit preset must exist");
+assert.equal(edit25.category, "edit-images");
+assert.equal(edit25.mediaType, "image");
+assert.equal(edit25.uploadImage, true);
+assert.equal(edit25.unsupported, false);
+assert.equal(edit25.requiredModels.length, 3, "base edit needs DiT+encoder+VAE only");
+assert.ok(!edit25.requiredModels.some((m) => /lora/i.test(m.model)), "no LoRA in required models");
+assert.ok(!Object.values(edit25.workflow).some((n) => n.class_type === "LoraLoaderModelOnly"),
+  "25-step workflow must not load the Lightning LoRA");
+assert.equal(edit25.workflow["8"].inputs.steps, 25);
+assert.deepEqual(edit25.workflow["8"].inputs.latent_image, ["5", 2]);
+assert.deepEqual(edit25.workflow["7"].inputs.model, ["1", 0], "cache must be fed by the UNET directly");
+const stepSetting = edit25.settings.find((s) => s.settingName === "steps");
+assert.equal(stepSetting.defaultValue, 25, "PC/Knative default must be 25 steps");
+const built25 = comfy.buildWorkflow(edit25, { prompt: "keep it same <image1>", inputImage: "s.png" });
+assert.equal(built25["6"].inputs.image, "s.png");
+assert.equal(built25["8"].inputs.steps, 25);
 console.log("figurine-qwen-image tests PASS");

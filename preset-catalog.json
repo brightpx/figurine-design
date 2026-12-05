@@ -9597,6 +9597,267 @@
     }
   },
   {
+    "id": "qwen-image-21-edit-25",
+    "name": "Qwen-Image-2.1 Edit 25 steps",
+    "category": "edit-images",
+    "mediaType": "image",
+    "description": "Edit an image with the base Qwen-Image-2.1 model at 25 steps (no Lightning LoRA) — faithful to the source framing, slower.",
+    "extendedDescription": "Base Qwen-Image-2.1 edit at 25 steps without the Lightning LoRA. Keeps the source composition more faithfully than the 4-step tab; expect a much longer generation on Intel Arc XPU.",
+    "settings": [
+      {
+        "type": "image",
+        "label": "Input Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      },
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Vividness",
+        "displayed": true,
+        "modifiable": true,
+        "min": 0,
+        "max": 2,
+        "step": 0.25,
+        "defaultValue": 1,
+        "settingName": "vividness"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 25,
+        "settingName": "steps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Comfy-Org/Qwen-Image-2.1/diffusion_models/qwen_image_2.1_int8_convrot.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/Qwen-Image-2.1/text_encoders/qwen3vl_8b_w4a8.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Qwen-Image-2.1/vae/qwen_image_2.1_vae_bf16.safetensors"
+      }
+    ],
+    "uploadImage": true,
+    "unsupported": false,
+    "workflow": {
+      "1": {
+        "class_type": "UNETLoader",
+        "_meta": {
+          "title": "Load Diffusion Model"
+        },
+        "inputs": {
+          "unet_name": "Comfy-Org---Qwen-Image-2.1\\diffusion_models\\qwen_image_2.1_int8_convrot.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "3": {
+        "class_type": "CLIPLoader",
+        "_meta": {
+          "title": "Load CLIP"
+        },
+        "inputs": {
+          "clip_name": "Comfy-Org---Qwen-Image-2.1\\text_encoders\\qwen3vl_8b_w4a8.safetensors",
+          "type": "qwen_image",
+          "device": "cpu"
+        }
+      },
+      "4": {
+        "class_type": "VAELoader",
+        "_meta": {
+          "title": "Load VAE"
+        },
+        "inputs": {
+          "vae_name": "Comfy-Org---Qwen-Image-2.1\\vae\\qwen_image_2.1_vae_bf16.safetensors"
+        }
+      },
+      "5": {
+        "class_type": "TextEncodeQwenImage21",
+        "_meta": {
+          "title": "Text Encode Qwen Image 2.1"
+        },
+        "inputs": {
+          "clip": [
+            "3",
+            0
+          ],
+          "prompt": "<image1>",
+          "negative_prompt": "",
+          "vae": [
+            "4",
+            0
+          ],
+          "resolution": 1024,
+          "images.image_1": [
+            "6",
+            0
+          ]
+        }
+      },
+      "6": {
+        "class_type": "LoadImage",
+        "_meta": {
+          "title": "Load Image"
+        },
+        "inputs": {
+          "image": ""
+        }
+      },
+      "7": {
+        "class_type": "QwenImage21Cache",
+        "_meta": {
+          "title": "Qwen Image 2.1 Cache"
+        },
+        "inputs": {
+          "model": [
+            "1",
+            0
+          ],
+          "device": "auto",
+          "dtype": "int8"
+        }
+      },
+      "8": {
+        "class_type": "KSampler",
+        "_meta": {
+          "title": "KSampler"
+        },
+        "inputs": {
+          "seed": 0,
+          "steps": 25,
+          "cfg": 1,
+          "sampler_name": "euler",
+          "scheduler": "simple",
+          "denoise": 1,
+          "model": [
+            "7",
+            0
+          ],
+          "positive": [
+            "5",
+            0
+          ],
+          "negative": [
+            "5",
+            1
+          ],
+          "latent_image": [
+            "5",
+            2
+          ]
+        }
+      },
+      "9": {
+        "class_type": "VAEDecode",
+        "_meta": {
+          "title": "VAE Decode"
+        },
+        "inputs": {
+          "samples": [
+            "8",
+            0
+          ],
+          "vae": [
+            "4",
+            0
+          ]
+        }
+      },
+      "10": {
+        "class_type": "SafetyChecker",
+        "_meta": {
+          "title": "Intercept NSFW Outputs"
+        },
+        "inputs": {
+          "threshold": [
+            "11",
+            0
+          ],
+          "cuda": false,
+          "image": [
+            "9",
+            0
+          ]
+        }
+      },
+      "11": {
+        "class_type": "CM_FloatBinaryOperation",
+        "inputs": {
+          "op": "Sub",
+          "a": 1,
+          "b": 0.5
+        }
+      },
+      "12": {
+        "class_type": "SaveImage",
+        "_meta": {
+          "title": "Save Image"
+        },
+        "inputs": {
+          "filename_prefix": "AIPG_Image",
+          "images": [
+            "10",
+            0
+          ]
+        }
+      }
+    }
+  },
+  {
     "id": "flux2-klein-4b-edit",
     "name": "FLUX.2 Klein 4B Edit",
     "category": "edit-images",

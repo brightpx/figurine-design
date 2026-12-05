@@ -615,6 +615,7 @@ function imageParams(presetId, body = {}) {
 
 function editParams(presetId, params = {}) {
   if (presetId === "qwen-image-21-edit") return { ...params, steps: 4, cfg: 1 };
+  if (presetId === "qwen-image-21-edit-25") return { ...params, steps: 25, cfg: 1 };
   return params;
 }
 
