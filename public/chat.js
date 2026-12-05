@@ -28,6 +28,10 @@
   let initialRenderDone = false;
   let batching = false;
   let attachObjectUrl = null;
+  // Serializes only the job-creation phase (requirements scan + POST) in
+  // bubble order, so rapid consecutive sends cannot overtake each other.
+  // Generation itself still runs server-side, one job at a time.
+  let creationChain = Promise.resolve();
 
   function byId(id) {
     return doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null;
@@ -48,7 +52,7 @@
     const notice = byId("chatActiveNotice");
     if (notice) notice.hidden = !active;
     const send = byId("chatSend");
-    if (send && !send.__submitting) send.disabled = false;
+    if (send) send.disabled = false;
     if (doc && typeof doc.querySelectorAll === "function") {
       for (const button of doc.querySelectorAll(".chatRetry")) button.disabled = !presetsSettled;
       for (const button of doc.querySelectorAll(".chatModelDownload")) button.disabled = false;
@@ -625,7 +629,7 @@
     const result = await requestJson(endpoint, options);
     const jobId = String(result.id || result.jobId || "");
     if (!jobId) throw new Error("เซิร์ฟเวอร์ไม่ส่งรหัสงานกลับมา");
-    updateMessage(assistant.id, { jobId, status: result.status || "running" });
+    updateMessage(assistant.id, { jobId, status: result.status || "running", queue: result.queue });
     if (result.status === "done" || result.status === "failed") {
       applyJob(assistant.id, result);
     } else {
@@ -1068,8 +1072,6 @@
   function submitComposer() {
     const input = byId("chatPrompt");
     if (!input) return;
-    const sendButton = byId("chatSend");
-    if (sendButton && sendButton.disabled && sendButton.__submitting) return;
     const text = String(input.value || "").trim();
     const file = pendingFile;
     // Prompt-less sends are valid when an image is attached (e.g. the 3D flow).
@@ -1089,10 +1091,6 @@
     };
     if (file) msg.fileName = file.name;
 
-    if (sendButton) {
-      sendButton.__submitting = true;
-      sendButton.disabled = true;
-    }
     try {
       append(msg);
       input.value = "";
@@ -1105,12 +1103,11 @@
       }
 
       const handler = typeof api.send === "function" ? api.send : onSend;
-      if (typeof handler === "function") handler(msg, file);
-    } finally {
-      if (sendButton) {
-        sendButton.__submitting = false;
-        sendButton.disabled = false;
+      if (typeof handler === "function") {
+        const run = () => handler(msg, file);
+        creationChain = creationChain.then(run, run).catch(() => {});
       }
+    } finally {
       updateActiveNotice();
     }
   }

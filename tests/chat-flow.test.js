@@ -98,6 +98,53 @@ function fakeEl(tag) {
   els.chatComposer.listeners.submit({preventDefault(){}});
   await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r));
   assert.ok(calls.some(c=>c.url==="/api/generate-image"), "send while a job is running must still hit the generation endpoint");
+
+  // Rapid double-send: job creation must stay in bubble order even when the
+  // first send's requirements scan is slow (delayed below). Without client
+  // serialization the second send's POST lands first and executes first.
+  const els2 = {};
+  for (const id of ["chatApp","chatMessages","chatModelPicker","chatResolution","chatComposer","chatAttach","chatAttachButton","chatPrompt","chatSend","chatClear","chatModelStrength","chatVividness","chatActiveNotice","chatAttachPreviewWrap","chatAttachPreview","chatAttachRemove","chatTranslate","chatLightbox","chatLightboxClose","chatLightboxImage","chatLightboxCaption"]) els2[id]=fakeEl("div");
+  els2.chatResolution.value="1024"; els2.chatAttach.parentElement=fakeEl("label");
+  const store2 = new Map();
+  const genCalls = [];
+  let releaseFirstRequirements = null;
+  let requirementsSeen = 0;
+  const sandbox2 = { window:{ChatContext: require("../public/chat-context"), innerWidth:390, URL:{createObjectURL:()=>"",revokeObjectURL:()=>{}}}, document:{getElementById:(id)=>els2[id]||null, createElement:(tag)=>fakeEl(tag), querySelector:()=>null, querySelectorAll:()=>[], body:fakeEl("body"), documentElement:{style:{}} },
+    localStorage:{getItem:(k)=>store2.has(k)?store2.get(k):null, setItem:(k,v)=>store2.set(k,String(v)), removeItem:(k)=>store2.delete(k)},
+    fetch:(url,opts)=>{ const u=String(url);
+      if(u==="/api/presets") return Promise.resolve({ok:true,json:()=>Promise.resolve({presets:[{id:"krea2-turbo",name:"Krea 2 Turbo",category:"create-images",mediaType:"image",unsupported:false}]})});
+      if(u.includes("/requirements")) {
+        requirementsSeen++;
+        if(requirementsSeen===1) return new Promise((resolve)=>{ releaseFirstRequirements=()=>resolve({ok:true,json:()=>Promise.resolve({missing:[]})}); });
+        return Promise.resolve({ok:true,json:()=>Promise.resolve({missing:[]})});
+      }
+      if(u==="/api/generate-image") {
+        const body = JSON.parse(opts.body);
+        genCalls.push(body.prompt);
+        return Promise.resolve({ok:true,json:()=>Promise.resolve({id:"job-"+genCalls.length,status:"queued",queue:{position:1,remaining:0,queued:1,running:1}})});
+      }
+      if(u.startsWith("/api/jobs/")) return Promise.resolve({ok:true,json:()=>Promise.resolve({id:"jx",status:"running",queue:{position:null,remaining:0,queued:1,running:1}})});
+      if(u.includes("/api/comfy/progress")) return Promise.resolve({ok:true,json:()=>Promise.resolve({})});
+      return Promise.resolve({ok:true,json:()=>Promise.resolve({})});
+    }, Promise, setTimeout: () => 0, clearTimeout: () => {}, console, FormData, Blob, URL:{createObjectURL:()=>"", revokeObjectURL:()=>{}} };
+  vm.runInNewContext(js, sandbox2);
+  await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r));
+  els2.chatModelPicker.value = "krea2-turbo";
+  els2.chatPrompt.value = "first";
+  els2.chatComposer.listeners.submit({preventDefault(){}});
+  els2.chatPrompt.value = "second";
+  els2.chatComposer.listeners.submit({preventDefault(){}});
+  await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r));
+  assert.equal(genCalls.length, 0,
+    "second send must not POST before the first send's creation phase finishes");
+  releaseFirstRequirements();
+  await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r));
+  assert.equal(genCalls.length, 2, "both queued sends must eventually POST");
+  assert.equal(genCalls[0], "first", "first bubble's job must be created first");
+  assert.ok(genCalls[1].includes("second"), "second bubble's job must be created second");
   console.log("figurine-chat-flow tests PASS");
 })().catch((e)=>{ console.error(e); process.exit(1); });
 assert.ok(js.includes("data-message-id") && js.includes("function patchMessage"),
