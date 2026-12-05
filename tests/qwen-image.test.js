@@ -31,8 +31,8 @@ assert.equal(edit.category, "edit-images");
 assert.equal(edit.mediaType, "image");
 assert.equal(edit.uploadImage, true);
 const editRes = edit.settings.find((s) => s.settingName === "resolution");
-assert.ok(editRes && editRes.displayed && editRes.defaultValue === "768x768",
-  "PC edit tab exposes a fast 768px default");
+assert.ok(editRes && editRes.displayed && editRes.defaultValue === "1024x1024",
+  "PC edit tab keeps the full 1024px quality default");
 assert.equal(edit.unsupported, false);
 assert.equal(edit.requiredModels.length, 4);
 const ewf = edit.workflow;

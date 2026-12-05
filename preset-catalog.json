@@ -9363,7 +9363,7 @@
         "label": "Resolution",
         "displayed": true,
         "modifiable": true,
-        "defaultValue": "768x768",
+        "defaultValue": "1024x1024",
         "settingName": "resolution"
       },
       {
