@@ -15,6 +15,9 @@ assert.ok(js.includes("function activateModels()") && js.includes("function load
   "Models tab needs an activator and a loader");
 assert.ok(js.includes("for (const m of models)") && html.includes('id="modelsTable"'),
   "Models page must show every catalog entry by default");
+assert.ok(js.includes('let modelFilterPreset = ""') &&
+  js.includes('select.addEventListener("change"') && js.includes("if (modelFilterPreset)"),
+  "preset dropdown must filter the table, with all models as the default");
 assert.ok(html.includes('id="deleteModelsModal"') && html.includes('id="deleteModelsSummary"'),
   "deletes need a confirmation popup with a summary");
 assert.ok(js.includes("/api/models/delete") && js.includes("freedBytes"),

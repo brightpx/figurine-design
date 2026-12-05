@@ -15,10 +15,14 @@ assert.ok(!negSetting, "Negative Prompt must no longer be a user setting");
 
 const negNode = Object.values(sdxl.workflow || {}).find((n) =>
   n && n.class_type === "CLIPTextEncode" && n._meta && n._meta.title === "negativePrompt");
-assert.ok(negNode, "sdxl workflow must keep its built-in negative conditioning");
-for (const term of ["bad anatomy", "bad hands", "nsfw"]) {
-  assert.ok(String(negNode.inputs.text || "").includes(term),
-    `sdxl workflow negative must include "${term}"`);
+assert.ok(negNode, "sdxl workflow keeps the node for graph wiring");
+assert.equal(negNode.inputs.text, "", "negative prompt text must be empty everywhere");
+for (const p of presets) {
+  for (const n of Object.values(p.workflow || {})) {
+    if (/negative/i.test(String(n._meta?.title || "")) && n.inputs && Object.hasOwn(n.inputs, "text")) {
+      assert.equal(n.inputs.text, "", `${p.id} negative prompt must be empty`);
+    }
+  }
 }
 
 const comfy = require("../comfy");

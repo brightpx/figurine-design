@@ -507,6 +507,7 @@ let presets = [];
 let models = [];
 let activeId = null;
 let lastPresetId = "3d-image-to-model";
+let modelFilterPreset = "";
 let modelDeleteTargets = null;
 const panels = new Map();
 
@@ -1554,12 +1555,17 @@ async function loadModelsPanel() {
     const select = document.getElementById("modelPresetSelect");
     if (select) {
       select.replaceChildren();
+      const all = document.createElement("option");
+      all.value = "";
+      all.textContent = "ทั้งหมด";
+      select.append(all);
       for (const p of presets.filter((p) => (p.requiredModels || []).length)) {
         const opt = document.createElement("option");
         opt.value = p.id;
         opt.textContent = p.name || p.id;
         select.append(opt);
       }
+      select.value = modelFilterPreset;
     }
     const summary = document.getElementById("modelsSummary");
     if (summary) {
@@ -1574,16 +1580,22 @@ function renderModelsTable() {
   const body = document.querySelector("#modelsTable tbody");
   if (!body) return;
   body.replaceChildren();
-  if (!models.length) {
+  let visible = models;
+  if (modelFilterPreset) {
+    const preset = presets.find((p) => p.id === modelFilterPreset);
+    visible = preset ? models.filter((m) => (preset.requiredModels || []).some(
+      (r) => r.model === m.name && (!r.type || r.type === m.type))) : [];
+  }
+  if (!visible.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
     td.colSpan = 6;
-    td.textContent = "ไม่มีโมเดลใน catalog";
+    td.textContent = modelFilterPreset ? "ไม่มีโมเดลในกลุ่มนี้" : "ไม่มีโมเดลใน catalog";
     tr.append(td);
     body.append(tr);
     return;
   }
-  for (const m of models) {
+  for (const m of visible) {
     const used = modelUsedBy(m);
     const tr = document.createElement("tr");
     tr.className = "models-row";
@@ -1673,6 +1685,11 @@ async function confirmDelete() {
 }
 
 function bindModelsPanel() {
+  const select = document.getElementById("modelPresetSelect");
+  if (select) select.addEventListener("change", () => {
+    modelFilterPreset = select.value || "";
+    renderModelsTable();
+  });
   const refresh = document.getElementById("modelsRefresh");
   if (refresh) refresh.addEventListener("click", () => loadModelsPanel());
   const group = document.getElementById("deletePresetModels");

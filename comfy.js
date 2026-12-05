@@ -114,9 +114,10 @@ function buildWorkflow(preset, opts) {
       node.inputs.image = String(opts.inputImage);
     }
     // Negative conditioning stays exactly as authored in the workflow — it is
-    // no longer a user-editable setting.
+    // no longer a user-editable setting. Detect it by node title, not by text:
+    // its text is now empty, so a text-based check would inject the prompt.
     if (node.class_type === "CLIPTextEncode" && node.inputs && typeof node.inputs.text === "string") {
-      const isNegative = /nsfw|worst quality|low quality|blurry/i.test(node.inputs.text);
+      const isNegative = /negative/i.test(String((node._meta && node._meta.title) || ""));
       if (!isNegative) {
         node.inputs.text = prompt;
         changed++;

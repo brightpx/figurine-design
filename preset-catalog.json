@@ -1631,7 +1631,7 @@
       },
       "247": {
         "inputs": {
-          "text": "low quality, worst quality, deformed, distorted, disfigured, motion smear, motion artifacts, fused fingers, bad anatomy, weird hand, ugly",
+          "text": "",
           "clip": [
             "243",
             0
@@ -1994,7 +1994,7 @@
       },
       "7": {
         "inputs": {
-          "text": "low quality, worst quality, deformed, distorted, disfigured, motion smear, motion artifacts, fused fingers, bad anatomy, weird hand, ugly",
+          "text": "",
           "clip": [
             "111",
             0
@@ -2455,7 +2455,7 @@
       },
       "7": {
         "inputs": {
-          "text": "nsfw",
+          "text": "",
           "clip": [
             "26",
             1
@@ -5176,7 +5176,7 @@
       },
       "7": {
         "inputs": {
-          "text": "nsfw",
+          "text": "",
           "clip": [
             "9",
             0
@@ -5574,7 +5574,7 @@
       },
       "7": {
         "inputs": {
-          "text": "nsfw",
+          "text": "",
           "clip": [
             "10",
             1
@@ -7511,7 +7511,7 @@
       },
       "7": {
         "inputs": {
-          "text": "nsfw",
+          "text": "",
           "clip": [
             "4",
             1
@@ -7834,7 +7834,7 @@
       },
       "7": {
         "inputs": {
-          "text": "low quality, worst quality, blurry, bad anatomy, bad hands, missing fingers, extra fingers, deformed, disfigured, mutated, ugly, nsfw",
+          "text": "",
           "clip": [
             "4",
             1
@@ -9737,7 +9737,7 @@
       },
       "7": {
         "inputs": {
-          "text": "nsfw",
+          "text": "",
           "clip": [
             "4",
             1
