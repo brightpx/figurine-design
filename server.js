@@ -364,8 +364,7 @@ app.post("/api/generate-image", async (req, res) => {
     job = jobs.createJob({
       fullBodyPath: "generated-image", heightCm: 10, engine: "mock",
       preset: preset.id,
-      params: { prompt: req.body.prompt || "",
-                steps: req.body.steps || 20, cfg: req.body.cfg || 7 },
+      params: imageParams(preset.id, req.body),
     });
   } catch (err) {
     return res.status(400).json({ error: err.message });
@@ -418,6 +417,7 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
   const inputName = safeName("edit", "source" + ext);
   let params = {};
   try { params = JSON.parse(req.body.params || "{}"); } catch { /* empty */ }
+  params = editParams(preset.id, params);
   try {
     fs.copyFileSync(req.file.path, path.join(inputDir, inputName));
   } catch (err) {
@@ -604,6 +604,19 @@ app.get("/api/models/:id/status", (req, res) => {
   if (!s) return res.status(404).json({ error: "download not found" });
   return res.json(s);
 });
+
+// Qwen-Image-2.1 uses a 4-step Lightning schedule at cfg 1. Legacy clients
+// still send 20 steps / cfg 7, which builds an oversized graph and OOMs XPU.
+function imageParams(presetId, body = {}) {
+  const prompt = String(body.prompt || "");
+  if (presetId === "qwen-image-21") return { prompt, steps: 4, cfg: 1 };
+  return { prompt, steps: body.steps || 20, cfg: body.cfg || 7 };
+}
+
+function editParams(presetId, params = {}) {
+  if (presetId === "qwen-image-21-edit") return { ...params, steps: 4, cfg: 1 };
+  return params;
+}
 
 function diskFreeBytes() {
   try {
@@ -890,4 +903,4 @@ if (require.main === module) {
   start();
 }
 
-module.exports = { app, start, startRunner };
+module.exports = { app, start, startRunner, imageParams, editParams };

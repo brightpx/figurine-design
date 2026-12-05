@@ -58,4 +58,11 @@ const grouped = chatContext.groupPresets([{
 }]);
 assert.ok(grouped.some((g) => g.name === "Image Edit" && g.presets.some((p) => p.id === "qwen-image-21-edit")),
   "chat picker must offer Qwen Edit under Image Edit");
+// Legacy clients send 20 steps / cfg 7; Lightning Qwen must override both to
+// avoid an oversized sampling graph and XPU OOM.
+const server = require("../server");
+assert.deepEqual(server.imageParams("qwen-image-21", { prompt: "x", steps: 20, cfg: 7 }),
+  { prompt: "x", steps: 4, cfg: 1 });
+assert.deepEqual(server.editParams("qwen-image-21-edit", { prompt: "x", steps: 20, cfg: 7 }),
+  { prompt: "x", steps: 4, cfg: 1 });
 console.log("figurine-qwen-image tests PASS");
