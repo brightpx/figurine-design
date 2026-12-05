@@ -25,4 +25,37 @@ assert.equal(built["5"].inputs.negative_prompt, "", "negative prompt is no longe
 assert.equal(built["6"].inputs.width, 768);
 assert.equal(built["6"].inputs.height, 768);
 assert.equal(built["7"].inputs.seed, 7);
+const edit = require("../preset-catalog.json").find((p) => p.id === "qwen-image-21-edit");
+assert.ok(edit, "Qwen-Image-2.1 Edit preset must exist");
+assert.equal(edit.category, "edit-images");
+assert.equal(edit.mediaType, "image");
+assert.equal(edit.uploadImage, true);
+assert.equal(edit.unsupported, false);
+assert.equal(edit.requiredModels.length, 4);
+const ewf = edit.workflow;
+assert.equal(ewf["5"].class_type, "TextEncodeQwenImage21");
+assert.deepEqual(ewf["5"].inputs["images.image_1"], ["6", 0],
+  "autogrow reference must use the dotted API key images.image_1");
+assert.deepEqual(ewf["5"].inputs.vae, ["4", 0], "edit conditioning needs the VAE");
+assert.deepEqual(ewf["8"].inputs.latent_image, ["5", 2], "edit must sample the 64-channel latent from the encode node");
+assert.equal(ewf["8"].inputs.steps, 4);
+assert.equal(ewf["7"].inputs.dtype, "int8", "Qwen cache must use int8 to fit reference latents on 16GB XPU");
+assert.equal(ewf["7"].inputs.device, "auto", "KV cache back on XPU with the text encoder on CPU");
+assert.equal(ewf["3"].inputs.device, "cpu", "6GB text encoder must stay off XPU while the DiT loads");
+assert.equal(ewf["5"].inputs.resolution, 1024, "reference resolution back to 1024 for the timing comparison");
+assert.equal(Object.values(ewf).filter((n) => n.class_type === "LoadImage").length, 1,
+  "the app's edit endpoint stages exactly one source image");
+const builtEdit = comfy.buildWorkflow(edit, {
+  prompt: "change the jacket to blue <image1>", steps: 4, seed: 9, inputImage: "src.png",
+});
+assert.equal(builtEdit["6"].inputs.image, "src.png");
+assert.equal(builtEdit["5"].inputs.prompt, "change the jacket to blue <image1>");
+
+const chatContext = require("../public/chat-context");
+const grouped = chatContext.groupPresets([{
+  id: "qwen-image-21-edit", name: "Qwen-Image-2.1 Edit",
+  category: "edit-images", mediaType: "image", unsupported: false,
+}]);
+assert.ok(grouped.some((g) => g.name === "Image Edit" && g.presets.some((p) => p.id === "qwen-image-21-edit")),
+  "chat picker must offer Qwen Edit under Image Edit");
 console.log("figurine-qwen-image tests PASS");

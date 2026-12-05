@@ -927,22 +927,25 @@ function showInPanel(job, panel) {
     st.jobStart = Number.isNaN(started) ? Date.now() : started;
   }
   st.lastJob = job;
+  const presetForJob = presets.find((p) => p.id === (job.preset || panel.dataset.presetId));
+  const is3d = mediaKind(presetForJob) === "3d";
   const lines = [
     "งาน " + job.id,
     "สถานะ: " + job.status,
-    "ความสูง: " + job.heightCm + " cm",
-    "engine: " + (job.engine || "mock"),
+    ...(is3d ? ["ความสูง: " + job.heightCm + " cm", "engine: " + (job.engine || "mock")] : []),
     "preset: " + (job.preset || "-"),
   ];
   if (job.status === "queued" || job.status === "running") {
-    const kind = mediaKind(presets.find((p) => p.id === (job.preset || panel.dataset.presetId)));
+    const kind = mediaKind(presetForJob);
     const label = kind === "3d" ? "ทำฟิกเกอร์" : "gen รูปภาพ";
     setProgress(panel, "working", `กำลัง${label}... รอมาแล้ว ${elapsedSec(panel)} วินาที`, null);
     lines.push("งานอยู่ในคิว — runner จะเริ่มอัตโนมัติ");
   } else {
     setProgress(panel, "hide");
   }
-  if (job.status === "done") lines.push("เสร็จแล้ว — ดูพรีวิว 3D แล้วกด Download STL");
+  if (job.status === "done") lines.push(is3d
+    ? "เสร็จแล้ว — ดูพรีวิว 3D แล้วกด Download STL"
+    : "เสร็จแล้ว — ดูภาพด้านล่าง");
   if (job.status === "failed") lines.push("งานล้มเหลว — ดู log แล้วกดทำใหม่ได้");
   lines.push("", (job.log || []).join("\n"));
   panel.querySelector("#status").textContent = lines.join("\n");
@@ -1762,7 +1765,6 @@ async function loadAll() {
     const unsupported = [];
     let lastGroup = null;
     for (const p of presets) {
-      if (mediaKind(p) !== "3d") continue;
       const group = groupOf(p);
       if (group !== lastGroup) {
         const label = document.createElement("div");

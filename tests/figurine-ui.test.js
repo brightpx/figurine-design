@@ -117,9 +117,14 @@ async function main() {
     "UI must render one tab per preset with its own model downloads");
   assert.ok(html.includes('id="resolutionPresets"') && js.includes('setAttribute("list", "resolutionPresets")'),
     "Resolution must offer editable preset sizes");
-  assert.ok(js.includes('mediaKind(p) !== "3d"'),
-    "PC preset tabs must be limited to 3D pipelines");
+  assert.ok(!js.includes('mediaKind(p) !== "3d"'),
+    "all preset tabs must be restored, including image/edit presets");
+  assert.ok(js.includes('const is3d = mediaKind(presetForJob)') && js.includes("is3d ?"),
+    "height/engine/STL status lines must only show on 3D tabs");
   const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, "preset-catalog.json"), "utf8"));
+  const editPreset = catalog.find((p) => p.id === "qwen-image-21-edit");
+  assert.ok(editPreset && editPreset.uploadImage && editPreset.category === "edit-images",
+    "Qwen-Image-2.1 Edit must be an image-edit preset");
   const sdxl = catalog.find((p) => p.id === "sdxl");
   assert.ok(sdxl && sdxl.variants[0].name === "Quality",
     "HD Image must default to the Quality variant on PC");
