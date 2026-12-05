@@ -419,7 +419,7 @@
     const presetId = picker ? String(picker.value || "") : "";
     const cfgEl = byId("chatCfg");
     if (cfgEl && isQwenEdit(presetId)) {
-      cfgEl.value = presetId === "qwen-image-21-edit-25" ? "2.5" : "1";
+      cfgEl.value = "1";
     }
     const el = byId("chatModelStrength");
     if (!el) return;

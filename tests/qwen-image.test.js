@@ -87,14 +87,14 @@ assert.deepEqual(server.editParams("qwen-image-21-edit", { prompt: "x", steps: 2
 assert.deepEqual(server.editParams("qwen-image-21-edit", { prompt: "already <image1>", steps: 20, cfg: 7 }),
   { prompt: "already <image1>", steps: 4, cfg: 1 });
 assert.deepEqual(server.editParams("qwen-image-21-edit-25", { prompt: "x", steps: 4, cfg: 7 }),
-  { prompt: "x <image1>", steps: 25, cfg: 2.5 });
+  { prompt: "x <image1>", steps: 25, cfg: 1 });
 // User-selectable CFG: 1 or 2.5 honored, anything else falls back to preset default.
 assert.equal(server.editParams("qwen-image-21-edit", { prompt: "x", cfg: 2.5 }).cfg, 2.5);
 assert.equal(server.editParams("qwen-image-21-edit", { prompt: "x", cfg: 1 }).cfg, 1);
 assert.equal(server.editParams("qwen-image-21-edit-25", { prompt: "x", cfg: 1 }).cfg, 1);
-assert.equal(server.editParams("qwen-image-21-edit-25", { prompt: "x", cfg: 9 }).cfg, 2.5);
+assert.equal(server.editParams("qwen-image-21-edit-25", { prompt: "x", cfg: 9 }).cfg, 1);
 const allPresetsForCfg = require("../preset-catalog.json");
-for (const [presetId, def] of [["qwen-image-21-edit", "1"], ["qwen-image-21-edit-25", "2.5"]]) {
+for (const [presetId, def] of [["qwen-image-21-edit", "1"], ["qwen-image-21-edit-25", "1"]]) {
   const preset = allPresetsForCfg.find((x) => x.id === presetId);
   const cfgSetting = preset.settings.find((s) => s.settingName === "cfg");
   assert.ok(cfgSetting && cfgSetting.type === "stringList" &&
@@ -113,7 +113,7 @@ assert.ok(!edit25.requiredModels.some((m) => /lora/i.test(m.model)), "no LoRA in
 assert.ok(!Object.values(edit25.workflow).some((n) => n.class_type === "LoraLoaderModelOnly"),
   "25-step workflow must not load the Lightning LoRA");
 assert.equal(edit25.workflow["8"].inputs.steps, 25);
-assert.equal(edit25.workflow["8"].inputs.cfg, 2.5, "base edit needs guidance above 1 or instructions are ignored");
+assert.equal(edit25.workflow["8"].inputs.cfg, 1, "base edit defaults to standard CFG 1");
 assert.deepEqual(edit25.workflow["8"].inputs.latent_image, ["5", 2]);
 assert.deepEqual(edit25.workflow["7"].inputs.model, ["1", 0], "cache must be fed by the UNET directly");
 const stepSetting = edit25.settings.find((s) => s.settingName === "steps");

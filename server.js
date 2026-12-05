@@ -628,7 +628,7 @@ function editParams(presetId, params = {}) {
     return n === 1 || n === 2.5 ? n : fallback;
   };
   if (presetId === "qwen-image-21-edit") return { ...params, prompt: withRef(params.prompt), steps: 4, cfg: pickCfg(1) };
-  if (presetId === "qwen-image-21-edit-25") return { ...params, prompt: withRef(params.prompt), steps: 25, cfg: pickCfg(2.5) };
+  if (presetId === "qwen-image-21-edit-25") return { ...params, prompt: withRef(params.prompt), steps: 25, cfg: pickCfg(1) };
   return params;
 }
 

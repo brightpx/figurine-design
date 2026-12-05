@@ -9669,7 +9669,7 @@
           "1",
           "2.5"
         ],
-        "defaultValue": "2.5",
+        "defaultValue": "1",
         "settingName": "cfg"
       },
       {
@@ -9803,7 +9803,7 @@
         "inputs": {
           "seed": 0,
           "steps": 25,
-          "cfg": 2.5,
+          "cfg": 1,
           "sampler_name": "euler",
           "scheduler": "simple",
           "denoise": 1,
