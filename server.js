@@ -78,11 +78,15 @@ const uploadGlb = multer({
 });
 
 function recordEvent(type, message, extra = {}) {
-  jobLog.appendEvent({
+  const record = {
     kind: "event",
     id: `event:${Date.now()}:${crypto.randomBytes(4).toString("hex")}`,
     type, status: "failed", message: String(message || "").slice(0, 2000), ...extra,
-  });
+  };
+  if (typeof record.message === "string" && record.message.length > 2000) {
+    record.message = record.message.slice(0, 2000);
+  }
+  jobLog.appendEvent(record);
 }
 
 const isValidLogId = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id) ||
