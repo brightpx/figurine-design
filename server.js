@@ -472,6 +472,47 @@ app.get("/api/jobs/:id/image", (req, res) => {
   return res.sendFile(p);
 });
 
+// Same name+type then name-only lookup as the requirements UI, but resolved
+// against the catalog without list()'s side effects (list() can re-import a
+// missing file from the HF cache just before we delete it).
+function presetModelIds(preset) {
+  const installed = modelCatalog.all();
+  const ids = [];
+  const skipped = [];
+  const seen = new Set();
+  for (const reqModel of preset.requiredModels || []) {
+    if (reqModel.type === "openvino-image") {
+      skipped.push({ name: reqModel.model, reason: "ไม่มีไฟล์ให้ลบ (openvino-image)" });
+      continue;
+    }
+    const m = installed.find((x) => x.name === reqModel.model && x.type === reqModel.type) ||
+      installed.find((x) => x.name === reqModel.model);
+    if (!m) {
+      skipped.push({ name: reqModel.model, reason: "ไม่พบใน catalog" });
+      continue;
+    }
+    if (!seen.has(m.id)) {
+      seen.add(m.id);
+      ids.push(m.id);
+    }
+  }
+  return { ids, skipped };
+}
+
+function sharedModelMap(ids) {
+  const result = {};
+  const presets = presetCatalog.all();
+  for (const id of ids) {
+    const m = modelCatalog.all().find((x) => x.id === id);
+    if (!m) continue;
+    const usedBy = presets
+      .filter((p) => (p.requiredModels || []).some((r) => r.model === m.name))
+      .map((p) => p.id);
+    if (usedBy.length > 1) result[id] = usedBy;
+  }
+  return result;
+}
+
 function missingModels(preset) {
   const installed = modelCatalog.list();
   const missing = [];
@@ -571,56 +612,80 @@ function diskFreeBytes() {
 }
 
 app.post("/api/models/delete", (req, res) => {
-  const id = req.body && req.body.id;
-  if (typeof id !== "string" || !id) return res.status(400).json({ error: "id is required" });
-  // Resolve only from the catalog — never from client-supplied path text.
-  // Use all() instead of get(): get() calls list(), which would re-import a
-  // missing installed file from the cache immediately before deleting it.
-  const entry = modelCatalog.all().find((m) => m.id === id);
-  if (!entry) {
-    recordEvent("model-delete", `unknown model id: ${id}`, { modelId: id });
-    return res.status(404).json({ error: "unknown model id" });
-  }
+  const body = req.body || {};
+  const catalog = modelCatalog.all();
+  let entries = [];
   const skipped = [];
+  if (typeof body.id === "string" && body.id) {
+    const entry = catalog.find((m) => m.id === body.id);
+    if (!entry) {
+      recordEvent("model-delete", `unknown model id: ${body.id}`, { modelId: body.id });
+      return res.status(404).json({ error: "unknown model id" });
+    }
+    entries = [entry];
+  } else if (typeof body.presetId === "string" && body.presetId) {
+    const preset = presetCatalog.get(body.presetId);
+    if (!preset) {
+      recordEvent("model-delete", `unknown preset: ${body.presetId}`, { presetId: body.presetId });
+      return res.status(404).json({ error: "preset not found" });
+    }
+    const resolved = presetModelIds(preset);
+    entries = resolved.ids.map((id) => catalog.find((m) => m.id === id)).filter(Boolean);
+    skipped.push(...resolved.skipped);
+  } else {
+    return res.status(400).json({ error: "id or presetId is required" });
+  }
+
   const freeBefore = diskFreeBytes();
-  if (!entry.filename) {
-    skipped.push({ id, name: entry.name, reason: "ไม่มีไฟล์ให้ลบ (openvino-image)" });
-    return res.json({ deleted: [], skipped, freedBytes: 0, freeBefore, freeAfter: diskFreeBytes() });
-  }
-  const installed = modelCatalog.installedPath(entry);
-  const cache = modelCatalog.cachePaths(entry);
-  if (!cache.blob && !cache.snapshot) {
-    skipped.push({ id, name: entry.name, reason: "ไม่พบ HF cache" });
-  }
-  const targets = [
-    { path: installed, kind: "installed" },
-    ...(cache.blob ? [{ path: cache.blob, kind: "HF blob" }] : []),
-    ...(cache.snapshot ? [{ path: cache.snapshot, kind: "HF snapshot" }] : []),
-  ];
+  const deleted = [];
   const seen = new Set();
   let freedBytes = 0;
-  for (const target of targets) {
-    let st;
-    try { st = fs.statSync(target.path); } catch { continue; }
-    // Hardlinked installed file + cache blob are one physical file.
-    const key = `${st.dev}:${st.ino}`;
-    if (st.isFile() && !seen.has(key)) {
-      seen.add(key);
-      freedBytes += st.size;
+  for (const entry of entries) {
+    if (!entry.filename) {
+      skipped.push({ id: entry.id, name: entry.name, reason: "ไม่มีไฟล์ให้ลบ (openvino-image)" });
+      continue;
     }
-    try { fs.rmSync(target.path, { force: true }); }
-    catch { skipped.push({ id, name: entry.name, reason: `ลบไม่ได้: ${target.kind}` }); }
-  }
-  downloads.forget(id);
-  const freeAfter = diskFreeBytes();
-  recordEvent("model-delete", `deleted ${entry.name}`, { modelId: id, status: "done" });
-  return res.json({
-    deleted: [{
-      id, name: entry.name, gb: entry.gb || null, path: installed,
+    // Every path comes from the catalog — never from client-supplied text.
+    const installed = modelCatalog.installedPath(entry);
+    const cache = modelCatalog.cachePaths(entry);
+    if (!cache.blob && !cache.snapshot) {
+      skipped.push({ id: entry.id, name: entry.name, reason: "ไม่พบ HF cache" });
+    }
+    const targets = [
+      { path: installed, kind: "installed" },
+      ...(cache.blob ? [{ path: cache.blob, kind: "HF blob" }] : []),
+      ...(cache.snapshot ? [{ path: cache.snapshot, kind: "HF snapshot" }] : []),
+    ];
+    for (const target of targets) {
+      let st;
+      try { st = fs.statSync(target.path); } catch { continue; }
+      // Hardlinked installed file + cache blob are one physical file.
+      const key = `${st.dev}:${st.ino}`;
+      if (st.isFile() && !seen.has(key)) {
+        seen.add(key);
+        freedBytes += st.size;
+      }
+      try { fs.rmSync(target.path, { force: true }); }
+      catch { skipped.push({ id: entry.id, name: entry.name, reason: `ลบไม่ได้: ${target.kind}` }); }
+    }
+    downloads.forget(entry.id);
+    deleted.push({
+      id: entry.id, name: entry.name, gb: entry.gb || null, path: installed,
       cachePaths: [cache.blob, cache.snapshot].filter(Boolean),
-    }],
-    skipped, freedBytes, freeBefore, freeAfter,
-  });
+    });
+    recordEvent("model-delete", `deleted ${entry.name}`, {
+      modelId: entry.id, presetId: body.presetId, status: "done",
+    });
+  }
+  const freeAfter = diskFreeBytes();
+  const result = {
+    deleted, skipped, shared: sharedModelMap(deleted.map((d) => d.id)),
+    freedBytes, freeBefore, freeAfter,
+  };
+  if (body.presetId && deleted.length) {
+    recordEvent("model-delete", `deleted preset ${body.presetId} models`, { presetId: body.presetId, status: "done" });
+  }
+  return res.json(result);
 });
 
 function startDownload(m) {
