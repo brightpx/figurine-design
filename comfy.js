@@ -319,8 +319,11 @@ function extractHistoryError(entry) {
   };
 }
 
+function comfyDataDir() {
+  return process.env.DATA_DIR || path.join(__dirname, "data");
+}
 function comfyLogSize() {
-  try { return fs.statSync(path.join(__dirname, "data", "comfy", "comfy.log")).size; }
+  try { return fs.statSync(path.join(comfyDataDir(), "comfy", "comfy.log")).size; }
   catch { return 0; }
 }
 
