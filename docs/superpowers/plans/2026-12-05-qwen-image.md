@@ -144,9 +144,9 @@ assert.equal(preset.unsupported, false);
 assert.equal(preset.requiredModels.length, 4);
 
 const comfy = require("../comfy");
-const built = comfy.buildWorkflow(preset, { prompt: "a red cat", negativePrompt: "nsfw", seed: 7, resolution: 768 });
+const built = comfy.buildWorkflow(preset, { prompt: "a red cat", seed: 7, resolution: 768 });
 assert.equal(built["5"].inputs.prompt, "a red cat");
-assert.equal(built["5"].inputs.negative_prompt, "nsfw");
+assert.equal(built["5"].inputs.negative_prompt, "");
 assert.equal(built["6"].inputs.width, 768);
 assert.equal(built["6"].inputs.height, 768);
 assert.equal(built["7"].inputs.seed, 7);

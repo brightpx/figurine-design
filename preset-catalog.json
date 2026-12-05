@@ -1024,7 +1024,8 @@
         },
         "class_type": "CLIPTextEncode",
         "_meta": {
-          "title": "negativePrompt"
+          "title": "Fixed conditioning",
+          "fixedNegative": true
         }
       }
     },
@@ -1639,7 +1640,8 @@
         },
         "class_type": "CLIPTextEncode",
         "_meta": {
-          "title": "CLIP Text Encode (Negative Prompt)"
+          "title": "Fixed conditioning",
+          "fixedNegative": true
         }
       },
       "248": {
@@ -2002,7 +2004,8 @@
         },
         "class_type": "CLIPTextEncode",
         "_meta": {
-          "title": "CLIP Text Encode (Negative Prompt)"
+          "title": "Fixed conditioning",
+          "fixedNegative": true
         }
       },
       "8": {
@@ -2463,7 +2466,8 @@
         },
         "class_type": "CLIPTextEncode",
         "_meta": {
-          "title": "negativePrompt"
+          "title": "Fixed conditioning",
+          "fixedNegative": true
         }
       },
       "8": {
@@ -5184,7 +5188,8 @@
         },
         "class_type": "CLIPTextEncode",
         "_meta": {
-          "title": "negativePrompt"
+          "title": "Fixed conditioning",
+          "fixedNegative": true
         }
       },
       "8": {
@@ -5582,7 +5587,8 @@
         },
         "class_type": "CLIPTextEncode",
         "_meta": {
-          "title": "negativePrompt"
+          "title": "Fixed conditioning",
+          "fixedNegative": true
         }
       },
       "8": {
@@ -7519,7 +7525,8 @@
         },
         "class_type": "CLIPTextEncode",
         "_meta": {
-          "title": "negativePrompt"
+          "title": "Fixed conditioning",
+          "fixedNegative": true
         }
       },
       "8": {
@@ -7842,7 +7849,8 @@
         },
         "class_type": "CLIPTextEncode",
         "_meta": {
-          "title": "negativePrompt"
+          "title": "Fixed conditioning",
+          "fixedNegative": true
         }
       },
       "8": {
@@ -8997,11 +9005,15 @@
       "4": {
         "class_type": "CLIPTextEncode",
         "inputs": {
-          "text": "low quality, worst quality, blurry, nsfw",
+          "text": "",
           "clip": [
             "1",
             1
           ]
+        },
+        "_meta": {
+          "title": "Fixed conditioning",
+          "fixedNegative": true
         }
       },
       "5": {
@@ -10013,7 +10025,8 @@
         },
         "class_type": "CLIPTextEncode",
         "_meta": {
-          "title": "negativePrompt"
+          "title": "Fixed conditioning",
+          "fixedNegative": true
         }
       },
       "8": {

@@ -117,7 +117,8 @@ function buildWorkflow(preset, opts) {
     // no longer a user-editable setting. Detect it by node title, not by text:
     // its text is now empty, so a text-based check would inject the prompt.
     if (node.class_type === "CLIPTextEncode" && node.inputs && typeof node.inputs.text === "string") {
-      const isNegative = /negative/i.test(String((node._meta && node._meta.title) || ""));
+      const isNegative = Boolean(node._meta && node._meta.fixedNegative) ||
+        /negative/i.test(String((node._meta && node._meta.title) || ""));
       if (!isNegative) {
         node.inputs.text = prompt;
         changed++;
