@@ -12,7 +12,7 @@ const crypto = require("node:crypto");
 const multer = require("multer");
 
 const jobs = require("./jobs");
-const { startRunner } = require("./runner");
+const { runJob, startRunner } = require("./runner");
 const modelCatalog = require("./model-catalog");
 const presetCatalog = require("./preset-catalog");
 const comfy = require("./comfy");
@@ -387,31 +387,15 @@ app.post("/api/generate-image", async (req, res) => {
   try {
     job = jobs.createJob({
       fullBodyPath: "generated-image", heightCm: 10, engine: "mock",
+      kind: "image",
       preset: preset.id,
-      params: imageParams(preset.id, req.body),
+      params: { ...(req.body || {}), ...imageParams(preset.id, req.body) },
     });
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
-  jobs.setStatus(job.id, "running", "image generation started");
-  jobLog.beginJobLog(job.id, { preset: preset.id, prompt: req.body && req.body.prompt, resolution: req.body && req.body.resolution, engine: "xpu" });
-  (async () => {
-    try {
-      const out = await comfy.generate(preset, { ...req.body, jobId: job.id },
-        (msg) => jobs.setStatus(job.id, "running", msg));
-      const outPath = path.join(jobs.jobDir(job.id),
-        /\.(mp4|webm|gif|mov)$/i.test(out.filename) ? "video." + out.filename.split(".").pop() : "image.png");
-      fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });
-      fs.writeFileSync(outPath, out.buffer);
-      jobs.setStatus(job.id, "done", `image saved: ${out.filename}`);
-      jobLog.endJobLog(job.id, true);
-    } catch (err) {
-      jobs.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
-      jobLog.logJob(job.id, "ERROR: " + String(err && err.message ? err.message : err));
-      jobLog.endJobLog(job.id, false);
-    }
-  })();
-  return res.status(202).json({ id: job.id, status: "running" });
+  const queued = withQueuedHint(jobs.getJob(job.id));
+  return res.status(202).json({ id: queued.id, status: "queued", queue: queued.queue });
 });
 
 // Image-to-image edit: upload a source photo, run a ComfyUI edit workflow,
@@ -459,29 +443,14 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
   let job;
   try {
     job = jobs.createJob({
-      fullBodyPath: "edited-image", heightCm: 10, engine: "mock", preset: preset.id, params,
+      fullBodyPath: "edited-image", heightCm: 10, engine: "mock", kind: "edit",
+      preset: preset.id, params: { ...params, inputImage: inputName },
     });
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
-  jobs.setStatus(job.id, "running", "image edit started");
-  jobLog.beginJobLog(job.id, { preset: preset.id, prompt: params.prompt, resolution: params.resolution, engine: "xpu" });
-  (async () => {
-    try {
-      const out = await comfy.generate(preset, { ...params, inputImage: inputName, jobId: job.id },
-        (msg) => jobs.setStatus(job.id, "running", msg));
-      const outPath = path.join(jobs.jobDir(job.id), "image.png");
-      fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });
-      fs.writeFileSync(outPath, out.buffer);
-      jobs.setStatus(job.id, "done", `image saved: ${out.filename}`);
-      jobLog.endJobLog(job.id, true);
-    } catch (err) {
-      jobs.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
-      jobLog.logJob(job.id, "ERROR: " + String(err && err.message ? err.message : err));
-      jobLog.endJobLog(job.id, false);
-    }
-  })();
-  return res.status(202).json({ id: job.id, status: "running" });
+  const queued = withQueuedHint(jobs.getJob(job.id));
+  return res.status(202).json({ id: queued.id, status: "queued", queue: queued.queue });
 });
 
 app.get("/api/jobs/:id/media", (req, res) => {
@@ -647,6 +616,36 @@ function imageParams(presetId, body = {}) {
 function editParams(presetId, params = {}) {
   if (presetId === "qwen-image-21-edit") return { ...params, steps: 4, cfg: 1 };
   return params;
+}
+
+// Runs one queued image/edit job. The dispatcher calls this only while it is
+// the single active job, so ComfyUI never receives two workflows at once.
+async function runImageJob(job, preset = presetCatalog.get(job.preset), params = job.params || {}, kind = job.kind) {
+  if (!preset || !preset.workflow) {
+    jobs.setStatus(job.id, "failed", `preset has no image workflow: ${job.preset || ""}`);
+    jobLog.endJobLog(job.id, false);
+    return jobs.getJob(job.id);
+  }
+  jobLog.beginJobLog(job.id, {
+    preset: preset.id, prompt: params.prompt, resolution: params.resolution, engine: "xpu",
+  });
+  try {
+    const out = await comfy.generate(preset, { ...params, jobId: job.id },
+      (msg) => jobs.setStatus(job.id, "running", msg));
+    const video = kind !== "edit" && /\.(mp4|webm|gif|mov)$/i.test(out.filename);
+    const outPath = path.join(jobs.jobDir(job.id),
+      video ? "video." + out.filename.split(".").pop() : "image.png");
+    fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });
+    fs.writeFileSync(outPath, out.buffer);
+    jobs.setStatus(job.id, "done", `image saved: ${out.filename}`);
+    jobLog.endJobLog(job.id, true);
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err);
+    jobs.setStatus(job.id, "failed", msg);
+    jobLog.logJob(job.id, "ERROR: " + msg);
+    jobLog.endJobLog(job.id, false);
+  }
+  return jobs.getJob(job.id);
 }
 
 function diskFreeBytes() {
@@ -927,16 +926,53 @@ app.use((err, _req, res, _next) => {
 
 const PORT = Number(process.env.PORT || 3000);
 
+// One global dispatcher for every generation kind. `busy` stays true for the
+// whole awaited run, so another tick can never start a second job.
+function startQueue({ jobs: store, intervalMs = 1000, deps = {} } = {}) {
+  const j = store || jobs;
+  const runModel3d = (deps && deps.runModel3d) || ((job) => runJob(job, { jobs: j }));
+  const runImage = (deps && deps.runImage) || ((job) => runImageJob(job));
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const job = j.nextQueued();
+      if (!job) return;
+      j.setStatus(job.id, "running", "queue started");
+      try {
+        if (job.kind === "model3d") await runModel3d(job);
+        else await runImage(job);
+      } catch (err) {
+        // The run functions own their normal done/failed status; only rescue
+        // jobs whose runner threw before recording an outcome.
+        const current = j.getJob(job.id);
+        if (current && current.status === "running") {
+          j.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
+        }
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error("queue dispatcher error:", err && err.message ? err.message : err);
+    } finally {
+      busy = false;
+    }
+  };
+  const id = setInterval(tick, intervalMs);
+  tick();
+  return () => clearInterval(id);
+}
+
 function start(port = PORT) {
   resumeDownloads();
   try { jobLog.pruneJobLogs(); } catch { /* never block startup */ }
-  const runnerId = startRunner({ jobs });
+  const stopRunner = startQueue({ jobs });
   const server = app.listen(port, "127.0.0.1", () => {
     // eslint-disable-next-line no-console
     console.log(`figurine-design listening on http://127.0.0.1:${port}`);
   });
-  server.runnerId = runnerId;
-  server.stopRunner = () => clearInterval(runnerId);
+  server.runnerId = stopRunner;
+  server.stopRunner = stopRunner;
   return server;
 }
 
@@ -944,4 +980,6 @@ if (require.main === module) {
   start();
 }
 
-module.exports = { app, start, startRunner, imageParams, editParams, normalizeImage };
+module.exports = {
+  app, start, startQueue, startRunner, imageParams, editParams, normalizeImage, runImageJob,
+};

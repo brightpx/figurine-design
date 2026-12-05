@@ -108,10 +108,9 @@ function waitChild(child) {
   return Promise.resolve(child);
 }
 
-async function runNextJob({ jobs, spawn: spawnChild = spawn } = {}) {
-  if (!jobs || typeof jobs.nextQueued !== "function") throw new Error("jobs required");
-  const job = jobs.nextQueued();
-  if (!job) return null;
+async function runJob(job, { jobs, spawn: spawnChild = spawn } = {}) {
+  if (!job) throw new Error("job required");
+  if (!jobs || typeof jobs.setStatus !== "function") throw new Error("jobs required");
 
   jobs.setStatus(job.id, "running", "runner started");
   try {
@@ -163,17 +162,17 @@ async function runNextJob({ jobs, spawn: spawnChild = spawn } = {}) {
   return jobs.getJob(job.id);
 }
 
-function startRunner({ jobs, intervalMs = 2000 } = {}) {
-  const j = jobs || require("./jobs");
-  let busy = false;
-  const tick = async () => {
-    if (busy) return;
-    busy = true;
-    try { await runNextJob({ jobs: j }); } finally { busy = false; }
-  };
-  const id = setInterval(tick, intervalMs);
-  tick();
-  return id;
+async function runNextJob({ jobs, spawn: spawnChild = spawn } = {}) {
+  if (!jobs || typeof jobs.nextQueued !== "function") throw new Error("jobs required");
+  const job = jobs.nextQueued();
+  if (!job) return null;
+  return runJob(job, { jobs, spawn: spawnChild });
 }
 
-module.exports = { commandFor, runNextJob, startRunner };
+// Legacy entry point: all generation kinds now go through server.startQueue,
+// so keep the name working but hand off to the single dispatcher.
+function startRunner({ jobs, intervalMs = 1000 } = {}) {
+  return require("./server").startQueue({ jobs, intervalMs });
+}
+
+module.exports = { commandFor, runJob, runNextJob, startRunner };
