@@ -29,6 +29,7 @@ async function main() {
   const html = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
   const scripts = [...html.matchAll(/<script(?![^>]*type="importmap")(?![^>]*type="module")[^>]*>([\s\S]*?)<\/script>/g)];
   for (const s of scripts) new Function(s[1]);
+  const js = scripts.map((s) => s[1]).join("\n");
 
   // Step 1 (plan): form fields present.
   assert.ok(html.includes("fullBody"), "html must contain fullBody input");
@@ -114,7 +115,14 @@ async function main() {
     html.includes("/api/presets"), "UI must render model-specific settings from preset catalog");
   assert.ok(html.includes('id="presetTabs"') && html.includes("requiredModels"),
     "UI must render one tab per preset with its own model downloads");
+  assert.ok(html.includes('id="resolutionPresets"') && js.includes('setAttribute("list", "resolutionPresets")'),
+    "Resolution must offer editable preset sizes");
+  assert.ok(js.includes('mediaKind(p) !== "3d"'),
+    "PC preset tabs must be limited to 3D pipelines");
   const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, "preset-catalog.json"), "utf8"));
+  const sdxl = catalog.find((p) => p.id === "sdxl");
+  assert.ok(sdxl && sdxl.variants[0].name === "Quality",
+    "HD Image must default to the Quality variant on PC");
   const acer = catalog.find((p) => p.name === "Acer VisionArt");
   assert.ok(acer && acer.unsupported === true && /AICO/.test(acer.unsupportedReason),
     "unsupported Acer-only preset must be flagged with a clear reason");

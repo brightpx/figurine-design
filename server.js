@@ -364,7 +364,7 @@ app.post("/api/generate-image", async (req, res) => {
     job = jobs.createJob({
       fullBodyPath: "generated-image", heightCm: 10, engine: "mock",
       preset: preset.id,
-      params: { prompt: req.body.prompt || "", negativePrompt: req.body.negativePrompt || "nsfw",
+      params: { prompt: req.body.prompt || "",
                 steps: req.body.steps || 20, cfg: req.body.cfg || 7 },
     });
   } catch (err) {

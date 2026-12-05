@@ -6,7 +6,10 @@ const html = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
 const scripts = [...html.matchAll(/<script(?![^>]*type="importmap")(?![^>]*type="module")[^>]*>([\s\S]*?)<\/script>/g)];
 for (const s of scripts) new Function(s[1]);
 const js = scripts.map((s) => s[1]).join("\n");
-assert.ok(html.includes('id="logPanel"') && js.includes('dataset.logTab = "true"'));
+assert.ok(html.includes('id="logPanel"') && html.includes('id="headerLogBtn"') &&
+  js.includes('syncHeaderView("log")'),
+  "Log must be opened from a header button in a full-page view");
+assert.ok(html.includes('id="viewBackBtn"'), "full-page views need a back button");
 assert.ok(js.includes("/api/logs") && js.includes("textContent"),
   "log rows must be rendered with textContent, never innerHTML");
 assert.ok(js.includes("row.message") && js.includes("row.type"),

@@ -108,21 +108,23 @@ async function api(pathname, { method = "GET", body } = {}) {
 function buildWorkflow(preset, opts) {
   const wf = JSON.parse(JSON.stringify(preset.workflow || {}));
   const prompt = String(opts.prompt || "");
-  const negative = String(opts.negativePrompt ?? "nsfw");
   let changed = 0;
   for (const node of Object.values(wf)) {
     if (node.class_type === "LoadImage" && node.inputs && opts.inputImage) {
       node.inputs.image = String(opts.inputImage);
     }
+    // Negative conditioning stays exactly as authored in the workflow — it is
+    // no longer a user-editable setting.
     if (node.class_type === "CLIPTextEncode" && node.inputs && typeof node.inputs.text === "string") {
       const isNegative = /nsfw|worst quality|low quality|blurry/i.test(node.inputs.text);
-      node.inputs.text = isNegative ? negative : prompt;
-      changed++;
+      if (!isNegative) {
+        node.inputs.text = prompt;
+        changed++;
+      }
     }
     // Qwen-Image-2.1 uses its own conditioning node, not CLIPTextEncode.
     if (node.class_type === "TextEncodeQwenImage21" && node.inputs) {
       if (typeof node.inputs.prompt === "string") node.inputs.prompt = prompt;
-      if (typeof node.inputs.negative_prompt === "string") node.inputs.negative_prompt = negative;
       changed++;
     }
     // Keep the workflow's own UNETLoader dtype ("default"). This ComfyUI

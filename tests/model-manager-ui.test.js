@@ -8,10 +8,13 @@ const scripts = [...html.matchAll(/<script(?![^>]*type="importmap")(?![^>]*type=
 for (const s of scripts) new Function(s[1]);
 const js = scripts.map((s) => s[1]).join("\n");
 
-assert.ok(html.includes('id="modelsPanel"') && js.includes('dataset.modelsTab = "true"'),
-  "Models must be its own tab like Log");
+assert.ok(html.includes('id="modelsPanel"') && html.includes('id="headerModelsBtn"') &&
+  js.includes('syncHeaderView("models")'),
+  "Models must be opened from a header button in a full-page view");
 assert.ok(js.includes("function activateModels()") && js.includes("function loadModelsPanel()"),
   "Models tab needs an activator and a loader");
+assert.ok(js.includes("for (const m of models)") && html.includes('id="modelsTable"'),
+  "Models page must show every catalog entry by default");
 assert.ok(html.includes('id="deleteModelsModal"') && html.includes('id="deleteModelsSummary"'),
   "deletes need a confirmation popup with a summary");
 assert.ok(js.includes("/api/models/delete") && js.includes("freedBytes"),

@@ -19,6 +19,15 @@
   .brand .accent { color: var(--accent); }
   .brand .studio { color: var(--muted); font-size: 0.9rem; margin-left: 0.4rem; }
   .brand .from { color: var(--muted); font-size: 0.75rem; margin-left: 0.8rem; }
+  .header-actions { display: flex; align-items: center; gap: 0.4rem; }
+  .header-actions button { margin: 0; padding: 0.35rem 0.9rem; font-size: 0.85rem; border-radius: 8px; border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+  .header-actions button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .header-actions #viewBackBtn { display: none; }
+  body[data-view] .header-actions #viewBackBtn { display: inline-block; }
+  body[data-view] .wrap { max-width: none; margin: 0; padding: 0; }
+  body[data-view] .wrap h1, body[data-view] #presetTabs, body[data-view] #tabPanels, body[data-view] .footer { display: none; }
+  body[data-view="log"] #logPanel, body[data-view="models"] #modelsPanel { margin: 0; border: 0; border-radius: 0; min-height: calc(100vh - 86px); }
+  body[data-view="log"] #logPanel .log-table-wrap, body[data-view="models"] #modelsPanel .log-table-wrap { max-height: calc(100vh - 240px); }
   .wrap { max-width: 900px; margin: 2.5rem auto; padding: 0 1.5rem; }
   h1 { text-align: center; font-size: 1.9rem; margin-bottom: 0.4rem; }
   .note { color: var(--muted); font-size: 0.9rem; }
@@ -67,8 +76,16 @@
   .log-table tbody tr:hover { background: #f7f9fb; }
   .log-detail { margin-top: 0.8rem; max-height: 24rem; overflow: auto; background: #1e293b; color: #e2e8f0; padding: 0.8rem; border-radius: 8px; font-size: 0.78rem; white-space: pre-wrap; word-break: break-word; }
   .log-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
-  .models-path { color: var(--muted); font-size: 0.74rem; word-break: break-all; max-width: 24rem; }
+  .models-path { color: var(--muted); font-size: 0.74rem; overflow-wrap: anywhere; }
   .models-row td { cursor: default; }
+  #modelsTable { table-layout: fixed; }
+  #modelsTable th:nth-child(1) { width: 32%; }
+  #modelsTable th:nth-child(2) { width: 6%; }
+  #modelsTable th:nth-child(3) { width: 12%; }
+  #modelsTable th:nth-child(4) { width: 32%; }
+  #modelsTable th:nth-child(5) { width: 13%; }
+  #modelsTable th:nth-child(6) { width: 5%; }
+  #logTable { table-layout: fixed; }
   .footer { display: flex; justify-content: space-between; padding: 1.2rem 1.5rem; color: var(--muted); font-size: 0.78rem; border-top: 1px solid var(--line); }
   .footer a { color: var(--muted); }
   .viewer-controls { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; }
@@ -82,6 +99,11 @@
 <body>
 <div class="topbar">
   <div class="brand"><span class="accent">AI</span> <b>PLAYGROUND</b> <span class="studio">studio</span><span class="from">from Intel® — ฟิกเกอร์ 3D</span></div>
+  <div class="header-actions">
+    <button type="button" id="viewBackBtn">← กลับ</button>
+    <button type="button" id="headerLogBtn">Log</button>
+    <button type="button" id="headerModelsBtn">Models</button>
+  </div>
   <div class="metrics">
     <div class="metric"><span>GPU <b id="gpuVal">--</b></span><canvas id="gpuGraph" width="104" height="26"></canvas></div>
     <div class="metric"><span>CPU <b id="cpuVal">--</b></span><canvas id="cpuGraph" width="104" height="26"></canvas></div>
@@ -90,6 +112,12 @@
     <span>⚙ &nbsp; ?</span>
   </div>
 </div>
+<datalist id="resolutionPresets">
+  <option value="512x512">512 × 512</option>
+  <option value="768x768">768 × 768</option>
+  <option value="1024x1024">1024 × 1024</option>
+  <option value="1536x1536">1536 × 1536</option>
+</datalist>
 <div class="wrap">
 <h1>Let's Generate</h1>
 <div id="presetTabs" class="preset-tabs"></div>
@@ -478,6 +506,7 @@ const glbTpl = document.getElementById("glbPanelTemplate");
 let presets = [];
 let models = [];
 let activeId = null;
+let lastPresetId = "3d-image-to-model";
 let modelDeleteTargets = null;
 const panels = new Map();
 
@@ -553,7 +582,6 @@ const SETTING_HELP = {
   "Height": "ความสูงภาพเป็นพิกเซล",
   "Resolution": "ขนาดภาพ เช่น 1024x1024",
   "Batch Size": "จำนวนภาพที่สร้างต่อครั้ง",
-  "Negative Prompt": "สิ่งที่ไม่ต้องการให้ปรากฏในภาพ เช่น blurry, nsfw",
   "Safety Check": "เปิดกรองเนื้อหาที่ไม่เหมาะสม",
   "Show Preview": "แสดงภาพตัวอย่างระหว่างสร้าง",
   "Number of Chunks": "จำนวนส่วนที่แบ่งประมวลผล VAE — มากขึ้นใช้ VRAM น้อยลงแต่ช้าขึ้น",
@@ -577,7 +605,6 @@ function settingKey(label) {
     "Inference Steps": "steps",
     "Seed": "seed",
     "Prompt": "prompt",
-    "Negative Prompt": "negativePrompt",
     "Resolution": "resolution",
     "Width": "width",
     "Height": "height",
@@ -706,7 +733,7 @@ function renderSettings(panel, preset) {
         reset.addEventListener("click", () => { input.value = String(s.defaultValue); });
         row.append(dice, reset);
       }
-    } else if (s.label === "Prompt" || s.label === "Negative Prompt") {
+    } else if (s.label === "Prompt") {
       input = document.createElement("textarea");
       input.value = s.defaultValue || "";
       input.rows = 3;
@@ -741,6 +768,7 @@ function renderSettings(panel, preset) {
       input.type = "text";
       input.value = s.defaultValue || "";
       input.dataset.settingLabel = s.label;
+      if (s.label === "Resolution") input.setAttribute("list", "resolutionPresets");
       input.style.flex = "1";
       row.append(input);
     }
@@ -1287,6 +1315,15 @@ async function openLog(id) {
   }
 }
 
+function bindHeaderViews() {
+  const logBtn = document.getElementById("headerLogBtn");
+  const modelsBtn = document.getElementById("headerModelsBtn");
+  const back = document.getElementById("viewBackBtn");
+  if (logBtn) logBtn.addEventListener("click", activateLog);
+  if (modelsBtn) modelsBtn.addEventListener("click", activateModels);
+  if (back) back.addEventListener("click", viewBack);
+}
+
 function bindLogPanel() {
   const btn = document.getElementById("logBtn");
   const panel = document.getElementById("logPanel");
@@ -1450,9 +1487,22 @@ function bindPanel(panel, preset) {
   panel.querySelector("#retryBtn").addEventListener("click", () => resetPanel(panel));
 }
 
+function syncHeaderView(view) {
+  if (view) document.body.dataset.view = view;
+  else delete document.body.dataset.view;
+  const logBtn = document.getElementById("headerLogBtn");
+  const modelsBtn = document.getElementById("headerModelsBtn");
+  if (logBtn) logBtn.classList.toggle("active", view === "log");
+  if (modelsBtn) modelsBtn.classList.toggle("active", view === "models");
+}
+
+function viewBack() {
+  activatePreset(lastPresetId);
+}
+
 function activateLog() {
   activeId = "log";
-  for (const btn of tabsEl.querySelectorAll("button")) btn.classList.toggle("active", btn.dataset.logTab === "true");
+  syncHeaderView("log");
   for (const panel of panels.values()) panel.hidden = true;
   viewerWrap.hidden = true;
   const logPanel = document.getElementById("logPanel");
@@ -1466,7 +1516,7 @@ function activateLog() {
 
 function activateModels() {
   activeId = "models";
-  for (const btn of tabsEl.querySelectorAll("button")) btn.classList.toggle("active", btn.dataset.modelsTab === "true");
+  syncHeaderView("models");
   for (const panel of panels.values()) panel.hidden = true;
   viewerWrap.hidden = true;
   const logPanel = document.getElementById("logPanel");
@@ -1659,6 +1709,8 @@ function activatePreset(id) {
   const preset = presets.find((p) => p.id === id);
   if (!preset) return;
   activeId = id;
+  lastPresetId = id;
+  syncHeaderView(null);
   const logPanel = document.getElementById("logPanel");
   const modelsPanel = document.getElementById("modelsPanel");
   if (logPanel) logPanel.hidden = true;
@@ -1693,6 +1745,7 @@ async function loadAll() {
     const unsupported = [];
     let lastGroup = null;
     for (const p of presets) {
+      if (mediaKind(p) !== "3d") continue;
       const group = groupOf(p);
       if (group !== lastGroup) {
         const label = document.createElement("div");
@@ -1729,25 +1782,13 @@ async function loadAll() {
         " (AICO service ไม่มีในเครื่องนี้)";
       tabsEl.append(note);
     }
-    const logTab = document.createElement("button");
-    logTab.type = "button";
-    logTab.dataset.logTab = "true";
-    logTab.textContent = "Log";
-    logTab.addEventListener("click", activateLog);
-    tabsEl.append(logTab);
-    const modelsTab = document.createElement("button");
-    modelsTab.type = "button";
-    modelsTab.dataset.modelsTab = "true";
-    modelsTab.textContent = "Models";
-    modelsTab.addEventListener("click", activateModels);
-    tabsEl.append(modelsTab);
-
     activatePreset("3d-image-to-model");
   } catch (err) {
     tabsEl.textContent = "โหลด preset ไม่สำเร็จ: " + err.message;
   }
 }
 
+bindHeaderViews();
 bindLogPanel();
 bindModelsPanel();
 loadAll();

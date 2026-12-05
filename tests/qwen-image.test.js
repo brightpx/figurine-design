@@ -18,10 +18,10 @@ assert.ok(preset.requiredModels.some((m) => /w4a8/.test(m.model)));
 
 const comfy = require("../comfy");
 const built = comfy.buildWorkflow(preset, {
-  prompt: "a red cat", negativePrompt: "nsfw", seed: 7, resolution: 768,
+  prompt: "a red cat", seed: 7, resolution: 768,
 });
 assert.equal(built["5"].inputs.prompt, "a red cat");
-assert.equal(built["5"].inputs.negative_prompt, "nsfw");
+assert.equal(built["5"].inputs.negative_prompt, "", "negative prompt is no longer user-editable");
 assert.equal(built["6"].inputs.width, 768);
 assert.equal(built["6"].inputs.height, 768);
 assert.equal(built["7"].inputs.seed, 7);

@@ -578,7 +578,6 @@
       form.append("params", JSON.stringify({
         prompt: context.prompt,
         resolution: context.resolution,
-        negativePrompt: "nsfw",
       }));
       options = { method: "POST", body: form };
     } else {
@@ -591,9 +590,9 @@
           prompt: context.prompt,
           inputImage: context.inputImage,
           resolution: context.resolution,
-          negativePrompt: "nsfw",
           safetyCheck: 0,
           engine: "xpu",
+          ...(message.presetId === "sdxl" ? { steps: 20 } : {}),
         }),
       };
     }
@@ -1056,14 +1055,14 @@
 
     const picker = byId("chatModelPicker");
     const resolution = byId("chatResolution");
-    const requested = Number(resolution ? resolution.value : 768);
+    const requested = Number(resolution ? resolution.value : 1024);
     const msg = {
       id: newId(),
       role: "user",
       type: file ? "image" : "text",
       text,
       presetId: picker ? String(picker.value || "") : "",
-      resolution: Number.isFinite(requested) ? requested : 768,
+      resolution: Number.isFinite(requested) ? requested : 1024,
       createdAt: Date.now(),
     };
     if (file) msg.fileName = file.name;

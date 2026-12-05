@@ -49,7 +49,7 @@ assert.ok(/chatControls[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(
   "mobile model controls must share one compact row");
 assert.ok(/chatModelStrength[\s\S]*text-overflow:\s*ellipsis/.test(mobileCss),
   "mobile model description must truncate instead of wrapping");
-assert.ok(html.includes('<option value="512" selected>'), "resolution must start at 512");
+assert.ok(html.includes('<option value="1024" selected>'), "resolution must start at 1024 (SDXL native)");
 const baseCss = css.slice(0, css.indexOf("@media"));
 assert.ok(/html,\s*body[\s\S]*max-width:\s*100vw[\s\S]*overflow-x:\s*hidden/.test(baseCss),
   "page must never scroll horizontally");
@@ -336,6 +336,31 @@ async function main() {
   assert.equal(retryBody.prompt, "prompt A",
     "retry must use the original prompt, not the conversation tail");
   assert.equal(retryBody.resolution, 768, "retry must keep the original resolution");
+
+  // HD Image must default to Quality (20 steps) in chat as well.
+  const hdPresets = [
+    { id: "sdxl", name: "HD Image", category: "create-images", mediaType: "image", unsupported: false },
+  ];
+  const hdText = chatSandbox({
+    presets: hdPresets,
+    history: [
+      { id: "h1", role: "user", type: "text", text: "a sunset", presetId: "sdxl", resolution: 768 },
+      { id: "hf", role: "assistant", type: "image", status: "failed", sourceMessageId: "h1", error: "boom" },
+    ],
+    fetchImpl: (url) => {
+      if (url === "/api/presets") return okJson({ presets: hdPresets });
+      if (url.includes("/requirements")) return okJson({ missing: [] });
+      if (url === "/api/generate-image") return okJson({ id: "hd-job", status: "done" });
+      throw new Error("unexpected fetch " + url);
+    },
+  });
+  await flush(); await flush(); await flush();
+  retryButton(hdText.els).listeners.click();
+  await flush(); await flush(); await flush(); await flush();
+  const hdGen = hdText.calls.find((c) => c.url === "/api/generate-image");
+  assert.ok(hdGen, "HD Image retry must submit generation");
+  assert.equal(JSON.parse(hdGen.options.body).steps, 20,
+    "HD Image must default to Quality (20 steps) in chat");
 
   // 2. Edit retry must use the ORIGINAL source image, not the newest attachment.
   const editPresets = [

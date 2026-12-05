@@ -4786,14 +4786,6 @@
         "settingName": "batchSize"
       },
       {
-        "type": "string",
-        "label": "Negative Prompt",
-        "displayed": true,
-        "modifiable": true,
-        "defaultValue": "nsfw",
-        "settingName": "negativePrompt"
-      },
-      {
         "type": "boolean",
         "label": "Show Preview",
         "displayed": true,
@@ -5392,14 +5384,6 @@
         "settingName": "batchSize"
       },
       {
-        "type": "string",
-        "label": "Neg. Prompt",
-        "displayed": true,
-        "modifiable": true,
-        "defaultValue": "nsfw",
-        "settingName": "negativePrompt"
-      },
-      {
         "type": "boolean",
         "label": "Show Preview",
         "displayed": true,
@@ -5728,14 +5712,6 @@
         "modifiable": true,
         "defaultValue": 1,
         "settingName": "batchSize"
-      },
-      {
-        "type": "string",
-        "label": "Negative Prompt",
-        "displayed": true,
-        "modifiable": true,
-        "defaultValue": "nsfw",
-        "settingName": "negativePrompt"
       },
       {
         "type": "boolean",
@@ -7349,14 +7325,6 @@
         "settingName": "batchSize"
       },
       {
-        "type": "string",
-        "label": "Negative Prompt",
-        "displayed": false,
-        "modifiable": true,
-        "defaultValue": "nsfw",
-        "settingName": "negativePrompt"
-      },
-      {
         "type": "boolean",
         "label": "Safety Check",
         "displayed": true,
@@ -7664,14 +7632,6 @@
         "settingName": "batchSize"
       },
       {
-        "type": "string",
-        "label": "Negative Prompt",
-        "displayed": true,
-        "modifiable": true,
-        "defaultValue": "nsfw",
-        "settingName": "negativePrompt"
-      },
-      {
         "type": "boolean",
         "label": "Show Preview",
         "displayed": true,
@@ -7694,6 +7654,10 @@
     ],
     "variants": [
       {
+        "name": "Quality",
+        "settings": []
+      },
+      {
         "name": "Fast",
         "settings": [
           {
@@ -7705,10 +7669,6 @@
             "settingName": "inferenceSteps"
           }
         ]
-      },
-      {
-        "name": "Quality",
-        "settings": []
       },
       {
         "name": "OpenVINO Quality",
@@ -7874,7 +7834,7 @@
       },
       "7": {
         "inputs": {
-          "text": "nsfw",
+          "text": "low quality, worst quality, blurry, bad anatomy, bad hands, missing fingers, extra fingers, deformed, disfigured, mutated, ugly, nsfw",
           "clip": [
             "4",
             1
@@ -9682,14 +9642,6 @@
         "modifiable": true,
         "defaultValue": 1,
         "settingName": "batchSize"
-      },
-      {
-        "type": "string",
-        "label": "Negative Prompt",
-        "displayed": true,
-        "modifiable": true,
-        "defaultValue": "nsfw",
-        "settingName": "negativePrompt"
       },
       {
         "type": "boolean",
