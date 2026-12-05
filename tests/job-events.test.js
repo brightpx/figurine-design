@@ -15,10 +15,9 @@ async function main() {
   const res = await fetch(base + "/api/logs");
   assert.equal(res.status, 200, "/api/logs must exist");
   const logs = await res.json();
-  assert.ok(logs.some((x) => x.kind === "event" && /unknown preset|not-real/.test(x.message)),
+  assert.ok(logs.events.some((x) => x.kind === "event" && /unknown preset|not-real/.test(x.message)),
     "rejected requests must become log events even without a job");
   await new Promise((r) => listener.close(r));
-  listener.stopRunner();
   console.log("figurine-job-events tests PASS");
 }
 main().catch((e) => { console.error(e); process.exit(1); });

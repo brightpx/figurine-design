@@ -353,10 +353,14 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "source image required" });
   const missing = missingModels(preset).missing;
   if (missing.length) {
+    recordEvent("generate-edit", `missing models: ${missing.map((m) => m.name).join(", ")}`, { presetId: id });
     cleanup(staged);
     return res.status(409).json({ error: "missing models", missing });
   }
-  if (!(await comfy.ensure())) { cleanup(staged); return res.status(503).json({ error: "ComfyUI ไม่สามารถสตาร์ทได้" }); }
+  if (!(await comfy.ensure())) {
+    recordEvent("generate-edit", "ComfyUI backend could not start", { presetId: id });
+    cleanup(staged); return res.status(503).json({ error: "ComfyUI ไม่สามารถสตาร์ทได้" });
+  }
   const inputDir = path.join(DATA_DIR, "comfy", "input");
   fs.mkdirSync(inputDir, { recursive: true });
   const ext = path.extname(req.file.originalname || ".png").toLowerCase() || ".png";
@@ -448,6 +452,10 @@ app.get("/api/presets/:id", (req, res) => {
   return res.json(p);
 });
 
+app.get("/api/logs", (_req, res) => {
+  return res.json({ jobs: [], events: jobLog.readEvents(), pruned: 0 });
+});
+
 app.get("/api/models", (_req, res) => {
   return res.json({ models: modelCatalog.list(), root: modelCatalog.PLAYGROUND_MODELS });
 });
@@ -484,6 +492,7 @@ function startDownload(m) {
     activeDownloads.delete(m.id);
     downloads.log(m.id, String(e));
     downloads.done(m.id, false);
+    recordEvent("model-download", `download error: ${String(e && e.message ? e.message : e)}`, { modelId: m.id });
   });
   child.on("close", (code) => {
     activeDownloads.delete(m.id);
@@ -495,8 +504,10 @@ function startDownload(m) {
     if (code === 0 && fs.existsSync(m.localPath)) {
       downloads.progress(m.id, 100);
       downloads.done(m.id, true);
+      recordEvent("model-download", `downloaded ${m.name}`, { modelId: m.id, status: "done" });
     } else {
       downloads.done(m.id, false);
+      recordEvent("model-download", `download failed: ${m.name} (exit ${code})`, { modelId: m.id });
     }
   });
   return child;
@@ -513,7 +524,10 @@ function resumeDownloads() {
 app.post("/api/models/download", (req, res) => {
   const id = req.body && req.body.id;
   const m = id ? modelCatalog.get(id) : undefined;
-  if (!m) return res.status(404).json({ error: "unknown model id" });
+  if (!m) {
+    recordEvent("model-download", `unknown model id: ${id || ""}`, { modelId: id });
+    return res.status(404).json({ error: "unknown model id" });
+  }
   if (m.installed) return res.status(200).json({ id: m.id, status: "done", alreadyInstalled: true });
   const existing = downloads.get(m.id);
   if (activeDownloads.has(m.id) || (existing && existing.status === "running")) {
