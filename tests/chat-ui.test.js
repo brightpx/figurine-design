@@ -47,6 +47,10 @@ assert.ok(/max-width:\s*767px/.test(css));
 const mobileCss = css.slice(css.indexOf("@media (max-width: 767px)"));
 assert.ok(/chatControls[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(mobileCss),
   "mobile model controls must share one compact row");
+assert.ok(/chatControls[^}]*grid-template-columns:[^;]*4\.2rem[^;]*4\.2rem[^;]*40px/.test(mobileCss),
+  "mobile header must fit model + resolution + vividness + clear without wrapping");
+assert.ok(/input\[type="range"\][^}]*width:\s*100%/.test(mobileCss),
+  "mobile vividness slider must shrink with the header");
 assert.ok(/chatModelStrength[\s\S]*text-overflow:\s*ellipsis/.test(mobileCss),
   "mobile model description must truncate instead of wrapping");
 assert.ok(html.includes('<option value="1024" selected>'), "resolution must start at 1024 (SDXL native)");
