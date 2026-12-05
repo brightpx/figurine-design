@@ -42,7 +42,16 @@ function isValidId(id) {
 const QUEUED_HINT = "ยังอยู่ในคิว — runner จะเริ่มทำอัตโนมัติในไม่กี่วินาที";
 
 function withQueuedHint(job) {
-  if (job && job.status === "queued") job.hint = QUEUED_HINT;
+  if (!job) return job;
+  const stats = jobs.queueStats();
+  const position = stats.positionById[job.id] ?? null;
+  job.queue = {
+    position,
+    remaining: position === null ? 0 : stats.queued - position,
+    queued: stats.queued,
+    running: stats.running,
+  };
+  if (job.status === "queued") job.hint = QUEUED_HINT;
   return job;
 }
 
@@ -856,6 +865,16 @@ app.post("/api/comfy/stop", async (_req, res) => {
   } catch (err) {
     return res.status(500).json({ error: String(err && err.message ? err.message : err) });
   }
+});
+
+// คิวปัจจุบัน: ids ของงาน queued เรียงตาม position (createdAt เก่าสุดก่อน)
+// ต้องประกาศก่อน /api/jobs/:id ไม่งั้น "queue" จะถูกตีเป็น job id
+app.get("/api/jobs/queue", (_req, res) => {
+  const stats = jobs.queueStats();
+  const ids = Object.entries(stats.positionById)
+    .sort((a, b) => a[1] - b[1])
+    .map(([id]) => id);
+  return res.json({ queued: stats.queued, running: stats.running, ids });
 });
 
 app.get("/api/jobs/:id", (req, res) => {

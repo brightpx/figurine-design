@@ -101,7 +101,7 @@ function applyTimeout(job) {
   return job;
 }
 
-function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, consentOnline = false, engine = "mock", numChunks = 8000, octree = 256, steps = 20, cfg = 8, voxelAlgo = "surface net", preset = null, params = {} } = {}) {
+function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, consentOnline = false, engine = "mock", kind = "model3d", numChunks = 8000, octree = 256, steps = 20, cfg = 8, voxelAlgo = "surface net", preset = null, params = {} } = {}) {
   if (!fullBodyPath || typeof fullBodyPath !== "string") {
     throw new Error("fullBodyPath is required");
   }
@@ -127,6 +127,7 @@ function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, con
     heightCm: height,
     consentOnline: consentOnline === true,
     engine: normalizedEngine,
+    kind: ["model3d", "image", "edit"].includes(kind) ? kind : "model3d",
     numChunks: Number(numChunks) || 8000,
     octree: Number(octree) || 256,
     steps: Number(steps) || 20,
@@ -150,6 +151,7 @@ function getJob(id) {
   if (!job) return undefined;
   job = applyTimeout(job);
   if (!job.engine) job.engine = "mock"; // งานเก่าก่อน Task 3 ไม่มีฟิลด์ engine
+  if (!job.kind) job.kind = "model3d"; // งานเก่าก่อน job-queue ไม่มีฟิลด์ kind
   return { ...job, extraPaths: [...(job.extraPaths || [])], log: [...(job.log || [])] };
 }
 
@@ -167,7 +169,7 @@ function listJobs() {
     const job = getJob(id);
     if (job) out.push(job);
   }
-  out.sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+  out.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
   return out;
 }
 
@@ -197,6 +199,23 @@ function setStatus(id, status, note) {
 // งาน queued เก่าสุด สำหรับ worker แบบ serial ทีละงาน
 function nextQueued() {
   return listJobs().find((j) => j.status === "queued");
+}
+
+// สถิติคิวจาก job.json ที่ persist ไว้: position เป็น 1-based เรียงตาม createdAt
+function queueStats() {
+  const all = listJobs();
+  const queuedJobs = all
+    .filter((j) => j.status === "queued")
+    .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  const positionById = {};
+  queuedJobs.forEach((job, i) => {
+    positionById[job.id] = i + 1;
+  });
+  return {
+    queued: queuedJobs.length,
+    running: all.filter((j) => j.status === "running").length,
+    positionById,
+  };
 }
 
 // อัปเดต path ไฟล์หลังย้ายอัปโหลดจาก staging เข้า data/<jobId>/
@@ -229,6 +248,7 @@ module.exports = {
   listJobs,
   setStatus,
   nextQueued,
+  queueStats,
   setFiles,
   removeJob,
   jobDir,
