@@ -43,6 +43,14 @@ assert.ok(/batching\s*=\s*true/.test(restore) && /render\(messages\)/.test(resto
   "restore must batch state updates into one final render to avoid flicker");
 assert.ok(js.includes("/api/comfy/stop"),
   "retry must clear a stuck ComfyUI prompt and free XPU memory before resending");
+assert.ok(js.includes("pollFailures") && js.includes("เชื่อมต่อใหม่"),
+  "transient poll errors must retry with backoff instead of failing immediately");
+assert.ok(/hasActiveJob\(\)[\s\S]*postGeneration/.test(js),
+  "generation must not start while another job is active");
+assert.ok(/consecutiveErrors|pollFailures|transientPoll/.test(js),
+  "a single transient poll error must not mark a running job as failed");
+assert.ok(/hasActiveJob\(\)[\s\S]*chatModelDownload/.test(js) || /chatModelDownload[\s\S]*disabled = active/.test(js),
+  "generation must not start while another job is active");
 assert.ok(js.includes("data-message-id") && js.includes("function patchMessage"),
   "polling must patch the changed bubble in place instead of re-rendering the whole chat");
 assert.ok(/host\.children[\s\S]*length/.test(js) && !/Array\.isArray\(host\.children\)/.test(js),

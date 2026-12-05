@@ -19,6 +19,7 @@
   let pendingFile = null;
   let onSend = null;
   const activeJobs = new Map();
+  const pollFailures = new Map();
   const activeDownloads = new Map();
   const sourceFiles = new Map();
   const presetsById = new Map();
@@ -44,6 +45,7 @@
     if (send) send.disabled = active;
     if (doc && typeof doc.querySelectorAll === "function") {
       for (const button of doc.querySelectorAll(".chatRetry")) button.disabled = active || !presetsSettled;
+      for (const button of doc.querySelectorAll(".chatModelDownload")) button.disabled = active;
     }
   }
 
@@ -472,11 +474,23 @@
           scheduleJobPoll(messageId, jobId);
         }
       } catch (error) {
-        updateMessage(messageId, {
-          status: "failed",
-          error: error.status === 404 ? "ไม่พบงานนี้บนเซิร์ฟเวอร์ สามารถลองสร้างใหม่ได้" : errorText(error),
-        });
-        activeJobs.delete(jobId);
+        const transient = error.status !== 404;
+        const failures = transient ? (pollFailures.get(jobId) || 0) + 1 : 999;
+        if (transient) pollFailures.set(jobId, failures);
+        if (error.status === 404 || failures >= 2) {
+          pollFailures.delete(jobId);
+          updateMessage(messageId, {
+            status: "failed",
+            error: error.status === 404 ? "ไม่พบงานนี้บนเซิร์ฟเวอร์ สามารถลองสร้างใหม่ได้" : errorText(error),
+          });
+          activeJobs.delete(jobId);
+        } else {
+          updateMessage(messageId, {
+            error: "เชื่อมต่อใหม่ (" + failures + "/2): " + errorText(error),
+          });
+          const timer = setTimeout(() => scheduleJobPoll(messageId, jobId), 5000);
+          activeJobs.set(jobId, timer);
+        }
       }
     }, 3000);
     activeJobs.set(jobId, timer);
@@ -535,6 +549,10 @@
   }
 
   async function postGeneration(message, assistant, file, context) {
+    if (hasActiveJob()) {
+      showNotice("งานกำลังสร้างอยู่ — รอเสร็จก่อนส่งงานใหม่");
+      return;
+    }
     const preset = localPreset(message.presetId);
     const type = outputType(message.presetId);
     const edit = !!(preset && preset.category === "edit-images");
