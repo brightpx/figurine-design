@@ -12,14 +12,15 @@ The user wants to debug failures on the PC. Today `job.json` keeps only short st
 - Add a **Log** tab to the PC UI (`public/index.html`) listing all jobs regardless of status, with status/时间/preset/engine/duration/prompt summary and a short error cause.
 - Clicking a row expands the full `log.txt` plus the matching lines from `data/comfy/comfy.log` (filtered by that job's prompt_id), with copy/download buttons.
 - Filter by All / Done / Failed / Running and search by preset/prompt/error.
-- Retain logs for **30 days**; prune older jobs/logs on server start and when the log page is opened.
+- Retain logs for **30 days**; on server start and on `/api/logs` GET, delete only `log.txt` files older than 30 days. Never delete `job.json`, images, STLs, or `model-downloads/*.json`.
 
 ## Non-goals
 
 - No paid logging service, no cloud upload, no new npm dependency.
 - No change to the mobile chat UI or its workflow.
 - Do not rewrite ComfyUI's own log format; only read and filter it.
-- Do not delete raw `job.json` or generated images when pruning logs.
+- Do not delete raw `job.json`, generated images, STLs, or model-download state when pruning logs.
+- Do not prune/rotate `data/comfy/comfy.log` itself; only per-job `log.txt` is age-limited.
 
 ## Anti-goals
 
@@ -46,7 +47,9 @@ The user wants to debug failures on the PC. Today `job.json` keeps only short st
 - ComfyUI log lines are selected by searching `data/comfy/comfy.log` for the job's `prompt_id`; if no prompt_id exists, show a note rather than the whole file.
 - Pruning removes `data/<jobId>/log.txt` and the job directory only when `job.json` is older than 30 days AND status is terminal; keep the raw `job.json` record in an archive file? **No** — decision: delete the whole job folder after 30 days (images included) to actually reclaim disk; document it.
 - Log page is a new tab/button in the existing PC header that fetches `/api/logs` and `/api/logs/:id`; no separate HTML file.
-- Retention pruning runs on server start and on `/api/logs` GET.
+- ComfyUI log correlation ruling: the real `comfy.log` has no prompt_id/timestamps, so the primary error source is `/history/<prompt_id>` (`status.messages`, `node_errors`, `execution_error` with traceback). The detail view additionally slices `comfy.log` by byte offsets recorded at submit/completion as a best-effort panel; overlapping jobs may share lines.
+- Retention pruning runs on server start and on `/api/logs` GET, and affects `log.txt` only.
+- No-job events ruling: model-download events and requests rejected before `createJob` (409/503/404) must appear on the Log page as pseudo-entries with `kind: "event"`, stored in `data/logs/events.jsonl`. They use the same filter/search UI but are never pruned as job logs.
 
 ## Parts of the implementation
 
@@ -59,7 +62,7 @@ The user wants to debug failures on the PC. Today `job.json` keeps only short st
 
 ## Left to the human partner
 
-Nothing blocking. Confirm the 30-day prune may delete old generated images; if not, say so before implementation.
+Nothing blocking. All four reviewer questions are resolved above.
 
 ## Left to the builder
 
