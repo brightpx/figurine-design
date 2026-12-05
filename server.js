@@ -81,7 +81,7 @@ function recordEvent(type, message, extra = {}) {
   jobLog.appendEvent({
     kind: "event",
     id: `event:${Date.now()}:${crypto.randomBytes(4).toString("hex")}`,
-    type, status: "failed", message, ...extra,
+    type, status: "failed", message: String(message || "").slice(0, 2000), ...extra,
   });
 }
 
