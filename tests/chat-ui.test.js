@@ -68,6 +68,8 @@ for (const id of [
 assert.ok(html.includes('accept="image/*"'), "attach must be images only");
 for (const px of [512, 768, 1024, 1536]) {
   assert.ok(html.includes(`<option value="${px}"`), `resolution ${px} must be pinned`);
+  assert.ok(html.includes('id="chatVividness"') && js.includes("vividness"),
+    "chat must expose the vividness slider for Qwen Edit");
 }
 assert.ok(html.includes("15MB"), "15MB upload limit must be shown");
 

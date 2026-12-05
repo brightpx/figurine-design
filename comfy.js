@@ -105,6 +105,14 @@ async function api(pathname, { method = "GET", body } = {}) {
   return res;
 }
 
+function vividnessSuffix(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n >= 1.5) return ", very vivid and highly saturated colors";
+  if (n >= 0.75) return ", vivid saturated colors";
+  return ", slightly more vivid colors";
+}
+
 function buildWorkflow(preset, opts) {
   const wf = JSON.parse(JSON.stringify(preset.workflow || {}));
   const prompt = String(opts.prompt || "");
@@ -126,7 +134,9 @@ function buildWorkflow(preset, opts) {
     }
     // Qwen-Image-2.1 uses its own conditioning node, not CLIPTextEncode.
     if (node.class_type === "TextEncodeQwenImage21" && node.inputs) {
-      if (typeof node.inputs.prompt === "string") node.inputs.prompt = prompt;
+      if (typeof node.inputs.prompt === "string") {
+        node.inputs.prompt = prompt + vividnessSuffix(opts.vividness);
+      }
       changed++;
     }
     // Keep the workflow's own UNETLoader dtype ("default"). This ComfyUI

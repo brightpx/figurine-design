@@ -30,6 +30,9 @@ assert.ok(edit, "Qwen-Image-2.1 Edit preset must exist");
 assert.equal(edit.category, "edit-images");
 assert.equal(edit.mediaType, "image");
 assert.equal(edit.uploadImage, true);
+const vivid = edit.settings.find((s) => s.settingName === "vividness");
+assert.ok(vivid && vivid.displayed && vivid.min === 0 && vivid.max === 2 && vivid.defaultValue === 1,
+  "Qwen Edit must expose a vividness slider");
 const editRes = edit.settings.find((s) => s.settingName === "resolution");
 assert.ok(editRes && editRes.displayed && editRes.defaultValue === "1024x1024",
   "PC edit tab keeps the full 1024px quality default");
@@ -57,6 +60,10 @@ const fastEdit = comfy.buildWorkflow(edit, { prompt: "x", resolution: 768 });
 assert.equal(fastEdit["5"].inputs.resolution, 768, "chat resolution must reach the edit conditioning node");
 const pcEdit = comfy.buildWorkflow(edit, { prompt: "x", resolution: "768x768" });
 assert.equal(pcEdit["5"].inputs.resolution, 768, "PC WxH resolution must also reach the edit node");
+assert.equal(comfy.buildWorkflow(edit, { prompt: "x", vividness: 0 })["5"].inputs.prompt, "x",
+  "vividness 0 must leave the prompt alone");
+assert.match(comfy.buildWorkflow(edit, { prompt: "x", vividness: 1 })["5"].inputs.prompt, /vivid/i);
+assert.match(comfy.buildWorkflow(edit, { prompt: "x", vividness: 2 })["5"].inputs.prompt, /very vivid/i);
 
 const chatContext = require("../public/chat-context");
 const grouped = chatContext.groupPresets([{

@@ -33,6 +33,12 @@
     return doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null;
   }
 
+  function vividnessValue() {
+    const el = byId("chatVividness");
+    const n = Number(el && el.value !== undefined && el.value !== "" ? el.value : 1);
+    return Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : 1;
+  }
+
   function hasActiveJob() {
     return messages.some((m) => m && (m.status === "running" || m.status === "queued"));
   }
@@ -578,6 +584,7 @@
       form.append("params", JSON.stringify({
         prompt: context.prompt,
         resolution: context.resolution,
+        ...(message.presetId === "qwen-image-21-edit" ? { vividness: vividnessValue() } : {}),
       }));
       options = { method: "POST", body: form };
     } else {
@@ -593,6 +600,7 @@
           safetyCheck: 0,
           engine: "xpu",
           ...(message.presetId === "sdxl" ? { steps: 20 } : {}),
+          ...(message.presetId === "qwen-image-21-edit" ? { vividness: vividnessValue() } : {}),
         }),
       };
     }
