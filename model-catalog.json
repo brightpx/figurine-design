@@ -718,5 +718,45 @@
     "filename": "RealVisXL_V5.0_fp16.safetensors",
     "preset": "RealVisXL V5.0",
     "gb": 6.94
+  },
+  {
+    "id": "dW5ldDo6Q29tZnktT3JnL1F3ZW4tSW1hZ2UtMi4xL2RpZmZ1c2lvbl9tb2RlbHMvcXdlbl9pbWFnZV8yLjFfaW50OF9jb252cm90LnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/Qwen-Image-2.1/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Qwen-Image-2.1",
+    "filename": "diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+    "preset": "Qwen-Image-2.1",
+    "gb": 6.76
+  },
+  {
+    "id": "Y2xpcDo6Q29tZnktT3JnL1F3ZW4tSW1hZ2UtMi4xL3RleHRfZW5jb2RlcnMvcXdlbjN2bF84Yl9pbnQ4X2NvbnZyb3Quc2FmZXRlbnNvcnM=",
+    "name": "Comfy-Org/Qwen-Image-2.1/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Qwen-Image-2.1",
+    "filename": "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+    "preset": "Qwen-Image-2.1",
+    "gb": 8.71
+  },
+  {
+    "id": "dmFlOjpDb21meS1PcmcvUXdlbi1JbWFnZS0yLjEvdmFlL3F3ZW5faW1hZ2VfMi4xX3ZhZV9iZjE2LnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/Qwen-Image-2.1/vae/qwen_image_2.1_vae_bf16.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Qwen-Image-2.1",
+    "filename": "vae/qwen_image_2.1_vae_bf16.safetensors",
+    "preset": "Qwen-Image-2.1",
+    "gb": 0.63
+  },
+  {
+    "id": "bG9yYTo6bGlnaHR4MnYvUXdlbi1JbWFnZS0yLjEtTGlnaHRuaW5nL3B5dG9yY2hfbG9yYV93ZWlnaHRzLnNhZmV0ZW5zb3Jz",
+    "name": "lightx2v/Qwen-Image-2.1-Lightning/pytorch_lora_weights.safetensors",
+    "type": "lora",
+    "backend": "comfyui",
+    "repoId": "lightx2v/Qwen-Image-2.1-Lightning",
+    "filename": "pytorch_lora_weights.safetensors",
+    "preset": "Qwen-Image-2.1",
+    "gb": 0.06
   }
 ]
