@@ -208,6 +208,7 @@ function generationTimeoutMs(preset, opts = {}) {
   let height = resolution || 1024;
   let batch = 1;
   let steps = 0;
+  let workflowCfg = 0;
   for (const node of Object.values((preset && preset.workflow) || {})) {
     if (["EmptyLatentImage", "EmptySD3LatentImage", "EmptyFlux2LatentImage",
       "EmptyHiDreamO1LatentImage", "Flux2Scheduler"].includes(node.class_type) && node.inputs) {
@@ -221,10 +222,19 @@ function generationTimeoutMs(preset, opts = {}) {
       node.inputs && node.inputs.steps != null) {
       steps = Math.max(steps, Number(node.inputs.steps) || 0);
     }
+    if (["KSampler", "CFGGuider"].includes(node.class_type) &&
+      node.inputs && node.inputs.cfg != null) {
+      workflowCfg = Math.max(workflowCfg, Number(node.inputs.cfg) || 0);
+    }
   }
   steps = Math.max(1, Number(opts.steps) || steps || 8);
+  // buildWorkflow lets opts.cfg override the workflow value; cfg > 1 runs a
+  // second (unconditional) pass per step, so budget for both passes.
+  const cfgNumber = Number(opts.cfg);
+  const cfg = Number.isFinite(cfgNumber) && cfgNumber > 0 ? cfgNumber : workflowCfg;
+  const passes = cfg > 1 ? 2 : 1;
   const scale = (width * height * batch) / (1024 * 1024);
-  const raw = 180000 + steps * 60000 * scale;
+  const raw = 180000 + steps * passes * 60000 * scale;
   return Math.min(45 * 60 * 1000, Math.max(10 * 60 * 1000, Math.ceil(raw / 1000) * 1000));
 }
 

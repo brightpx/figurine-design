@@ -33,8 +33,20 @@ const preset20 = {
 };
 assert.equal(require("../comfy").generationTimeoutMs(preset20, { resolution: 1536 }), 2700000,
   "a 20-step 1536px chat job must not be timed as 8 steps at 1024px");
-assert.equal(require("../comfy").generationTimeoutMs(preset20, {}), 1380000,
-  "workflow KSampler steps must be used when opts.steps is omitted");
+assert.equal(require("../comfy").generationTimeoutMs(preset20, {}), 2580000,
+  "cfg > 1 runs two passes per step, so the timeout must double-count steps");
+assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 8, cfg: 2.5 }), 1140000,
+  "opts.cfg must be counted like workflow cfg");
+// Regression (2026-12-05): edit-25 at 512px/cfg2.5 needs ~640s but the old
+// formula allowed only the 600s floor. 180s load + 25 steps x 2 passes x
+// 60s x 0.25 scale = 930s.
+const edit25 = {
+  workflow: {
+    7: { class_type: "KSampler", inputs: { steps: 25, cfg: 2.5 } },
+  },
+};
+assert.equal(require("../comfy").generationTimeoutMs(edit25, { resolution: 512, steps: 25, cfg: 2.5 }), 930000,
+  "edit-25 cfg 2.5 at 512px must get the doubled sampling budget");
 assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 20 }), 1380000);
 assert.equal(require("../comfy").generationTimeoutMs(big, { steps: 8 }), 2100000);
 
