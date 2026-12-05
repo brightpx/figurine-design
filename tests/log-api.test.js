@@ -34,6 +34,15 @@ async function main() {
   assert.equal(dl.status, 200);
   assert.match(dl.headers.get("content-disposition") || "", /attachment/);
 
+  const noLogDir = path.join(process.env.DATA_DIR, "j2");
+  fs.mkdirSync(noLogDir, { recursive: true });
+  fs.writeFileSync(path.join(noLogDir, "job.json"), JSON.stringify({ id: "j2", status: "failed", createdAt: new Date().toISOString() }));
+  const noLog = await (await fetch(base + "/api/logs/j2")).json();
+  assert.equal(noLog.log, "ไม่มี log.txt", "jobs without log.txt must render the fallback note");
+
+  const eventRes = await fetch(base + "/api/logs/event:123:deadbeef");
+  assert.equal(eventRes.status, 404);
+
   await new Promise((r) => listener.close(r));
   console.log("figurine-log-api tests PASS");
 }

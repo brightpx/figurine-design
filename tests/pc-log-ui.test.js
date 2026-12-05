@@ -9,5 +9,7 @@ const js = scripts.map((s) => s[1]).join("\n");
 assert.ok(html.includes('id="logPanel"') && js.includes('dataset.logTab = "true"'));
 assert.ok(js.includes("/api/logs") && js.includes("textContent"),
   "log rows must be rendered with textContent, never innerHTML");
+assert.ok(js.includes("row.message") && js.includes("row.type"),
+  "event rows must be searchable by their message and type");
 assert.ok(js.includes("ANSI") || js.includes("\u001b"), "log UI must strip/handle ANSI codes");
 console.log("figurine-pc-log-ui tests PASS");

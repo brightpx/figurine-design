@@ -513,6 +513,14 @@ app.get("/api/logs/:id/download", (req, res) => {
   if (!isValidLogId(id)) {
     return res.status(400).json({ error: "invalid id" });
   }
+  if (String(id).startsWith("event:")) {
+    const event = jobLog.readEvents().find((e) => e.id === id);
+    if (!event) return res.status(404).json({ error: "log not found" });
+    const text = JSON.stringify(event, null, 2);
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="event-${id.replace(/[^A-Za-z0-9_-]/g, "_")}.log"`);
+    return res.send(text);
+  }
   const text = stripAnsi(jobLog.readJobLog(id));
   if (!text) return res.status(404).json({ error: "log not found" });
   res.setHeader("Content-Type", "text/plain; charset=utf-8");

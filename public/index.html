@@ -1200,7 +1200,7 @@ function renderLogTable() {
     const status = String(row.status || "");
     if (logFilter !== "all" && !(status === logFilter || (logFilter === "running" && status === "queued"))) return false;
     if (!query) return true;
-    return [row.id, row.preset, row.engine, row.error, row.params && row.params.prompt, ...(row.log || [])]
+    return [row.id, row.preset, row.engine, row.error, row.message, row.type, row.presetId, row.modelId, row.params && row.params.prompt, ...(row.log || [])]
       .map((x) => String(x || "").toLowerCase()).join(" ").includes(query);
   });
   if (!visible.length) {
