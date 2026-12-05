@@ -414,6 +414,17 @@
     return Object.values(workflow).some((node) => node && /hunyuan/i.test(String(node.class_type || "")));
   }
 
+  function bindSettingsToggle() {
+    const btn = byId("chatSettingsToggle");
+    const panel = byId("chatSettings");
+    if (!btn || !panel) return;
+    btn.addEventListener("click", () => {
+      const open = panel.hidden;
+      panel.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+    });
+  }
+
   function refreshModelStrength() {
     const picker = byId("chatModelPicker");
     const presetId = picker ? String(picker.value || "") : "";
@@ -1175,6 +1186,7 @@
     });
     const translate = byId("chatTranslate");
     if (translate) translate.addEventListener("click", () => translatePrompt(input));
+    bindSettingsToggle();
     const picker = byId("chatModelPicker");
     if (picker) picker.addEventListener("change", refreshModelStrength);
 

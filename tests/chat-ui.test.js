@@ -28,8 +28,8 @@ assert.ok(!/id="chatAttach"[^>]*hidden/.test(html) && css.includes("chatAttachIn
   "file input must be visually hidden rather than attribute-hidden for Android");
 assert.ok(/chatClear[^>]*>[^<]*\+/.test(html) && /aria-label="แชทใหม่"/.test(html),
   "new-chat control must be a plus icon with an accessible label");
-assert.ok(/chatControls[\s\S]*id="chatClear"/.test(html),
-  "clear button must sit in the controls row, not on an empty top strip");
+assert.ok(/chatTopRow[\s\S]*id="chatClear"/.test(html),
+  "clear button must sit in the always-visible top row with the model picker");
 assert.ok(!/\.chatClear\s*\{[^}]*position:\s*absolute/.test(css),
   "clear button must not reserve empty header space by absolute positioning");
 assert.ok(js.includes("Gen จาก"), "finished images must be captioned with the generating model");
@@ -47,12 +47,18 @@ assert.ok(js.includes('localStorage.setItem("figurineChat"'));
 assert.ok(js.includes("/api/presets") && js.includes("ChatContext.groupPresets"));
 assert.ok(/max-width:\s*767px/.test(css));
 const mobileCss = css.slice(css.indexOf("@media (max-width: 767px)"));
-assert.ok(/chatControls[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(mobileCss),
-  "mobile model controls must share one compact row");
-assert.ok(/chatControls[^}]*grid-template-columns:[^;]*3\.6rem[^;]*3\.6rem[^;]*3\.6rem[^;]*40px/.test(mobileCss),
-  "mobile header must fit model + resolution + vividness + cfg + clear without wrapping");
-assert.ok(/input\[type="range"\][^}]*width:\s*100%/.test(mobileCss),
-  "mobile vividness slider must shrink with the header");
+assert.ok(html.includes('id="chatSettingsToggle"') && html.includes('aria-expanded="false"'),
+  "header settings must start collapsed behind an expand toggle");
+assert.ok(html.includes('id="chatSettings"') && /id="chatSettings"[^>]*\bhidden\b/.test(html),
+  "settings panel must be hidden by default");
+assert.ok(html.indexOf('id="chatModelPicker"') < html.indexOf('id="chatSettings"'),
+  "model picker stays outside the collapsible settings, always visible");
+assert.ok(js.includes("chatSettingsToggle") && js.includes("aria-expanded"),
+  "toggle must expand/collapse the settings panel");
+assert.ok(/\.chatSettings\[hidden\][^}]*display:\s*none/.test(css),
+  "collapsed settings panel must not take space");
+assert.ok(/\.chatSettingRow[^}]*width:\s*100%/.test(mobileCss),
+  "each setting must span a full row on mobile");
 assert.ok(/chatModelStrength[\s\S]*text-overflow:\s*ellipsis/.test(mobileCss),
   "mobile model description must truncate instead of wrapping");
 assert.ok(html.includes('<option value="1024" selected>'), "resolution must start at 1024 (SDXL native)");
@@ -68,6 +74,7 @@ assert.ok(js.includes("preventHorizontalScroll"),
 for (const id of [
   "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
   "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
+  "chatSettings", "chatSettingsToggle",
 ]) {
   assert.ok(html.includes(`id="${id}"`), `chat shell must expose #${id}`);
 }
