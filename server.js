@@ -614,8 +614,15 @@ function imageParams(presetId, body = {}) {
 }
 
 function editParams(presetId, params = {}) {
-  if (presetId === "qwen-image-21-edit") return { ...params, steps: 4, cfg: 1 };
-  if (presetId === "qwen-image-21-edit-25") return { ...params, steps: 25, cfg: 1 };
+  // Qwen edit prompts must reference the image explicitly (<image1>), and the
+  // base 25-step model needs cfg > 1 or short instructions are ignored.
+  const withRef = (p) => {
+    const text = String(p || "");
+    if (!text) return "<image1>";
+    return text.includes("<image1>") ? text : text + " <image1>";
+  };
+  if (presetId === "qwen-image-21-edit") return { ...params, prompt: withRef(params.prompt), steps: 4, cfg: 1 };
+  if (presetId === "qwen-image-21-edit-25") return { ...params, prompt: withRef(params.prompt), steps: 25, cfg: 2.5 };
   return params;
 }
 

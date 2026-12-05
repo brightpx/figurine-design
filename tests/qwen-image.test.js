@@ -83,9 +83,11 @@ const server = require("../server");
 assert.deepEqual(server.imageParams("qwen-image-21", { prompt: "x", steps: 20, cfg: 7 }),
   { prompt: "x", steps: 4, cfg: 1 });
 assert.deepEqual(server.editParams("qwen-image-21-edit", { prompt: "x", steps: 20, cfg: 7 }),
-  { prompt: "x", steps: 4, cfg: 1 });
+  { prompt: "x <image1>", steps: 4, cfg: 1 });
+assert.deepEqual(server.editParams("qwen-image-21-edit", { prompt: "already <image1>", steps: 20, cfg: 7 }),
+  { prompt: "already <image1>", steps: 4, cfg: 1 });
 assert.deepEqual(server.editParams("qwen-image-21-edit-25", { prompt: "x", steps: 4, cfg: 7 }),
-  { prompt: "x", steps: 25, cfg: 1 });
+  { prompt: "x <image1>", steps: 25, cfg: 2.5 });
 const edit25 = require("../preset-catalog.json").find((p) => p.id === "qwen-image-21-edit-25");
 assert.ok(edit25, "25-step Qwen Edit preset must exist");
 assert.equal(edit25.category, "edit-images");
@@ -97,6 +99,7 @@ assert.ok(!edit25.requiredModels.some((m) => /lora/i.test(m.model)), "no LoRA in
 assert.ok(!Object.values(edit25.workflow).some((n) => n.class_type === "LoraLoaderModelOnly"),
   "25-step workflow must not load the Lightning LoRA");
 assert.equal(edit25.workflow["8"].inputs.steps, 25);
+assert.equal(edit25.workflow["8"].inputs.cfg, 2.5, "base edit needs guidance above 1 or instructions are ignored");
 assert.deepEqual(edit25.workflow["8"].inputs.latent_image, ["5", 2]);
 assert.deepEqual(edit25.workflow["7"].inputs.model, ["1", 0], "cache must be fed by the UNET directly");
 const stepSetting = edit25.settings.find((s) => s.settingName === "steps");

@@ -9779,7 +9779,7 @@
         "inputs": {
           "seed": 0,
           "steps": 25,
-          "cfg": 1,
+          "cfg": 2.5,
           "sampler_name": "euler",
           "scheduler": "simple",
           "denoise": 1,
