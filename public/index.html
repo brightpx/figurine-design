@@ -85,7 +85,6 @@
     <div class="metric"><span>CPU <b id="cpuVal">--</b></span><canvas id="cpuGraph" width="104" height="26"></canvas></div>
     <div class="metric"><span>RAM <b id="memVal">--</b></span><canvas id="memGraph" width="104" height="26"></canvas></div>
     <button id="stopBtn" type="button" class="ghost">🧹 คืน RAM / หยุด gen</button>
-  <button id="logBtn" type="button" class="ghost">📋 Log</button>
     <span>⚙ &nbsp; ?</span>
   </div>
 </div>
@@ -1245,8 +1244,8 @@ async function openLog(id) {
 function bindLogPanel() {
   const btn = document.getElementById("logBtn");
   const panel = document.getElementById("logPanel");
-  if (!btn || !panel) return;
-  btn.addEventListener("click", async () => {
+  if (!panel) return;
+  if (btn) btn.addEventListener("click", async () => {
     if (panel.hidden) await loadLogPanel();
     else panel.hidden = true;
   });
@@ -1388,10 +1387,24 @@ function bindPanel(panel, preset) {
   panel.querySelector("#retryBtn").addEventListener("click", () => resetPanel(panel));
 }
 
+function activateLog() {
+  activeId = "log";
+  for (const btn of tabsEl.querySelectorAll("button")) btn.classList.toggle("active", btn.dataset.logTab === "true");
+  for (const panel of panels.values()) panel.hidden = true;
+  viewerWrap.hidden = true;
+  const logPanel = document.getElementById("logPanel");
+  if (logPanel) {
+    logPanel.hidden = false;
+    if (typeof loadLogPanel === "function") loadLogPanel();
+  }
+}
+
 function activatePreset(id) {
   const preset = presets.find((p) => p.id === id);
   if (!preset) return;
   activeId = id;
+  const logPanel = document.getElementById("logPanel");
+  if (logPanel) logPanel.hidden = true;
   for (const btn of tabsEl.querySelectorAll("button")) btn.classList.toggle("active", btn.dataset.presetId === id);
   for (const panel of panels.values()) panel.hidden = panel.dataset.presetId !== id;
   const panel = panels.get(id);
@@ -1458,6 +1471,13 @@ async function loadAll() {
         " (AICO service ไม่มีในเครื่องนี้)";
       tabsEl.append(note);
     }
+    const logTab = document.createElement("button");
+    logTab.type = "button";
+    logTab.dataset.logTab = "true";
+    logTab.textContent = "Log";
+    logTab.addEventListener("click", activateLog);
+    tabsEl.append(logTab);
+
     activatePreset("3d-image-to-model");
   } catch (err) {
     tabsEl.textContent = "โหลด preset ไม่สำเร็จ: " + err.message;

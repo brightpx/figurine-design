@@ -5,7 +5,7 @@ const ROOT = path.join(__dirname, "..");
 const html = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
 const scripts = [...html.matchAll(/<script(?![^>]*type="importmap")(?![^>]*type="module")[^>]*>([\s\S]*?)<\/script>/g)];
 for (const s of scripts) new Function(s[1]);
-assert.ok(html.includes('id="logBtn"') && html.includes('id="logPanel"'));
+assert.ok(html.includes('id="logPanel"') && js.includes('dataset.logTab = "true"'));
 const js = scripts.map((s) => s[1]).join("\n");
 assert.ok(js.includes("/api/logs") && js.includes("textContent"),
   "log rows must be rendered with textContent, never innerHTML");
