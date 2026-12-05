@@ -67,6 +67,8 @@
   .log-table tbody tr:hover { background: #f7f9fb; }
   .log-detail { margin-top: 0.8rem; max-height: 24rem; overflow: auto; background: #1e293b; color: #e2e8f0; padding: 0.8rem; border-radius: 8px; font-size: 0.78rem; white-space: pre-wrap; word-break: break-word; }
   .log-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+  .models-path { color: var(--muted); font-size: 0.74rem; word-break: break-all; max-width: 24rem; }
+  .models-row td { cursor: default; }
   .footer { display: flex; justify-content: space-between; padding: 1.2rem 1.5rem; color: var(--muted); font-size: 0.78rem; border-top: 1px solid var(--line); }
   .footer a { color: var(--muted); }
   .viewer-controls { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; }
@@ -111,6 +113,33 @@
   <div class="log-actions">
     <button type="button" class="ghost" id="logCopy">คัดลอก</button>
     <button type="button" class="ghost" id="logDownload">ดาวน์โหลด</button>
+  </div>
+</div>
+<div id="modelsPanel" hidden class="log-panel">
+  <div class="log-toolbar">
+    <select id="modelPresetSelect" aria-label="เลือก preset สำหรับลบทั้งกลุ่ม"></select>
+    <button type="button" class="ghost" id="deletePresetModels">ลบโมเดลทั้ง preset</button>
+    <button type="button" class="ghost" id="modelsRefresh">รีเฟรช</button>
+  </div>
+  <p class="note" id="modelsSummary"></p>
+  <div class="log-table-wrap">
+    <table id="modelsTable" class="log-table">
+      <thead><tr><th>โมเดล</th><th>GB</th><th>สถานะ</th><th>พาธที่ติดตั้ง</th><th>ใช้โดย</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <pre id="modelDeleteResult" class="log-detail" aria-live="polite" hidden></pre>
+</div>
+<div id="deleteModelsModal" hidden style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;z-index:51">
+  <div style="background:#fff;padding:1.5rem;border-radius:12px;max-width:40rem;width:92%;max-height:80vh;overflow:auto">
+    <h2 style="margin-top:0">ยืนยันลบโมเดล</h2>
+    <p class="note" id="deleteModelsSummary"></p>
+    <div id="deleteModelsList"></div>
+    <p class="note">การลบถาวรและไม่มีถัง recycle — ไฟล์ที่ติดตั้งและ HF cache จะถูกลบทั้งคู่ HF cache อาจแชร์กับ AI Playground หรือโปรแกรมอื่น</p>
+    <div style="display:flex;gap:0.6rem;margin-top:1rem">
+      <button type="button" class="primary" id="confirmDeleteModels">ลบถาวร</button>
+      <button type="button" id="cancelDeleteModels">ยกเลิก</button>
+    </div>
   </div>
 </div>
 <div id="modelMissingModal" hidden style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;z-index:50">
@@ -449,6 +478,7 @@ const glbTpl = document.getElementById("glbPanelTemplate");
 let presets = [];
 let models = [];
 let activeId = null;
+let modelDeleteTargets = null;
 const panels = new Map();
 
 // Fixed-header live metrics (GPU/CPU/RAM) + one-click VRAM reclaim.
@@ -1426,10 +1456,203 @@ function activateLog() {
   for (const panel of panels.values()) panel.hidden = true;
   viewerWrap.hidden = true;
   const logPanel = document.getElementById("logPanel");
+  const modelsPanel = document.getElementById("modelsPanel");
+  if (modelsPanel) modelsPanel.hidden = true;
   if (logPanel) {
     logPanel.hidden = false;
     if (typeof loadLogPanel === "function") loadLogPanel();
   }
+}
+
+function activateModels() {
+  activeId = "models";
+  for (const btn of tabsEl.querySelectorAll("button")) btn.classList.toggle("active", btn.dataset.modelsTab === "true");
+  for (const panel of panels.values()) panel.hidden = true;
+  viewerWrap.hidden = true;
+  const logPanel = document.getElementById("logPanel");
+  if (logPanel) logPanel.hidden = true;
+  const panel = document.getElementById("modelsPanel");
+  if (panel) {
+    panel.hidden = false;
+    loadModelsPanel();
+  }
+}
+
+function modelUsedBy(m) {
+  return presets
+    .filter((p) => (p.requiredModels || []).some((r) => r.model === m.name && r.type === m.type))
+    .map((p) => p.name || p.id);
+}
+
+function showModelDeleteResult(text) {
+  const el = document.getElementById("modelDeleteResult");
+  if (!el) return;
+  el.hidden = false;
+  el.textContent = text;
+}
+
+async function loadModelsPanel() {
+  const panel = document.getElementById("modelsPanel");
+  if (!panel) return;
+  panel.hidden = false;
+  try {
+    const [mr, pr] = await Promise.all([fetch("/api/models"), fetch("/api/presets")]);
+    const [md, pd] = await Promise.all([mr.json(), pr.json()]);
+    models = md.models || [];
+    presets = pd.presets || presets;
+    renderModelsTable();
+    const select = document.getElementById("modelPresetSelect");
+    if (select) {
+      select.replaceChildren();
+      for (const p of presets.filter((p) => (p.requiredModels || []).length)) {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = p.name || p.id;
+        select.append(opt);
+      }
+    }
+    const summary = document.getElementById("modelsSummary");
+    if (summary) {
+      summary.textContent = `ทั้งหมด ${models.length} โมเดล ติดตั้งแล้ว ${models.filter((m) => m.installed).length} — ${md.root || ""}`;
+    }
+  } catch (err) {
+    showModelDeleteResult("โหลดรายการโมเดลไม่สำเร็จ: " + (err && err.message ? err.message : err));
+  }
+}
+
+function renderModelsTable() {
+  const body = document.querySelector("#modelsTable tbody");
+  if (!body) return;
+  body.replaceChildren();
+  if (!models.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.textContent = "ไม่มีโมเดลใน catalog";
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  for (const m of models) {
+    const used = modelUsedBy(m);
+    const tr = document.createElement("tr");
+    tr.className = "models-row";
+    const gb = m.gb || (m.sizeMB ? Math.round((m.sizeMB / 1024) * 10) / 10 : "-");
+    const values = [m.name, String(gb), m.installed ? "ติดตั้งแล้ว" : "ต้องโหลดใหม่", m.localPath || "-", used.join(", ") || "-"];
+    for (const value of values) {
+      const td = document.createElement("td");
+      td.textContent = String(value);
+      if (value === m.localPath) td.className = "models-path";
+      tr.append(td);
+    }
+    const action = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ghost";
+    btn.textContent = "ลบ";
+    btn.disabled = !m.installed && !(m.cachePaths && (m.cachePaths.blob || m.cachePaths.snapshot));
+    btn.addEventListener("click", () => openDeleteModal([{
+      id: m.id, name: m.name, gb, path: m.localPath,
+      cachePaths: m.cachePaths, usedBy: used, shared: used.length > 1,
+    }], null));
+    action.append(btn);
+    tr.append(action);
+    body.append(tr);
+  }
+}
+
+function openDeleteModal(targets, presetId) {
+  modelDeleteTargets = { targets, presetId };
+  const modal = document.getElementById("deleteModelsModal");
+  const list = document.getElementById("deleteModelsList");
+  const summary = document.getElementById("deleteModelsSummary");
+  if (!modal || !list || !summary) return;
+  list.replaceChildren();
+  let total = 0;
+  const sharedNames = [];
+  for (const t of targets) {
+    total += Number(t.gb) || 0;
+    if (t.shared) sharedNames.push(t.name);
+    const box = document.createElement("div");
+    box.className = "models-path";
+    const title = document.createElement("strong");
+    title.textContent = `${t.name} — ${t.gb || "?"} GB${t.shared ? " (ใช้หลาย preset)" : ""}`;
+    const installed = document.createElement("span");
+    installed.textContent = "พาธที่ติดตั้ง: " + (t.path || "-");
+    const cp = t.cachePaths || {};
+    const cacheText = [cp.blob, cp.snapshot].filter(Boolean).join(" | ");
+    const cache = document.createElement("span");
+    cache.textContent = "HF cache: " + (cacheText || "ไม่พบ");
+    const used = document.createElement("span");
+    used.textContent = "ใช้โดย: " + ((t.usedBy || []).join(", ") || "-");
+    box.append(title, document.createElement("br"), installed, document.createElement("br"),
+      cache, document.createElement("br"), used);
+    list.append(box);
+  }
+  summary.textContent = `ลบ ${targets.length} โมเดล รวมประมาณ ${total.toFixed(1)} GB` +
+    (sharedNames.length ? " — มีโมเดลที่ใช้ร่วมหลาย preset" : "");
+  modal.hidden = false;
+}
+
+async function confirmDelete() {
+  if (!modelDeleteTargets) return;
+  const btn = document.getElementById("confirmDeleteModels");
+  if (btn) btn.disabled = true;
+  try {
+    const body = modelDeleteTargets.presetId
+      ? { presetId: modelDeleteTargets.presetId }
+      : { id: modelDeleteTargets.targets[0].id };
+    const res = await fetch("/api/models/delete", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data && data.error ? data.error : res.status);
+    const freed = ((Number(data.freedBytes) || 0) / 1024 / 1024 / 1024).toFixed(2);
+    const skipped = (data.skipped || []).map((s) => s.reason).join(" | ");
+    showModelDeleteResult(`ลบแล้ว ${data.deleted.length} โมเดล คืนพื้นที่ประมาณ ${freed} GB` +
+      (skipped ? "\nข้าม: " + skipped : ""));
+    const modal = document.getElementById("deleteModelsModal");
+    if (modal) modal.hidden = true;
+    modelDeleteTargets = null;
+    await loadModelsPanel();
+  } catch (err) {
+    showModelDeleteResult("ลบไม่สำเร็จ: " + (err && err.message ? err.message : err));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function bindModelsPanel() {
+  const refresh = document.getElementById("modelsRefresh");
+  if (refresh) refresh.addEventListener("click", () => loadModelsPanel());
+  const group = document.getElementById("deletePresetModels");
+  if (group) group.addEventListener("click", () => {
+    const select = document.getElementById("modelPresetSelect");
+    const id = select && select.value;
+    const preset = presets.find((p) => p.id === id);
+    if (!preset) return;
+    const seen = new Set();
+    const targets = [];
+    for (const m of models) {
+      const used = (preset.requiredModels || []).some((r) => r.model === m.name && r.type === m.type);
+      if (!used || seen.has(m.id)) continue;
+      seen.add(m.id);
+      targets.push({
+        id: m.id, name: m.name, gb: m.gb, path: m.localPath,
+        cachePaths: m.cachePaths, usedBy: modelUsedBy(m), shared: modelUsedBy(m).length > 1,
+      });
+    }
+    if (targets.length) openDeleteModal(targets, preset.id);
+    else showModelDeleteResult("ไม่มีโมเดลที่ติดตั้งอยู่ใน preset นี้");
+  });
+  const confirm = document.getElementById("confirmDeleteModels");
+  if (confirm) confirm.addEventListener("click", confirmDelete);
+  const cancel = document.getElementById("cancelDeleteModels");
+  if (cancel) cancel.addEventListener("click", () => {
+    const modal = document.getElementById("deleteModelsModal");
+    if (modal) modal.hidden = true;
+    modelDeleteTargets = null;
+  });
 }
 
 function activatePreset(id) {
@@ -1437,7 +1660,9 @@ function activatePreset(id) {
   if (!preset) return;
   activeId = id;
   const logPanel = document.getElementById("logPanel");
+  const modelsPanel = document.getElementById("modelsPanel");
   if (logPanel) logPanel.hidden = true;
+  if (modelsPanel) modelsPanel.hidden = true;
   for (const btn of tabsEl.querySelectorAll("button")) btn.classList.toggle("active", btn.dataset.presetId === id);
   for (const panel of panels.values()) panel.hidden = panel.dataset.presetId !== id;
   const panel = panels.get(id);
@@ -1510,6 +1735,12 @@ async function loadAll() {
     logTab.textContent = "Log";
     logTab.addEventListener("click", activateLog);
     tabsEl.append(logTab);
+    const modelsTab = document.createElement("button");
+    modelsTab.type = "button";
+    modelsTab.dataset.modelsTab = "true";
+    modelsTab.textContent = "Models";
+    modelsTab.addEventListener("click", activateModels);
+    tabsEl.append(modelsTab);
 
     activatePreset("3d-image-to-model");
   } catch (err) {
@@ -1518,6 +1749,7 @@ async function loadAll() {
 }
 
 bindLogPanel();
+bindModelsPanel();
 loadAll();
 </script>
 </body>

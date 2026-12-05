@@ -595,7 +595,8 @@ app.get("/api/logs/:id", (req, res) => {
 });
 
 app.get("/api/models", (_req, res) => {
-  return res.json({ models: modelCatalog.list(), root: modelCatalog.PLAYGROUND_MODELS });
+  const models = modelCatalog.list().map((m) => ({ ...m, cachePaths: modelCatalog.cachePaths(m) }));
+  return res.json({ models, root: modelCatalog.PLAYGROUND_MODELS });
 });
 
 app.get("/api/models/:id/status", (req, res) => {
