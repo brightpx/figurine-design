@@ -510,8 +510,16 @@
     return response.blob();
   }
 
+  function isHeic(file) {
+    const name = String((file && file.name) || "").toLowerCase();
+    const type = String((file && file.type) || "").toLowerCase();
+    return /\.(heic|heif)$/.test(name) || /heic|heif/.test(type);
+  }
+
   async function createThumbnail(file) {
     if (!file || !doc || typeof doc.createElement !== "function") return null;
+    // Most desktop browsers cannot decode HEIC; the server converts it to PNG.
+    if (isHeic(file)) return null;
     let image = null;
     let objectUrl = null;
     try {

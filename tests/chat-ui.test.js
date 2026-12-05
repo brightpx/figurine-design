@@ -18,7 +18,7 @@ assert.ok(html.includes("chatActiveNotice") && js.includes("updateActiveNotice")
 assert.ok(/send\.disabled\s*=\s*active/.test(js),
   "send button must lock while running and unlock when the job finishes");
 assert.ok(/<button[^>]*id="chatAttachButton"/.test(html) &&
-  /id="chatAttach"[^>]*type="file"[^>]*accept="image\/\*"/.test(html),
+  /id="chatAttach"[^>]*type="file"[^>]*accept="image\/\*[^"]*"/.test(html),
   "bottom + must be a real button that opens the Android gallery");
 assert.ok(js.includes("attachButton.addEventListener"),
   "gallery button must explicitly call the hidden file input");
@@ -65,11 +65,13 @@ for (const id of [
 ]) {
   assert.ok(html.includes(`id="${id}"`), `chat shell must expose #${id}`);
 }
-assert.ok(html.includes('accept="image/*"'), "attach must be images only");
+assert.ok(/accept="image\/\*[^"]*"/.test(html), "attach must be images only");
 for (const px of [512, 768, 1024, 1536]) {
   assert.ok(html.includes(`<option value="${px}"`), `resolution ${px} must be pinned`);
   assert.ok(html.includes('id="chatVividness"') && js.includes("vividness"),
     "chat must expose the vividness slider for Qwen Edit");
+  assert.ok(html.includes(".heic") && js.includes("isHeic"),
+    "chat must accept HEIC uploads and skip browser-side decoding of them");
 }
 assert.ok(html.includes("15MB"), "15MB upload limit must be shown");
 

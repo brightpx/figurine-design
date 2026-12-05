@@ -6,7 +6,7 @@ const express = require("express");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { execFile } = require("node:child_process");
 const crypto = require("node:crypto");
 const multer = require("multer");
@@ -131,6 +131,21 @@ function parseConsentOnline(value) {
 function safeName(prefix, original) {
   const base = path.basename(original || "upload.jpg").replace(/[^\w.\-ก-๙]/g, "_");
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}-${base}`;
+}
+
+// ComfyUI and the Python workers read images through Pillow; HEIC needs
+// pillow-heif, so convert uploads to PNG before staging them.
+function normalizeImage(file) {
+  if (!file || !/\.(heic|heif)$/i.test(file.originalname || "")) return file && file.path;
+  const out = path.join(path.dirname(file.path), safeName("heic", "converted") + ".png");
+  const py = process.env.PLAYGROUND_PYTHON || process.env.COMFY_PYTHON ||
+    "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI\\.venv\\Scripts\\python.exe";
+  const result = spawnSync(py, [path.join(ROOT, "worker", "heic_to_png.py"), file.path, out],
+    { windowsHide: true, encoding: "utf8" });
+  if (result.error || result.status !== 0 || !fs.existsSync(out)) {
+    throw new Error(`HEIC แปลงไม่สำเร็จ: ${String(result.stderr || result.error || "").trim().slice(0, 300)}`);
+  }
+  return out;
 }
 
 function cleanup(files) {
@@ -413,13 +428,20 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
   }
   const inputDir = path.join(DATA_DIR, "comfy", "input");
   fs.mkdirSync(inputDir, { recursive: true });
-  const ext = path.extname(req.file.originalname || ".png").toLowerCase() || ".png";
+  let sourcePath;
+  try {
+    sourcePath = normalizeImage(req.file);
+  } catch (err) {
+    cleanup(staged);
+    return res.status(400).json({ error: err.message });
+  }
+  const ext = path.extname(sourcePath || ".png").toLowerCase() || ".png";
   const inputName = safeName("edit", "source" + ext);
   let params = {};
   try { params = JSON.parse(req.body.params || "{}"); } catch { /* empty */ }
   params = editParams(preset.id, params);
   try {
-    fs.copyFileSync(req.file.path, path.join(inputDir, inputName));
+    fs.copyFileSync(sourcePath, path.join(inputDir, inputName));
   } catch (err) {
     cleanup(staged);
     return res.status(500).json({ error: "cannot stage source image" });
@@ -903,4 +925,4 @@ if (require.main === module) {
   start();
 }
 
-module.exports = { app, start, startRunner, imageParams, editParams };
+module.exports = { app, start, startRunner, imageParams, editParams, normalizeImage };
