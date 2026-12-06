@@ -12,6 +12,7 @@ const crypto = require("node:crypto");
 const multer = require("multer");
 
 const jobs = require("./jobs");
+const chatSessions = require("./chat-sessions");
 const { runJob, startRunner } = require("./runner");
 const modelCatalog = require("./model-catalog");
 const presetCatalog = require("./preset-catalog");
@@ -21,7 +22,8 @@ const jobLog = require("./job-log");
 const { select_engine } = require("./worker/engines");
 
 const app = express();
-app.use(express.json());
+// Chat histories embed small JPEG data URLs; the 100kb default truncates them.
+app.use(express.json({ limit: "10mb" }));
 
 const ROOT = __dirname;
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data");
@@ -959,6 +961,42 @@ app.get("/api/jobs/:id/model", (req, res) => {
   res.setHeader("Content-Type", "model/stl");
   res.setHeader("Content-Disposition", `attachment; filename="figurine-${job.id}.stl"`);
   return res.sendFile(stlPath);
+});
+
+// Chat sessions: หลายห้องแชทที่ persist ฝั่งเซิร์ฟเวอร์ (data/chats/<id>.json)
+app.get("/api/chats", (_req, res) => {
+  return res.json(chatSessions.list());
+});
+
+app.get("/api/chats/:id", (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+  const session = chatSessions.get(req.params.id);
+  if (!session) return res.status(404).json({ error: "chat not found" });
+  return res.json(session);
+});
+
+app.post("/api/chats", (req, res) => {
+  const title = req.body ? req.body.title : undefined;
+  return res.status(201).json(chatSessions.create(title));
+});
+
+app.put("/api/chats/:id", (req, res) => {
+  const id = req.params.id;
+  if (!isValidId(id)) return res.status(400).json({ error: "invalid id" });
+  const body = req.body || {};
+  if (!Array.isArray(body.messages)) {
+    return res.status(400).json({ error: "messages must be an array" });
+  }
+  const session = chatSessions.save(id, body.messages, body.title);
+  if (!session) return res.status(404).json({ error: "chat not found" });
+  return res.json(session);
+});
+
+app.delete("/api/chats/:id", (req, res) => {
+  const id = req.params.id;
+  if (!isValidId(id)) return res.status(400).json({ error: "invalid id" });
+  if (!chatSessions.remove(id)) return res.status(404).json({ error: "chat not found" });
+  return res.json({ deleted: true, id });
 });
 
 // บนมือถือให้เปิดหน้าแชทแทนหน้าหลัก (เดสก์ท็อปยังใช้หน้าเดิม)
