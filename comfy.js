@@ -395,6 +395,27 @@ function comfyLogSize() {
   catch { return 0; }
 }
 
+// ComfyUI can die mid-generation (e.g. XPU access violation while unloading
+// quantized models). A dropped connection is the only failure worth an
+// automatic restart + resubmit; timeouts and execution errors are final.
+function isConnectionFailure(err) {
+  if (!err) return false;
+  const code = String((err.cause && err.cause.code) || "");
+  const msg = String(err.message || "");
+  return err.name === "TypeError" ||
+    /ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|socket hang up|UND_ERR_SOCKET/i.test(code + " " + msg);
+}
+
+async function withComfyRetry(fn, onRetry) {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isConnectionFailure(err)) throw err;
+    if (onRetry) await onRetry();
+    return fn();
+  }
+}
+
 async function generate(preset, opts, onLog = () => {}) {
   if (!(await ensure())) throw new Error("ComfyUI could not start from the installed AI Playground code");
   if (process.env.COMFY_FREE_BEFORE_GEN !== "0") {
@@ -405,6 +426,8 @@ async function generate(preset, opts, onLog = () => {}) {
   const jobId = opts && opts.jobId ? String(opts.jobId) : null;
   const comfyLogStart = comfyLogSize();
   if (jobId) jobLog.logJob(jobId, `comfy_log_offset=start=${comfyLogStart}`);
+
+  async function submitAndPoll() {
   onLog("submitting workflow to local ComfyUI");
   let created;
   try {
@@ -459,10 +482,18 @@ async function generate(preset, opts, onLog = () => {}) {
     jobLog.logJob(jobId, `comfy_log_offset=end=${comfyLogSize()}`);
   }
   throw new Error(`ComfyUI generation timed out after ${Math.round(timeoutMs / 1000)}s (prompt ${id} interrupted, VRAM freed)`);
+  }
+
+  return withComfyRetry(submitAndPoll, async () => {
+    onLog("ComfyUI crashed mid-generation — restarting and retrying once");
+    if (jobId) jobLog.logJob(jobId, "ComfyUI crashed mid-generation (connection lost); restarting ComfyUI and retrying once");
+    stop();
+    if (!(await ensure())) throw new Error("ComfyUI could not restart after crash");
+  });
 }
 
 module.exports = {
   BASE, alive, ensure, stop, comfyArgs, buildWorkflow,
   generationTimeoutMs, extractHistoryError, applyProgressMessage, progress, systemStats,
-  interrupt, freeMemory, stopGeneration, generate,
+  interrupt, freeMemory, stopGeneration, generate, withComfyRetry, isConnectionFailure,
 };

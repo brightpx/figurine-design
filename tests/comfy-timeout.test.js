@@ -87,6 +87,33 @@ async function main() {
   delete require.cache[require.resolve("../comfy")]; // BASE is read at module load
   const comfy = require("../comfy");
 
+  // Auto-retry: a crashed ComfyUI (connection lost mid-poll) restarts and the
+  // workflow is resubmitted once; timeouts and execution errors never retry.
+  {
+    let calls = 0;
+    let retries = 0;
+    const val = await comfy.withComfyRetry(async () => {
+      calls++;
+      if (calls === 1) throw new TypeError("fetch failed");
+      return "ok";
+    }, async () => { retries++; });
+    assert.equal(val, "ok");
+    assert.equal(calls, 2, "connection failure must retry once");
+    assert.equal(retries, 1);
+
+    let timeoutCalls = 0;
+    await assert.rejects(
+      comfy.withComfyRetry(async () => { timeoutCalls++; throw new Error("ComfyUI generation timed out after 600s"); }, async () => {}),
+      /timed out/);
+    assert.equal(timeoutCalls, 1, "timeouts must not retry");
+
+    let deadCalls = 0;
+    await assert.rejects(
+      comfy.withComfyRetry(async () => { deadCalls++; throw new TypeError("fetch failed"); }, async () => {}),
+      /fetch failed/);
+    assert.equal(deadCalls, 2, "second connection failure must propagate");
+  }
+
   let message = "";
   try {
     await comfy.generate(preset, { steps: 8, timeoutMs: 1000 });
