@@ -467,6 +467,8 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
   const inputName = safeName("edit", "source" + ext);
   let params = {};
   try { params = JSON.parse(req.body.params || "{}"); } catch { /* empty */ }
+  // Accept denoise both nested in params (PC form) and top-level body.denoise.
+  if (req.body.denoise !== undefined && params.denoise === undefined) params.denoise = req.body.denoise;
   params = editParams(preset.id, params);
   try {
     fs.copyFileSync(sourcePath, path.join(inputDir, inputName));
@@ -640,6 +642,14 @@ app.get("/api/models/:id/status", (req, res) => {
   return res.json(s);
 });
 
+// img2img strength: only a finite number passes through, clamped to 0.1–1.
+function clampDenoise(value) {
+  if (value === null || value === undefined || value === "") return undefined;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.min(1, Math.max(0.1, n));
+}
+
 // Qwen-Image-2.1 uses a 4-step Lightning schedule at cfg 1. Legacy clients
 // still send 20 steps / cfg 7, which builds an oversized graph and OOMs XPU.
 // Other presets keep their workflow steps/cfg: turbo models are designed for
@@ -650,6 +660,8 @@ function imageParams(presetId, body = {}) {
   const out = { prompt };
   if (body.steps !== undefined) out.steps = body.steps;
   if (body.cfg !== undefined) out.cfg = body.cfg;
+  const denoise = clampDenoise(body.denoise);
+  if (denoise !== undefined) out.denoise = denoise;
   return out;
 }
 
@@ -669,7 +681,12 @@ function editParams(presetId, params = {}) {
   };
   if (presetId === "qwen-image-21-edit") return { ...params, prompt: withRef(params.prompt), steps: 4, cfg: pickCfg(1) };
   if (presetId === "qwen-image-21-edit-25") return { ...params, prompt: withRef(params.prompt), steps: 25, cfg: pickCfg(1) };
-  return params;
+  // krea2-noct-edit and other img2img presets: clamp denoise; drop it when non-finite.
+  const out = { ...params };
+  const denoise = clampDenoise(params.denoise);
+  if (denoise === undefined) delete out.denoise;
+  else out.denoise = denoise;
+  return out;
 }
 
 // Runs one queued image/edit job. The dispatcher calls this only while it is

@@ -149,6 +149,13 @@ function buildWorkflow(preset, opts) {
       if (opts.cfg !== undefined && Object.hasOwn(node.inputs, "cfg")) {
         node.inputs.cfg = Number(opts.cfg);
       }
+      // img2img strength: explicit override only; clamp 0.1–1, ignore non-finite.
+      if (opts.denoise !== undefined && opts.denoise !== null && Object.hasOwn(node.inputs, "denoise")) {
+        const denoise = Number(opts.denoise);
+        if (Number.isFinite(denoise)) {
+          node.inputs.denoise = Math.min(1, Math.max(0.1, denoise));
+        }
+      }
     }
   }
   // Chat/PC resolution applies to image latent nodes and to Qwen-Image-2.1's
