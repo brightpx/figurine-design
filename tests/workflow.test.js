@@ -90,13 +90,23 @@ assert.equal(zLatent.inputs.width, 1024, "z-image resolution must reach the late
 assert.equal(zLatent.inputs.height, 1024, "z-image resolution must reach the latent height");
 
 const kontext = presets.find((p) => p.id === "flux-kontext");
-const kResWf = comfy.buildWorkflow(kontext, { prompt: "test", resolution: 512 });
+const kResWf = comfy.buildWorkflow(kontext, { prompt: "blue banana", resolution: 512 });
 const kLatents = Object.values(kResWf).filter((n) => n.class_type === "EmptySD3LatentImage");
 assert.ok(kLatents.length > 0, "flux-kontext must use EmptySD3LatentImage nodes");
 for (const node of kLatents) {
-  assert.equal(node.inputs.width, 512, "flux-kontext resolution must reach every latent width");
-  assert.equal(node.inputs.height, 512, "flux-kontext resolution must reach every latent height");
+  assert.ok(Array.isArray(node.inputs.width) && Array.isArray(node.inputs.height),
+    "linked latent dims must be preserved (they derive size from the reference image)");
 }
+const kText = Object.values(kResWf).filter((n) => n.class_type === "CLIPTextEncode").map((n) => n.inputs.text);
+assert.ok(kText.includes("blue banana"), "flux-kontext prompt must reach CLIPTextEncode");
+
+const kleinEdit = presets.find((p) => p.id === "flux2-klein-edit");
+const keWf = comfy.buildWorkflow(kleinEdit, { prompt: "blue banana", resolution: 512 });
+const keLatent = Object.values(keWf).find((n) => n.class_type === "EmptyFlux2LatentImage");
+assert.ok(keLatent && Array.isArray(keLatent.inputs.width) && Array.isArray(keLatent.inputs.height),
+  "flux2-klein-edit linked latent dims must be preserved");
+const keText = Object.values(keWf).filter((n) => n.class_type === "CLIPTextEncode").map((n) => n.inputs.text);
+assert.ok(keText.includes("blue banana"), "flux2-klein-edit prompt must reach CLIPTextEncode");
 
 for (const p of presets) {
   if (!p.workflow) continue;

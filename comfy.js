@@ -166,8 +166,11 @@ function buildWorkflow(preset, opts) {
         }
         if (!["EmptyLatentImage", "EmptyFlux2LatentImage", "EmptySD3LatentImage",
           "EmptyHiDreamO1LatentImage", "Flux2Scheduler"].includes(node.class_type)) continue;
-        if (Object.hasOwn(node.inputs, "width")) node.inputs.width = resolution;
-        if (Object.hasOwn(node.inputs, "height")) node.inputs.height = resolution;
+        // Only literal dims may be overridden. Linked dims ([node, slot])
+        // derive size from the reference image (Flux Kontext/Klein edit) —
+        // overwriting them with a square forces wrong proportions.
+        if (typeof node.inputs.width === "number") node.inputs.width = resolution;
+        if (typeof node.inputs.height === "number") node.inputs.height = resolution;
       }
     }
   }
