@@ -1,0 +1,55 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+async function main() {
+  const tmp = path.join(os.tmpdir(), "fig-krea2-noct-" + process.pid);
+  process.env.DATA_DIR = path.join(tmp, "data");
+  process.env.PLAYGROUND_MODELS = path.join(tmp, "playground");
+  process.env.HF_HUB_CACHE = path.join(tmp, "hf");
+  fs.rmSync(tmp, { recursive: true, force: true });
+
+  const modelCatalog = require("../model-catalog");
+  const preset = require("../preset-catalog.json").find((p) => p.id === "krea2-noct");
+  assert.ok(preset, "Krea2 Noct preset must exist");
+  assert.equal(preset.category, "create-images");
+  assert.equal(preset.mediaType, "image");
+  assert.equal(preset.unsupported, false);
+  assert.equal(preset.requiredModels.length, 3, "Noct reuses the Krea2 encoder and VAE");
+
+  const name = "Noctaluna/Krea2-Noct-Uncensored/KreaNoct_V4_int8_convrot.safetensors";
+  const entry = modelCatalog.all().find((m) => m.name === name);
+  assert.ok(entry, "catalog must contain the Noct V4 DiT");
+  assert.equal(entry.type, "unet");
+  assert.equal(entry.filename, "KreaNoct_V4_int8_convrot.safetensors");
+  assert.equal(entry.id, Buffer.from(`unet::${name}`).toString("base64"));
+  assert.ok(Math.abs(entry.gb - 12.57) < 0.2, `gb must be ~12.57, got ${entry.gb}`);
+  assert.equal(path.basename(modelCatalog.installedPath(entry)), "KreaNoct_V4_int8_convrot.safetensors");
+
+  const unet = Object.values(preset.workflow).find((n) => n.class_type === "UNETLoader");
+  assert.equal(unet.inputs.unet_name,
+    "Noctaluna---Krea2-Noct-Uncensored\\KreaNoct_V4_int8_convrot.safetensors");
+  const sampler = Object.values(preset.workflow).find((n) => n.class_type === "KSampler");
+  assert.equal(sampler.inputs.steps, 8);
+  assert.equal(sampler.inputs.cfg, 1);
+
+  const server = require("../server");
+  const listener = server.app.listen(0);
+  try {
+    await new Promise((r) => listener.once("listening", r));
+    const base = `http://127.0.0.1:${listener.address().port}`;
+    const req = await (await fetch(base + "/api/presets/krea2-noct/requirements")).json();
+    assert.ok(req.missing.some((m) => m.name === name),
+      "requirements must report the Noct DiT missing in an empty model tree");
+    const models = (await (await fetch(base + "/api/models")).json()).models;
+    assert.ok(models.some((m) => m.name === name), "/api/models must expose the Noct DiT");
+    console.log("figurine-krea2-noct tests PASS");
+  } finally {
+    await new Promise((r) => listener.close(r));
+  }
+}
+
+main().catch((e) => { console.error(e); process.exitCode = 1; });

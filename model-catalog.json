@@ -768,5 +768,15 @@
     "filename": "text_encoders/qwen3vl_8b_w4a8.safetensors",
     "preset": "Qwen-Image-2.1",
     "gb": 5.88
+  },
+  {
+    "id": "dW5ldDo6Tm9jdGFsdW5hL0tyZWEyLU5vY3QtVW5jZW5zb3JlZC9LcmVhTm9jdF9WNF9pbnQ4X2NvbnZyb3Quc2FmZXRlbnNvcnM=",
+    "name": "Noctaluna/Krea2-Noct-Uncensored/KreaNoct_V4_int8_convrot.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Noctaluna/Krea2-Noct-Uncensored",
+    "filename": "KreaNoct_V4_int8_convrot.safetensors",
+    "preset": "Krea2 Noct Uncensored",
+    "gb": 12.57
   }
 ]

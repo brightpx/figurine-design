@@ -8677,6 +8677,193 @@
     "unsupportedReason": null
   },
   {
+    "id": "krea2-noct",
+    "name": "Krea2 Noct Uncensored",
+    "category": "create-images",
+    "mediaType": "image",
+    "description": "Krea Noct V4 photoreal Krea 2 merge (uncensored fine-tune) — 8 steps on Intel Arc XPU, reuses the Krea 2 encoder/VAE.",
+    "extendedDescription": "Noctaluna Krea2-Noct-Uncensored V4 int8 — a photoreal merge on Krea 2 Turbo that follows explicit plain-caption prompts in 8 steps. Same encoder/VAE as Krea 2 Turbo; only the diffusion model differs.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 8,
+        "settingName": "steps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Noctaluna/Krea2-Noct-Uncensored/KreaNoct_V4_int8_convrot.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/Krea-2/text_encoders/qwen3vl_4b_int8_convrot.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Krea-2/vae/qwen_image_vae.safetensors"
+      }
+    ],
+    "workflow": {
+      "1": {
+        "class_type": "UNETLoader",
+        "inputs": {
+          "unet_name": "Noctaluna---Krea2-Noct-Uncensored\\KreaNoct_V4_int8_convrot.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "2": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "Comfy-Org---Krea-2\\text_encoders\\qwen3vl_4b_int8_convrot.safetensors",
+          "type": "krea2",
+          "device": "default"
+        }
+      },
+      "3": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "Comfy-Org---Krea-2\\vae\\qwen_image_vae.safetensors"
+        }
+      },
+      "4": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "text": "a natural editorial photograph",
+          "clip": [
+            "2",
+            0
+          ]
+        }
+      },
+      "5": {
+        "class_type": "ConditioningZeroOut",
+        "inputs": {
+          "conditioning": [
+            "4",
+            0
+          ]
+        }
+      },
+      "6": {
+        "class_type": "EmptyLatentImage",
+        "inputs": {
+          "width": 1024,
+          "height": 1024,
+          "batch_size": 1
+        }
+      },
+      "7": {
+        "class_type": "KSampler",
+        "inputs": {
+          "seed": 0,
+          "steps": 8,
+          "cfg": 1,
+          "sampler_name": "euler",
+          "scheduler": "simple",
+          "denoise": 1,
+          "model": [
+            "1",
+            0
+          ],
+          "positive": [
+            "4",
+            0
+          ],
+          "negative": [
+            "5",
+            0
+          ],
+          "latent_image": [
+            "6",
+            0
+          ]
+        }
+      },
+      "8": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "7",
+            0
+          ],
+          "vae": [
+            "3",
+            0
+          ]
+        }
+      },
+      "9": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "images": [
+            "8",
+            0
+          ],
+          "filename_prefix": "AIPG_Image"
+        }
+      }
+    },
+    "unsupported": false,
+    "unsupportedReason": null
+  },
+  {
     "id": "flux2-klein-4b",
     "name": "FLUX.2 Klein 4B",
     "category": "create-images",
