@@ -73,7 +73,7 @@ function fakeEl(tag) {
 }
 (async () => {
   const els = {};
-  for (const id of ["chatApp","chatMessages","chatModelPicker","chatResolution","chatComposer","chatAttach","chatAttachButton","chatPrompt","chatSend","chatClear","chatModelStrength","chatVividness","chatActiveNotice","chatAttachPreviewWrap","chatAttachPreview","chatAttachRemove","chatTranslate","chatLightbox","chatLightboxClose","chatLightboxImage","chatLightboxCaption"]) els[id]=fakeEl("div");
+  for (const id of ["chatApp","chatMessages","chatModelPicker","chatResolution","chatComposer","chatAttach","chatAttachButton","chatPrompt","chatSend","chatClear","chatModelStrength","chatVividness","chatActiveNotice","chatAttachPreviewWrap","chatAttachPreview","chatAttachRemove","chatTranslate","chatLightbox","chatLightboxClose","chatLightboxImage","chatLightboxCaption","chatSidebar","chatNewSession","chatSessionList","chatSidebarToggle","chatSidebarBackdrop"]) els[id]=fakeEl("div");
   els.chatResolution.value="1024"; els.chatAttach.parentElement=fakeEl("label");
   const store = new Map();
   const history = [
@@ -109,7 +109,7 @@ function fakeEl(tag) {
   // first send's requirements scan is slow (delayed below). Without client
   // serialization the second send's POST lands first and executes first.
   const els2 = {};
-  for (const id of ["chatApp","chatMessages","chatModelPicker","chatResolution","chatComposer","chatAttach","chatAttachButton","chatPrompt","chatSend","chatClear","chatModelStrength","chatVividness","chatActiveNotice","chatAttachPreviewWrap","chatAttachPreview","chatAttachRemove","chatTranslate","chatLightbox","chatLightboxClose","chatLightboxImage","chatLightboxCaption"]) els2[id]=fakeEl("div");
+  for (const id of ["chatApp","chatMessages","chatModelPicker","chatResolution","chatComposer","chatAttach","chatAttachButton","chatPrompt","chatSend","chatClear","chatModelStrength","chatVividness","chatActiveNotice","chatAttachPreviewWrap","chatAttachPreview","chatAttachRemove","chatTranslate","chatLightbox","chatLightboxClose","chatLightboxImage","chatLightboxCaption","chatSidebar","chatNewSession","chatSessionList","chatSidebarToggle","chatSidebarBackdrop"]) els2[id]=fakeEl("div");
   els2.chatResolution.value="1024"; els2.chatAttach.parentElement=fakeEl("label");
   const store2 = new Map();
   const genCalls = [];

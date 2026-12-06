@@ -100,6 +100,47 @@ assert.ok(/\.chatBubble--user[\s\S]*?margin-left:\s*auto/.test(css), "user bubbl
 assert.ok(/\.chatBubble--assistant[\s\S]*?margin-right:\s*auto/.test(css), "results go left");
 assert.ok(/min-height:\s*(44|46)px/.test(css), "tap targets must be at least 44px");
 
+// Multi-session sidebar: static column on desktop, off-canvas drawer on mobile.
+for (const id of [
+  "chatSidebar", "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
+]) {
+  assert.ok(html.includes(`id="${id}"`), `chat shell must expose #${id}`);
+}
+assert.ok(/<aside[^>]*id="chatSidebar"/.test(html), "session sidebar must be an aside landmark");
+assert.ok(/<main[^>]*id="chatMessages"/.test(html), "message list must remain the main landmark");
+assert.ok(html.indexOf('id="chatSidebar"') < html.indexOf('id="chatMessages"'),
+  "session sidebar must precede the message list in DOM order");
+assert.ok(html.indexOf('id="chatSessionList"') < html.indexOf('id="chatMessages"'),
+  "session list must precede the message list in DOM order");
+assert.ok(/<button[^>]*id="chatSidebarToggle"[^>]*aria-expanded="false"/.test(html),
+  "sidebar toggle must start collapsed with aria-expanded=false");
+assert.ok(/<button[^>]*id="chatSidebarToggle"[^>]*aria-controls="chatSidebar"/.test(html),
+  "sidebar toggle must control #chatSidebar");
+assert.ok(/<div[^>]*id="chatSidebarBackdrop"/.test(html),
+  "sidebar drawer must have a backdrop element");
+const sidebarMarkup = html.slice(html.indexOf('id="chatSidebar"'), html.indexOf("</aside>"));
+assert.ok(!sidebarMarkup.includes("chatModelPicker") && !sidebarMarkup.includes("chatSettings"),
+  "model picker and settings must stay in the always-visible header, not the sidebar");
+assert.ok(/#chatApp[^}]*flex-direction:\s*row/.test(baseCss),
+  "desktop shell must lay the sidebar and chat column out as a row");
+assert.ok(/\.chatSidebar[^}]*flex:\s*0 0 260px/.test(baseCss) && /\.chatSidebar[^}]*width:\s*260px/.test(baseCss),
+  "desktop sidebar must be a fixed 260px column");
+assert.ok(!/\.chatSidebar[^}]*position:\s*fixed/.test(baseCss),
+  "desktop sidebar must stay in normal flow");
+assert.ok(/\.chatSidebarToggle[^}]*display:\s*none/.test(baseCss),
+  "desktop sidebar is static, so the drawer toggle stays hidden");
+assert.ok(/\.chatMain[^}]*flex-direction:\s*column/.test(baseCss),
+  "chat column must stack header, messages and composer");
+assert.ok(/\.chatSessionItem/.test(css), "sidebar must style session rows");
+assert.ok(/\.chatSidebar[^}]*translateX\(-100%\)/.test(mobileCss),
+  "mobile sidebar must sit off-canvas with translateX(-100%)");
+assert.ok(/\.sidebar-open\s+\.chatSidebar[^}]*translateX\(0\)/.test(mobileCss),
+  "opening the drawer must slide the sidebar on-screen");
+assert.ok(/\.sidebar-open\s+\.chatSidebarBackdrop/.test(mobileCss),
+  "opening the drawer must show the backdrop");
+assert.ok(/\.chatSidebarToggle[^}]*display:\s*inline-flex/.test(mobileCss),
+  "the drawer toggle must be visible on mobile");
+
 assert.ok(js.includes("<optgroup") || js.includes('"optgroup"'), "picker must be grouped");
 assert.ok(js.includes("keydown") && js.includes("Enter") && js.includes("shiftKey"),
   "Enter sends, Shift+Enter inserts a newline");
@@ -183,6 +224,7 @@ async function main() {
     "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
     "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
     "chatClear", "chatModelStrength",
+    "chatSidebar", "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
   ]) {
     elements[id] = fakeEl("div");
   }
@@ -250,6 +292,7 @@ async function main() {
     "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
     "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
     "chatClear", "chatModelStrength",
+    "chatSidebar", "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
   ]) {
     emptyElements[id] = fakeEl("div");
   }
@@ -292,6 +335,7 @@ async function main() {
       "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
       "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
       "chatClear", "chatModelStrength",
+      "chatSidebar", "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
     ]) {
       els[id] = fakeEl("div");
     }
