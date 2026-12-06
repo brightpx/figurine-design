@@ -4,6 +4,9 @@
 
   const STORAGE_KEY = "figurineChat";
   const PROFILE_KEY = "figurineProfile";
+  // Remember the last active session per (normalized) profile so a page
+  // refresh reopens it. JSON object: profile name -> session id string.
+  const ACTIVE_SESSION_KEY = "figurineActiveSessionByProfile";
   const DEFAULT_TITLE = "แชทใหม่";
   const SAVE_DEBOUNCE_MS = 400;
   const OWNER_MAX = 40;
@@ -141,6 +144,55 @@
     } catch (_) {
       return "";
     }
+  }
+
+  // ---- Last active session per profile (survives page refresh) -------------
+  // Reads/writes are best effort: storage may be disabled; corrupt or
+  // non-object JSON is treated as an empty map.
+  function readActiveSessionMap() {
+    // Null-prototype map; only string session ids are kept. Corrupt or
+    // non-object JSON (and non-string values) are treated as absent.
+    const empty = () => Object.create(null);
+    try {
+      const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return empty();
+      const map = empty();
+      for (const key of Object.keys(parsed)) {
+        if (typeof parsed[key] === "string" && parsed[key]) map[key] = parsed[key];
+      }
+      return map;
+    } catch (_) {
+      return empty();
+    }
+  }
+
+  function readStoredActiveSession(profile) {
+    const map = readActiveSessionMap();
+    const id = map[normalizeProfile(profile)];
+    return typeof id === "string" && id ? id : null;
+  }
+
+  function rememberActiveSession(profile, id) {
+    try {
+      const sessionId = id === null || id === undefined ? "" : String(id);
+      if (!sessionId) return;
+      const map = readActiveSessionMap();
+      map[normalizeProfile(profile)] = sessionId;
+      localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(map));
+    } catch (_) { /* storage disabled */ }
+  }
+
+  function clearStoredActiveSession(profile, id) {
+    try {
+      const key = normalizeProfile(profile);
+      const map = readActiveSessionMap();
+      if (!Object.prototype.hasOwnProperty.call(map, key)) return;
+      // Only clear when the stored entry actually points at the removed id.
+      if (id !== undefined && id !== null && map[key] !== String(id)) return;
+      delete map[key];
+      localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(map));
+    } catch (_) { /* storage disabled */ }
   }
 
   function readLegacyHistory() {
@@ -753,8 +805,16 @@
     if (!sessionList.length) {
       await createSession();
     } else {
+      // Target selection: in-memory activeSessionId if still listed ->
+      // remembered session for requestedProfile if listed -> most recent.
+      // A stored id from another profile can never match: it is keyed by
+      // profile and only accepted when present in this profile's list, and
+      // openSession re-checks ownership.
+      const storedId = readStoredActiveSession(requestedProfile);
       const target = sessionList.some((session) => session.id === activeSessionId)
-        ? activeSessionId : sessionList[0].id;
+        ? activeSessionId
+        : (storedId && sessionList.some((session) => session.id === storedId)
+          ? storedId : sessionList[0].id);
       await openSession(target);
     }
     return true;
@@ -826,6 +886,12 @@
     // Freshly loaded session is clean; restore() may re-mark dirty below.
     saveDirty = false;
     await restore();
+    // Remember the last active session per current profile for reloads; only
+    // record when this open is still current (not superseded by a newer
+    // open/create/profile switch while awaiting).
+    if (token === openSeq && activeSessionId === requestedId) {
+      rememberActiveSession(profileName, requestedId);
+    }
     return token === openSeq && activeSessionId === requestedId;
   }
 
@@ -876,6 +942,9 @@
     renderSessionList();
     closeSidebar();
     focusComposer();
+    // Remember the last active session per current profile for reloads.
+    // Reached only when creation is still current (token re-checked above).
+    rememberActiveSession(profileName, created.id);
     return true;
   }
 
@@ -922,6 +991,9 @@
     sessionList = sessionList.filter((session) => session.id !== id);
     if (wasActive) messages = [];
     renderSessionList();
+    // Clear a dangling remembered id BEFORE the fallback open/create; the
+    // fallback itself records the new active session for the current profile.
+    clearStoredActiveSession(profileName, id);
     if (wasActive) {
       if (sessionList.length) await openSession(sessionList[0].id);
       else await createSession();

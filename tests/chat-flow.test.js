@@ -1948,5 +1948,171 @@ function boot(options) {
     assert.equal(box.chatApi.store.get("s2").title, "เดียวกัน", "manual duplicate title persisted");
   }
 
+  // ---- Restore last active session per profile on reload -------------------
+  const ACTIVE_SESSION_KEY = "figurineActiveSessionByProfile";
+  function rememberedMap(box) {
+    try { return JSON.parse(box.store.get(ACTIVE_SESSION_KEY) || "{}"); } catch (_) { return {}; }
+  }
+  function sessionItem(box, id) {
+    return (box.els.chatSessionList.children || [])
+      .map((row) => (row.children || []).find((c) => String(c.className || "").split(/\s+/).includes("chatSessionItem")))
+      .find((item) => item && item.getAttribute("data-session-id") === id) || null;
+  }
+  async function reloadChat(box) {
+    // Simulate a page reload: re-init a fresh VM realm against the SAME
+    // localStorage stub + backend chat API.
+    vm.runInNewContext(js, box.sandbox);
+    await flush(12);
+    return box.sandbox.window.ChatUI;
+  }
+
+  // R1: two sessions under one profile; open the OLDER (non-first) one via UI
+  // flow; simulate page reload -> rendered messages are that session's, not
+  // sessionList[0]'s. Remembered per profile under the documented storage key.
+  {
+    const box = boot({
+      profile: "alice",
+      sessions: [
+        { id: "s1", title: "First", messages: [{ id: "m1", role: "user", type: "text", text: "s1 msg" }] },
+        { id: "s2", title: "Second", messages: [{ id: "m2", role: "user", type: "text", text: "s2 msg" }] },
+      ],
+    });
+    await flush(10);
+    assert.equal(box.sandbox.window.ChatUI.getSessionList()[0].id, "s1",
+      "most recent session is sessionList[0]; s2 is the older non-first session");
+    const item = sessionItem(box, "s2");
+    assert.ok(item, "sidebar renders s2");
+    item.listeners.click({ stopPropagation() {} }); // open older session via UI flow
+    await flush(12);
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s2", "older session is active before reload");
+    assert.equal(rememberedMap(box).alice, "s2",
+      "last active session is remembered under the normalized profile key");
+    await reloadChat(box);
+    const texts = bubbleTexts(box.els.chatMessages);
+    assert.ok(texts.includes("s2 msg"), "after reload, rendered messages are the remembered session's");
+    assert.ok(!texts.includes("s1 msg"), "after reload, sessionList[0] is NOT what renders");
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s2",
+      "after reload, the remembered session is active");
+  }
+
+  // R2: two profiles each with a remembered session; switch away and back
+  // (and reload) -> each restores its OWN last session, cross-profile safe.
+  {
+    const box = boot({
+      profile: "alice",
+      sessions: [
+        { id: "a1", owner: "alice", title: "A1", messages: [{ id: "am1", role: "user", type: "text", text: "alice one" }] },
+        { id: "a2", owner: "alice", title: "A2", messages: [{ id: "am2", role: "user", type: "text", text: "alice two" }] },
+        { id: "b1", owner: "bob", title: "B1", messages: [{ id: "bm1", role: "user", type: "text", text: "bob one" }] },
+        { id: "b2", owner: "bob", title: "B2", messages: [{ id: "bm2", role: "user", type: "text", text: "bob two" }] },
+      ],
+    });
+    await flush(10);
+    await box.sandbox.window.ChatUI.openSession("a2"); // remember alice -> a2
+    await flush(4);
+    box.els.chatProfileName.value = "bob";
+    box.els.chatProfileName.listeners.change(); // switch to bob
+    await flush(14);
+    await box.sandbox.window.ChatUI.openSession("b2"); // remember bob -> b2
+    await flush(4);
+    // Switch away and back.
+    box.els.chatProfileName.value = "alice";
+    box.els.chatProfileName.listeners.change();
+    await flush(14);
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "a2",
+      "switching back to alice restores alice's remembered session");
+    assert.ok(bubbleTexts(box.els.chatMessages).includes("alice two"));
+    assert.ok(!bubbleTexts(box.els.chatMessages).includes("bob two"));
+    box.els.chatProfileName.value = "bob";
+    box.els.chatProfileName.listeners.change();
+    await flush(14);
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "b2",
+      "switching to bob restores bob's remembered session");
+    assert.ok(bubbleTexts(box.els.chatMessages).includes("bob two"));
+    assert.ok(!bubbleTexts(box.els.chatMessages).includes("alice two"));
+    const map = rememberedMap(box);
+    assert.equal(map.alice, "a2", "alice's remembered session is kept");
+    assert.equal(map.bob, "b2", "bob's remembered session is kept");
+    // Cross-profile safety: alice's remembered id must never open under bob.
+    assert.equal(box.sandbox.window.ChatUI.getSessionList().every((s) => s.owner === "bob"), true,
+      "bob's list contains only bob-owned sessions");
+    // Full reload in bob's profile restores bob's own remembered session.
+    await reloadChat(box);
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "b2",
+      "reload restores the remembered session for the current profile only");
+    assert.equal(box.sandbox.window.ChatUI.getProfile(), "bob");
+  }
+
+  // R3: remembered session no longer exists -> reload falls back to
+  // most-recent/existing session without error. deleteSession flow AND stub removal.
+  {
+    // Part A: deleteSession flow clears the dangling remembered id.
+    let box = boot({
+      profile: "alice",
+      sessions: [
+        { id: "s1", title: "First", messages: [{ id: "m1", role: "user", type: "text", text: "s1 msg" }] },
+        { id: "s2", title: "Second", messages: [{ id: "m2", role: "user", type: "text", text: "s2 msg" }] },
+      ],
+    });
+    await flush(10);
+    await box.sandbox.window.ChatUI.openSession("s2");
+    await flush(4);
+    assert.equal(rememberedMap(box).alice, "s2", "s2 remembered");
+    await box.sandbox.window.ChatUI.deleteSession("s2");
+    await flush(6);
+    assert.notEqual(rememberedMap(box).alice, "s2",
+      "deleteSession clears/replaces the remembered id; no dangling s2");
+    await reloadChat(box);
+    assert.ok(box.sandbox.window.ChatUI.getSessionList().some((s) => s.id === box.sandbox.window.ChatUI.getActiveSessionId()),
+      "after deletion + reload, active session exists in the list");
+    assert.ok(bubbleTexts(box.els.chatMessages).length >= 0, "no crash");
+    // Part B: stub removal out-of-band leaves a dangling stored id; reload still falls back.
+    box = boot({
+      profile: "alice",
+      sessions: [
+        { id: "s1", title: "First", messages: [{ id: "m1", role: "user", type: "text", text: "s1 msg" }] },
+        { id: "s2", title: "Second", messages: [{ id: "m2", role: "user", type: "text", text: "s2 msg" }] },
+      ],
+    });
+    await flush(10);
+    await box.sandbox.window.ChatUI.openSession("s2");
+    await flush(4);
+    assert.equal(rememberedMap(box).alice, "s2", "s2 remembered");
+    box.chatApi.store.delete("s2"); // remembered session no longer exists
+    assert.equal(rememberedMap(box).alice, "s2", "stored id still says s2 (dangling)");
+    await reloadChat(box);
+    const active = box.sandbox.window.ChatUI.getActiveSessionId();
+    assert.equal(active, "s1", "falls back to most-recent/existing session");
+    assert.ok(bubbleTexts(box.els.chatMessages).includes("s1 msg"));
+    assert.ok(!bubbleTexts(box.els.chatMessages).includes("s2 msg"));
+  }
+
+  // R4: corrupt stored value (invalid JSON) -> graceful fallback to most recent, no crash.
+  {
+    const box = boot({
+      profile: "alice",
+      sessions: [
+        { id: "s1", title: "First", messages: [{ id: "m1", role: "user", type: "text", text: "s1 msg" }] },
+        { id: "s2", title: "Second", messages: [{ id: "m2", role: "user", type: "text", text: "s2 msg" }] },
+      ],
+    });
+    await flush(10);
+    box.store.set(ACTIVE_SESSION_KEY, "{ this is not valid JSON !!!");
+    await reloadChat(box); // must not throw
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s1",
+      "corrupt stored value falls back to most recent session");
+    assert.ok(bubbleTexts(box.els.chatMessages).includes("s1 msg"));
+    // Non-object JSON is also treated as empty.
+    box.store.set(ACTIVE_SESSION_KEY, "5");
+    await reloadChat(box);
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s1", "non-object JSON treated as {}");
+    box.store.set(ACTIVE_SESSION_KEY, "[]");
+    await reloadChat(box);
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s1", "array JSON treated as {}");
+    box.store.set(ACTIVE_SESSION_KEY, "\"s2\"");
+    await reloadChat(box);
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s1", "string JSON treated as {}");
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });
