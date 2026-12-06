@@ -56,7 +56,7 @@ async function main() {
   assert.equal(latent.inputs.width, 1024);
   assert.equal(latent.inputs.height, 1536);
   const resSetting = preset.settings.find((s) => s.settingName === "resolution");
-  assert.equal(resSetting.defaultValue, "1024x1536");
+  assert.equal(resSetting.defaultValue, "768x1024", "smaller portrait default; 1024x1536 remains selectable");
 
   const server = require("../server");
   const listener = server.app.listen(0);

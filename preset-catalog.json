@@ -8713,7 +8713,7 @@
         "label": "Resolution",
         "displayed": false,
         "modifiable": true,
-        "defaultValue": "1024x1536",
+        "defaultValue": "768x1024",
         "settingName": "resolution"
       },
       {

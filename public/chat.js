@@ -832,7 +832,7 @@
     }
     const resolutionSelect = byId("chatResolution");
     const savedResolution = lastPreset && String(lastPreset.resolution);
-    if (resolutionSelect && ["512", "768", "1024", "1536"].includes(savedResolution)) {
+    if (resolutionSelect && ["512", "768", "1024", "1536", "1024x1536"].includes(savedResolution)) {
       resolutionSelect.value = savedResolution;
     }
     for (const message of messages) {
@@ -1112,14 +1112,15 @@
 
     const picker = byId("chatModelPicker");
     const resolution = byId("chatResolution");
-    const requested = Number(resolution ? resolution.value : 1024);
+    const resRaw = resolution ? String(resolution.value || "") : "";
+    const requested = /^\d+x\d+$/.test(resRaw) ? resRaw : Number(resRaw || 1024);
     const msg = {
       id: newId(),
       role: "user",
       type: file ? "image" : "text",
       text,
       presetId: picker ? String(picker.value || "") : "",
-      resolution: Number.isFinite(requested) ? requested : 1024,
+      resolution: typeof requested === "string" ? requested : (Number.isFinite(requested) ? requested : 1024),
       createdAt: Date.now(),
     };
     if (file) msg.fileName = file.name;
