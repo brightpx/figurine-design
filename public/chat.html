@@ -11,8 +11,11 @@
   <aside id="chatSidebar" class="chatSidebar" aria-label="รายการแชท">
     <div class="chatSidebarHead">
       <strong class="chatSidebarTitle">แชททั้งหมด</strong>
-      <button id="chatNewSession" type="button" class="chatNewSession">＋ แชทใหม่</button>
+      <button id="chatNewSession" type="button" class="chatNewSession">+ แชทใหม่</button>
     </div>
+    <label class="chatProfile" for="chatProfileName">โปรไฟล์
+      <input id="chatProfileName" type="text" maxlength="40" placeholder="ชื่อโปรไฟล์" autocomplete="nickname">
+    </label>
     <div id="chatSessionList" class="chatSessionList" role="list" aria-label="แชทที่บันทึกไว้"></div>
   </aside>
   <div id="chatSidebarBackdrop" class="chatSidebarBackdrop" aria-hidden="true"></div>

@@ -3,6 +3,10 @@
   "use strict";
 
   const STORAGE_KEY = "figurineChat";
+  const PROFILE_KEY = "figurineProfile";
+  const DEFAULT_TITLE = "แชทใหม่";
+  const SAVE_DEBOUNCE_MS = 400;
+  const OWNER_MAX = 40;
   const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
   const DEFAULT_NOTE = "กด + เลือก ไฟล์ส่วนตัว = แกลเลอรี · รูปไม่เกิน 15MB · ประมวลผลในเครื่อง";
   const STATUS_TEXT = {
@@ -18,6 +22,14 @@
   let messages = [];
   let pendingFile = null;
   let onSend = null;
+  // Server-backed session lifecycle state.
+  let sessionList = [];
+  let activeSessionId = null;
+  let activeTitle = DEFAULT_TITLE;
+  let profileName = "";
+  let saveTimer = null;
+  let saveChain = Promise.resolve();
+  let profileSwitching = false;
   const activeJobs = new Map();
   const pollFailures = new Map();
   const activeDownloads = new Map();
@@ -25,7 +37,6 @@
   const presetsById = new Map();
   let presetsReady = Promise.resolve();
   let presetsSettled = false;
-  let initialRenderDone = false;
   let batching = false;
   let attachObjectUrl = null;
   // Serializes only the job-creation phase (requirements scan + POST) in
@@ -94,23 +105,398 @@
       /\.glb(?:$|\?)/i.test(String(msg.imageUrl || ""));
   }
 
-  function persist(list) {
+  function normalizeProfile(value) {
+    return Array.from(String(value || "").trim()).slice(0, OWNER_MAX).join("").trim();
+  }
+
+  function readStoredProfile() {
     try {
-      localStorage.setItem("figurineChat", JSON.stringify(Array.isArray(list) ? list : messages));
+      return normalizeProfile(localStorage.getItem(PROFILE_KEY));
     } catch (_) {
-      // Storage may be disabled or full; keep the in-memory conversation usable.
+      return "";
     }
   }
 
-  function load() {
+  function readLegacyHistory() {
     try {
-      const raw = localStorage.getItem("figurineChat");
+      const raw = localStorage.getItem(STORAGE_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed : [];
     } catch (_) {
       return [];
     }
   }
+
+  function load() {
+    return readLegacyHistory();
+  }
+
+  function jsonOptions(method, payload) {
+    return {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload || {}),
+    };
+  }
+
+  function titleFromMessages(list) {
+    const source = Array.isArray(list) ? list : [];
+    const first = source.find((message) => message && String(message.role || "").toLowerCase() === "user" &&
+      typeof message.text === "string" && message.text.trim());
+    if (!first) return DEFAULT_TITLE;
+    const collapsed = first.text.replace(/\s+/g, " ").trim();
+    const title = Array.from(collapsed).slice(0, 40).join("").trim();
+    return title || DEFAULT_TITLE;
+  }
+
+  function currentTitle() {
+    if (activeTitle && activeTitle !== DEFAULT_TITLE) return activeTitle;
+    return titleFromMessages(messages);
+  }
+
+  function findSummary(id) {
+    return sessionList.find((session) => session && session.id === id) || null;
+  }
+
+  function sortSessions() {
+    sessionList.sort((a, b) =>
+      String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")) ||
+      String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  }
+
+  function summaryFromRecord(record, listOverride) {
+    const count = Array.isArray(listOverride) ? listOverride.length
+      : Array.isArray(record.messages) ? record.messages.length
+        : Number(record.messageCount) || 0;
+    return {
+      id: String(record.id),
+      title: record.title || DEFAULT_TITLE,
+      owner: record.owner || "",
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+      messageCount: count,
+    };
+  }
+
+  function upsertSummary(record, listOverride) {
+    if (!record || !record.id) return;
+    const summary = summaryFromRecord(record, listOverride);
+    const index = sessionList.findIndex((session) => session.id === summary.id);
+    if (index >= 0) sessionList[index] = Object.assign({}, sessionList[index], summary);
+    else sessionList.push(summary);
+    sortSessions();
+  }
+
+  function metaText(session) {
+    const count = Number(session.messageCount) || 0;
+    const raw = String(session.updatedAt || "");
+    const date = /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : "";
+    return count + " ข้อความ" + (date ? " · " + date : "");
+  }
+
+  function renderSessionList() {
+    const host = byId("chatSessionList");
+    if (!host) return;
+    const nodes = [];
+    for (const session of sessionList) {
+      if (!session || !session.id) continue;
+      const row = doc.createElement("div");
+      row.className = "chatSessionRow";
+      const item = doc.createElement("button");
+      item.type = "button";
+      item.className = "chatSessionItem";
+      item.setAttribute("data-session-id", String(session.id));
+      if (session.id === activeSessionId) {
+        item.classList.add("isActive");
+        item.setAttribute("aria-current", "true");
+      }
+      const title = doc.createElement("span");
+      title.className = "chatSessionTitle";
+      title.textContent = String(session.title || DEFAULT_TITLE);
+      const meta = doc.createElement("span");
+      meta.className = "chatSessionMeta";
+      meta.textContent = metaText(session);
+      item.appendChild(title);
+      item.appendChild(meta);
+      if (typeof item.addEventListener === "function") {
+        item.addEventListener("click", () => {
+          if (session.id === activeSessionId) { closeSidebar(); return; }
+          void openSession(session.id);
+        });
+      }
+      const remove = doc.createElement("button");
+      remove.type = "button";
+      remove.className = "chatSessionDelete";
+      remove.setAttribute("aria-label", "ลบแชท");
+      remove.title = "ลบแชท";
+      remove.textContent = "×";
+      if (typeof remove.addEventListener === "function") {
+        remove.addEventListener("click", (event) => {
+          if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+          void deleteSession(session.id);
+        });
+      }
+      row.appendChild(item);
+      row.appendChild(remove);
+      nodes.push(row);
+    }
+    if (!nodes.length) {
+      const empty = doc.createElement("p");
+      empty.className = "chatSidebarEmpty";
+      empty.textContent = "ยังไม่มีแชท";
+      nodes.push(empty);
+    }
+    if (typeof host.replaceChildren === "function") host.replaceChildren(...nodes);
+    else {
+      while (host.firstChild) host.removeChild(host.firstChild);
+      for (const node of nodes) host.appendChild(node);
+    }
+  }
+
+  function closeSidebar() {
+    const app = byId("chatApp");
+    if (app && app.classList) app.classList.remove("sidebar-open");
+    const toggle = byId("chatSidebarToggle");
+    if (toggle) toggle.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleSidebar() {
+    const app = byId("chatApp");
+    if (!app || !app.classList) return;
+    const open = !app.classList.contains("sidebar-open");
+    if (open) app.classList.add("sidebar-open");
+    else app.classList.remove("sidebar-open");
+    const toggle = byId("chatSidebarToggle");
+    if (toggle) toggle.setAttribute("aria-expanded", String(open));
+  }
+
+  function stopActivePolls() {
+    for (const timer of activeJobs.values()) {
+      try { clearTimeout(timer); } catch (_) { /* best effort */ }
+    }
+    activeJobs.clear();
+    pollFailures.clear();
+    activeDownloads.clear();
+  }
+
+  function focusComposer() {
+    const input = byId("chatPrompt");
+    if (input && typeof input.focus === "function") input.focus();
+  }
+
+  // Existing call sites keep using persist(); it now schedules a server PUT.
+  function persist(list) {
+    void list;
+    scheduleSave();
+  }
+
+  function scheduleSave() {
+    if (!activeSessionId) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      const id = activeSessionId;
+      if (!id) return;
+      performSave(id, messages.slice(), currentTitle());
+    }, SAVE_DEBOUNCE_MS);
+  }
+
+  function performSave(id, list, title) {
+    const payload = JSON.stringify({ messages: Array.isArray(list) ? list : messages.slice(), title });
+    const run = () => requestJson("/api/chats/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: payload,
+    }).then((saved) => {
+      if (!saved || !saved.id) return;
+      if (sessionList.some((session) => session.id === saved.id)) {
+        upsertSummary(saved);
+        if (activeSessionId === saved.id) activeTitle = saved.title || activeTitle;
+        renderSessionList();
+      }
+    }).catch((error) => {
+      showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error));
+    });
+    saveChain = saveChain.then(run, run);
+    return saveChain;
+  }
+
+  async function flushSave() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    if (!activeSessionId) {
+      await saveChain;
+      return;
+    }
+    const id = activeSessionId;
+    performSave(id, messages.slice(), currentTitle());
+    await saveChain;
+  }
+
+  async function loadSessions() {
+    const requestedProfile = profileName;
+    let list;
+    try {
+      const data = await requestJson("/api/chats?owner=" + encodeURIComponent(requestedProfile));
+      list = Array.isArray(data) ? data : [];
+    } catch (error) {
+      showNotice("โหลดรายการแชทไม่สำเร็จ: " + errorText(error));
+      return false;
+    }
+    if (requestedProfile !== profileName) return false;
+    sessionList = list.filter((session) => session && session.id).map((session) => ({
+      id: String(session.id),
+      title: session.title || DEFAULT_TITLE,
+      owner: session.owner || "",
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      messageCount: Number(session.messageCount) || 0,
+    }));
+    renderSessionList();
+    if (!sessionList.length) {
+      const legacy = readLegacyHistory();
+      if (legacy.length) {
+        try {
+          await migrateLegacy(legacy, requestedProfile);
+        } catch (error) {
+          showNotice("ย้ายประวัติแชทเดิมไม่สำเร็จ: " + errorText(error));
+        }
+      }
+    }
+    if (requestedProfile !== profileName) return false;
+    if (!sessionList.length) {
+      await createSession();
+    } else {
+      const target = sessionList.some((session) => session.id === activeSessionId)
+        ? activeSessionId : sessionList[0].id;
+      await openSession(target);
+    }
+    return true;
+  }
+
+  async function migrateLegacy(legacy, profile) {
+    const created = await requestJson("/api/chats", jsonOptions("POST", { owner: profile }));
+    if (!created || !created.id) throw new Error("เซิร์ฟเวอร์ไม่ส่งรหัสแชทกลับมา");
+    const title = titleFromMessages(legacy);
+    const saved = await requestJson("/api/chats/" + encodeURIComponent(created.id),
+      jsonOptions("PUT", { messages: legacy, title }));
+    try { localStorage.removeItem(STORAGE_KEY); } catch (_) { /* storage disabled */ }
+    upsertSummary(saved && saved.id ? saved : Object.assign({}, created, { title, messages: legacy }), legacy);
+    renderSessionList();
+  }
+  async function openSession(id) {
+    if (!id) return false;
+    await flushSave();
+    stopActivePolls();
+    activeSessionId = id;
+    const summary = findSummary(id);
+    activeTitle = summary ? summary.title : DEFAULT_TITLE;
+    renderSessionList();
+    closeSidebar();
+    let session;
+    try {
+      session = await requestJson("/api/chats/" + encodeURIComponent(id));
+    } catch (error) {
+      if (error && error.status === 404) {
+        sessionList = sessionList.filter((item) => item.id !== id);
+        if (activeSessionId === id) activeSessionId = null;
+        renderSessionList();
+        if (sessionList.length) return openSession(sessionList[0].id);
+        return createSession();
+      }
+      showNotice("เปิดแชทไม่สำเร็จ: " + errorText(error));
+      return false;
+    }
+    if (activeSessionId !== id) return false;
+    messages = Array.isArray(session.messages) ? session.messages.slice() : [];
+    activeTitle = session.title || DEFAULT_TITLE;
+    upsertSummary(session, messages);
+    render(messages);
+    renderSessionList();
+    await restore();
+    return activeSessionId === id;
+  }
+
+  async function createSession() {
+    await flushSave();
+    stopActivePolls();
+    let created;
+    try {
+      created = await requestJson("/api/chats", jsonOptions("POST", { owner: profileName }));
+    } catch (error) {
+      showNotice("สร้างแชทใหม่ไม่สำเร็จ: " + errorText(error));
+      return false;
+    }
+    if (!created || !created.id) {
+      showNotice("สร้างแชทใหม่ไม่สำเร็จ");
+      return false;
+    }
+    activeSessionId = created.id;
+    activeTitle = created.title || DEFAULT_TITLE;
+    messages = [];
+    upsertSummary(created, messages);
+    render(messages);
+    renderSessionList();
+    closeSidebar();
+    focusComposer();
+    return true;
+  }
+
+  async function deleteSession(id) {
+    if (!id) return false;
+    const wasActive = activeSessionId === id;
+    if (wasActive && saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    try {
+      await requestJson("/api/chats/" + encodeURIComponent(id), { method: "DELETE" });
+    } catch (error) {
+      if (!error || error.status !== 404) {
+        showNotice("ลบแชทไม่สำเร็จ: " + errorText(error));
+        return false;
+      }
+    }
+    sessionList = sessionList.filter((session) => session.id !== id);
+    if (wasActive) {
+      activeSessionId = null;
+      messages = [];
+      stopActivePolls();
+    }
+    renderSessionList();
+    if (wasActive) {
+      if (sessionList.length) await openSession(sessionList[0].id);
+      else await createSession();
+    }
+    return true;
+  }
+
+  async function applyProfile() {
+    if (profileSwitching) return;
+    const input = byId("chatProfileName");
+    const next = normalizeProfile(input ? input.value : profileName);
+    if (input) input.value = next;
+    try { localStorage.setItem(PROFILE_KEY, next); } catch (_) { /* storage disabled */ }
+    if (next === profileName) return;
+    profileSwitching = true;
+    try {
+      await flushSave();
+      profileName = next;
+      activeSessionId = null;
+      sessionList = [];
+      messages = [];
+      stopActivePolls();
+      renderSessionList();
+      render(messages);
+      await loadSessions();
+    } finally {
+      profileSwitching = false;
+    }
+  }
+
+
 
   function createBubble(msg) {
     const el = doc.createElement("div");
@@ -515,12 +901,16 @@
 
   function scheduleJobPoll(messageId, jobId) {
     if (!jobId || activeJobs.has(jobId)) return;
+    // Capture the owning session: a switch must discard this poll entirely.
+    const sessionId = activeSessionId;
     const timer = setTimeout(async () => {
       activeJobs.delete(jobId);
+      if (activeSessionId !== sessionId) return;
       const message = getMessage(messageId);
       if (!message || message.jobId !== jobId) return;
       try {
         const job = await requestJson("/api/jobs/" + encodeURIComponent(jobId));
+        if (activeSessionId !== sessionId) return;
         if (root && root.ChatContext && typeof root.ChatContext.reconcileJobs === "function") {
           messages = root.ChatContext.reconcileJobs(messages, { [jobId]: job });
           persist(messages);
@@ -528,9 +918,11 @@
         applyJob(messageId, job);
         if (job.status === "running" || job.status === "queued") {
           await refreshJobProgress(messageId, job);
+          if (activeSessionId !== sessionId) return;
           scheduleJobPoll(messageId, jobId);
         }
       } catch (error) {
+        if (activeSessionId !== sessionId) return;
         const transient = error.status !== 404;
         const failures = transient ? (pollFailures.get(jobId) || 0) + 1 : 999;
         if (transient) pollFailures.set(jobId, failures);
@@ -545,8 +937,10 @@
           updateMessage(messageId, {
             error: "เชื่อมต่อใหม่ (" + failures + "/2): " + errorText(error),
           });
-          const timer = setTimeout(() => scheduleJobPoll(messageId, jobId), 5000);
-          activeJobs.set(jobId, timer);
+          const retry = setTimeout(() => {
+            if (activeSessionId === sessionId) scheduleJobPoll(messageId, jobId);
+          }, 5000);
+          activeJobs.set(jobId, retry);
         }
       }
     }, 3000);
@@ -817,11 +1211,12 @@
 
   async function restore() {
     await presetsReady;
+    const sessionId = activeSessionId;
+    if (!sessionId) return messages.slice();
     presetsSettled = true;
     batching = true;
     try {
-    if (!initialRenderDone) render(load());
-    else initialRenderDone = false;
+    if (activeSessionId !== sessionId) return [];
     for (const button of doc.querySelectorAll ? doc.querySelectorAll(".chatRetry") : []) {
       button.disabled = false;
     }
@@ -839,6 +1234,7 @@
       resolutionSelect.value = savedResolution;
     }
     for (const message of messages) {
+      if (activeSessionId !== sessionId) return [];
       if (!message || !message.jobId) continue;
       if (message.status === "done" && !message.imageUrl) {
         updateMessage(message.id, {
@@ -852,20 +1248,27 @@
       message.status !== "done" && message.status !== "failed");
     const pendingDownloads = messages.filter((message) => message && message.downloading &&
       Array.isArray(message.modelRequirements) && message.modelRequirements.length);
+    if (activeSessionId !== sessionId) return [];
     const resumedDownloads = pendingDownloads.map((message) => resumeModelDownloads(message.id));
     await Promise.all(withJobs.map(async (message) => {
       try {
         const job = await requestJson("/api/jobs/" + encodeURIComponent(message.jobId));
+        if (activeSessionId !== sessionId) return;
         if (root && root.ChatContext && typeof root.ChatContext.reconcileJobs === "function") {
-          messages = root.ChatContext.reconcileJobs(messages, { [message.jobId]: job });
-          persist(messages);
+          const next = root.ChatContext.reconcileJobs(messages, { [message.jobId]: job });
+          if (activeSessionId === sessionId) {
+            messages = next;
+            persist(messages);
+          }
         }
         applyJob(message.id, job);
         if (job.status === "running" || job.status === "queued") {
           await refreshJobProgress(message.id, job);
+          if (activeSessionId !== sessionId) return;
           scheduleJobPoll(message.id, message.jobId);
         }
       } catch (error) {
+        if (activeSessionId !== sessionId) return;
         if (error.status === 404) {
           updateMessage(message.id, {
             status: "failed",
@@ -878,10 +1281,11 @@
       }
     }));
     await Promise.all(resumedDownloads);
+    if (activeSessionId !== sessionId) return [];
     return messages.slice();
     } finally {
       batching = false;
-      render(messages);
+      if (activeSessionId === sessionId) render(messages);
     }
   }
 
@@ -1084,25 +1488,9 @@
     }
   }
 
+  // The old single-chat "clear" is now the shared new-session path.
   function newChat() {
-    for (const timer of activeJobs.values()) clearTimeout(timer);
-    activeJobs.clear();
-    activeDownloads.clear();
-    sourceFiles.clear();
-    pendingFile = null;
-    const attach = byId("chatAttach");
-    if (attach) {
-      attach.value = "";
-      showAttachPreview(null);
-      refreshAttach(attach);
-    }
-    const prompt = byId("chatPrompt");
-    if (prompt) prompt.value = "";
-    closeImageViewer();
-    messages = [];
-    initialRenderDone = false;
-    try { localStorage.removeItem("figurineChat"); } catch (_) { /* storage disabled */ }
-    render(messages);
+    return createSession();
   }
 
   function submitComposer() {
@@ -1153,7 +1541,9 @@
     if (!root || typeof root.innerWidth !== "number") return;
     const app = byId("chatApp");
     if (app && typeof app.style !== "undefined") {
-      app.style.maxWidth = Math.min(root.innerWidth, 768) + "px";
+      // Only clamp on narrow screens; desktop must leave room for the sidebar.
+      if (root.innerWidth < 768) app.style.maxWidth = Math.min(root.innerWidth, 768) + "px";
+      else app.style.maxWidth = "";
       app.style.overflowX = "hidden";
     }
     if (doc && doc.documentElement && doc.documentElement.style) {
@@ -1173,16 +1563,31 @@
     const sendButton = byId("chatSend");
     if (!composer || !input || !attach || !sendButton) return;
 
-    const saved = load();
-    if (saved.length) {
-      render(saved);
-      initialRenderDone = true;
+    profileName = readStoredProfile();
+    const profileInput = byId("chatProfileName");
+    if (profileInput) {
+      profileInput.value = profileName;
+      if (typeof profileInput.addEventListener === "function") {
+        profileInput.addEventListener("change", () => { void applyProfile(); });
+        profileInput.addEventListener("keydown", (event) => {
+          if (event && event.key === "Enter") {
+            event.preventDefault();
+            void applyProfile();
+          }
+        });
+      }
     }
     loadPresets();
-    restore();
+    void loadSessions().catch((error) => showNotice("โหลดรายการแชทไม่สำเร็จ: " + errorText(error)));
 
     const clear = byId("chatClear");
-    if (clear) clear.addEventListener("click", newChat);
+    if (clear) clear.addEventListener("click", () => { void createSession(); });
+    const newSession = byId("chatNewSession");
+    if (newSession) newSession.addEventListener("click", () => { void createSession(); });
+    const sidebarToggle = byId("chatSidebarToggle");
+    if (sidebarToggle) sidebarToggle.addEventListener("click", toggleSidebar);
+    const sidebarBackdrop = byId("chatSidebarBackdrop");
+    if (sidebarBackdrop) sidebarBackdrop.addEventListener("click", closeSidebar);
     const lightboxClose = byId("chatLightboxClose");
     if (lightboxClose) lightboxClose.addEventListener("click", closeImageViewer);
     const lightbox = byId("chatLightbox");
@@ -1251,12 +1656,20 @@
     append,
     persist,
     load,
+    loadSessions,
+    openSession,
+    createSession,
+    deleteSession,
+    scheduleSave,
     send,
     restore,
     newChat,
     clearChat: newChat,
     setSendHandler(fn) { onSend = typeof fn === "function" ? fn : null; },
     getMessages() { return messages.slice(); },
+    getSessionList() { return sessionList.slice(); },
+    getActiveSessionId() { return activeSessionId; },
+    getProfile() { return profileName; },
     getAttachment() { return pendingFile; },
   };
   if (root) root.ChatUI = api;

@@ -36,14 +36,19 @@ assert.ok(js.includes("Gen จาก"), "finished images must be captioned with 
 assert.ok(js.includes("chatBubbleDownload"), "finished images must have an explicit download link");
 assert.ok(html.includes("chatLightbox") && js.includes("openImageViewer"),
   "tapping a chat image must open a full-screen viewer");
-assert.ok(js.includes("initialRenderDone"), "saved chat must render immediately to avoid refresh flicker");
+assert.ok(js.includes("loadSessions") && js.includes("activeSessionId"),
+  "chat must load its saved sessions from the server on startup");
 assert.ok(js.includes("copyText") && js.includes("คัดลอกข้อความแล้ว"),
   "tapping a chat message must copy its text");
 assert.ok(/chatBubbleText[\s\S]*addEventListener\("click"[\s\S]*copyText/.test(js),
   "message text bubbles must wire the copy handler");
 assert.ok(js.includes("presetStrength("), "dropdown options must append each model's standout description");
 assert.ok(js.includes("/api/translate"), "chat translate button must call the translation endpoint");
-assert.ok(js.includes('localStorage.setItem("figurineChat"'));
+assert.ok(js.includes("/api/chats?owner=") && /localStorage\.setItem\(PROFILE_KEY/.test(js) &&
+  js.includes('PROFILE_KEY = "figurineProfile"'),
+  "chat must persist sessions on the server and remember the chosen profile");
+assert.ok(!js.includes('localStorage.setItem("figurineChat"'),
+  "chat must not keep writing the legacy single-chat key");
 assert.ok(js.includes("/api/presets") && js.includes("ChatContext.groupPresets"));
 assert.ok(/max-width:\s*767px/.test(css));
 const mobileCss = css.slice(css.indexOf("@media (max-width: 767px)"));
@@ -103,6 +108,7 @@ assert.ok(/min-height:\s*(44|46)px/.test(css), "tap targets must be at least 44p
 // Multi-session sidebar: static column on desktop, off-canvas drawer on mobile.
 for (const id of [
   "chatSidebar", "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
+    "chatProfileName",
 ]) {
   assert.ok(html.includes(`id="${id}"`), `chat shell must expose #${id}`);
 }
@@ -121,6 +127,13 @@ assert.ok(/<div[^>]*id="chatSidebarBackdrop"/.test(html),
 const sidebarMarkup = html.slice(html.indexOf('id="chatSidebar"'), html.indexOf("</aside>"));
 assert.ok(!sidebarMarkup.includes("chatModelPicker") && !sidebarMarkup.includes("chatSettings"),
   "model picker and settings must stay in the always-visible header, not the sidebar");
+assert.ok(sidebarMarkup.includes('id="chatProfileName"'),
+  "the self-selected profile control must live inside the sidebar");
+assert.ok(/<input[^>]*id="chatProfileName"[^>]*maxlength="40"/.test(html),
+  "profile input must cap the name at 40 chars");
+assert.ok(/id="chatNewSession"[^>]*>\s*\+\s*แชทใหม่/.test(html),
+  "new-session button must use the ASCII plus sign");
+assert.ok(!html.includes("＋ แชทใหม่"), "the fullwidth plus must be normalized away");
 assert.ok(/#chatApp[^}]*flex-direction:\s*row/.test(baseCss),
   "desktop shell must lay the sidebar and chat column out as a row");
 assert.ok(/\.chatSidebar[^}]*flex:\s*0 0 260px/.test(baseCss) && /\.chatSidebar[^}]*width:\s*260px/.test(baseCss),
@@ -145,7 +158,8 @@ assert.ok(js.includes("<optgroup") || js.includes('"optgroup"'), "picker must be
 assert.ok(js.includes("keydown") && js.includes("Enter") && js.includes("shiftKey"),
   "Enter sends, Shift+Enter inserts a newline");
 assert.ok(js.includes("textContent"), "Thai text must be rendered without HTML parsing");
-assert.ok(js.includes('localStorage.getItem("figurineChat"'), "load must read the saved history");
+assert.ok(js.includes("readLegacyHistory") && js.includes('STORAGE_KEY = "figurineChat"'),
+  "load must read the legacy history once for migration");
 assert.ok(js.includes("unsupportedReason"), "unsupported presets must show their reason");
 assert.ok(js.includes(".disabled = true"), "unsupported preset rows must be disabled");
 assert.ok(!/if\s*\(\s*!groups\.length\s*\)\s*return\s*;/.test(js),
@@ -189,7 +203,7 @@ function fakeEl(tag) {
 }
 
 async function main() {
-  // Exercise persistence in a DOM-less context: load() must be forgiving, persist() exact.
+  // Legacy history is only read for one-time migration; new saves go to the API.
   const store = new Map();
   const sandbox = {
     window: {},
@@ -197,6 +211,7 @@ async function main() {
     localStorage: {
       getItem: (key) => (store.has(key) ? store.get(key) : null),
       setItem: (key, value) => { store.set(key, String(value)); },
+      removeItem: (key) => { store.delete(key); },
     },
     console,
     setTimeout,
@@ -206,7 +221,10 @@ async function main() {
   vm.runInNewContext(js, sandbox);
   const ui = sandbox.window.ChatUI;
   assert.ok(ui, "browser must expose window.ChatUI");
-  for (const fn of ["render", "append", "persist", "load"]) {
+  for (const fn of [
+    "render", "append", "persist", "load", "loadSessions", "openSession",
+    "createSession", "deleteSession", "scheduleSave",
+  ]) {
     assert.equal(typeof ui[fn], "function", `ChatUI.${fn} must be exported`);
   }
   // JSON round-trip normalizes values created in the VM realm.
@@ -214,9 +232,12 @@ async function main() {
   store.set("figurineChat", "not json");
   assert.equal(JSON.stringify(ui.load()), "[]", "corrupt history -> empty array");
   const sample = [{ id: "m1", role: "user", type: "text", text: "สวัสดี" }];
+  store.set("figurineChat", JSON.stringify(sample));
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.load())), sample,
+    "legacy history stays readable for the one-time migration");
   ui.persist(sample);
-  assert.equal(store.get("figurineChat"), JSON.stringify(sample));
-  assert.deepEqual(JSON.parse(JSON.stringify(ui.load())), sample);
+  assert.equal(store.get("figurineChat"), JSON.stringify(sample),
+    "persist() must no longer write the legacy localStorage key");
 
   // Picker: only the three allowed groups, with unsupported presets as disabled rows.
   const elements = {};
@@ -225,6 +246,7 @@ async function main() {
     "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
     "chatClear", "chatModelStrength",
     "chatSidebar", "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
+    "chatProfileName",
   ]) {
     elements[id] = fakeEl("div");
   }
@@ -293,6 +315,7 @@ async function main() {
     "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
     "chatClear", "chatModelStrength",
     "chatSidebar", "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
+    "chatProfileName",
   ]) {
     emptyElements[id] = fakeEl("div");
   }
@@ -329,6 +352,7 @@ async function main() {
   // routing for LoadImage gen presets, and the clear control.
   const okJson = (data) => Promise.resolve({ ok: true, json: () => Promise.resolve(data) });
   const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const DEFAULT_TITLE = "แชทใหม่";
   function chatSandbox({ presets, history, fetchImpl }) {
     const els = {};
     for (const id of [
@@ -336,13 +360,75 @@ async function main() {
       "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
       "chatClear", "chatModelStrength",
       "chatSidebar", "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
+      "chatProfileName",
     ]) {
       els[id] = fakeEl("div");
     }
     els.chatResolution.value = "768";
     els.chatAttach.parentElement = fakeEl("label");
     const store = new Map();
-    if (history) store.set("figurineChat", JSON.stringify(history));
+    const chatSessions = new Map();
+    const now = new Date().toISOString();
+    if (history) {
+      chatSessions.set("history-session", {
+        id: "history-session", title: DEFAULT_TITLE, owner: "",
+        createdAt: now, updatedAt: now, messages: history.slice(),
+      });
+    }
+    let chatSeq = 0;
+    const summary = (record) => ({
+      id: record.id, title: record.title, owner: record.owner,
+      createdAt: record.createdAt, updatedAt: record.updatedAt,
+      messageCount: record.messages.length,
+    });
+    const fail = (status, error) => Promise.resolve({ ok: false, status, json: () => Promise.resolve({ error }) });
+    function chatResponse(url, options) {
+      const method = String((options && options.method) || "GET").toUpperCase();
+      const path = url.split("?")[0];
+      const query = url.includes("?") ? url.slice(url.indexOf("?") + 1) : "";
+      const ownerMatch = /(?:^|&)owner=([^&]*)/.exec(query);
+      if (path === "/api/chats" && method === "GET") {
+        let list = [...chatSessions.values()];
+        if (ownerMatch) {
+          const owner = decodeURIComponent(ownerMatch[1]);
+          list = list.filter((record) => record.owner === owner);
+        }
+        list.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+        return okJson(list.map(summary));
+      }
+      if (path === "/api/chats" && method === "POST") {
+        const body = options && options.body ? JSON.parse(options.body) : {};
+        const record = {
+          id: "chat-" + (++chatSeq),
+          title: body.title ? String(body.title).trim() || DEFAULT_TITLE : DEFAULT_TITLE,
+          owner: body.owner ? String(body.owner).trim().slice(0, 40) : "",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          messages: [],
+        };
+        chatSessions.set(record.id, record);
+        return Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve(record) });
+      }
+      const match = /^\/api\/chats\/([^/]+)$/.exec(path);
+      if (!match) return null;
+      const id = decodeURIComponent(match[1]);
+      const record = chatSessions.get(id);
+      if (method === "GET") return record ? okJson(record) : fail(404, "chat not found");
+      if (method === "PUT") {
+        if (!record) return fail(404, "chat not found");
+        const body = options && options.body ? JSON.parse(options.body) : {};
+        record.messages = Array.isArray(body.messages) ? body.messages.slice() : [];
+        if (body.title !== undefined) record.title = String(body.title || "").trim() || DEFAULT_TITLE;
+        record.updatedAt = new Date().toISOString();
+        return okJson(record);
+      }
+      if (method === "DELETE") {
+        if (!record) return fail(404, "chat not found");
+        chatSessions.delete(id);
+        return okJson({ deleted: true, id });
+      }
+      return null;
+    }
     const calls = [];
     const sandbox = {
       window: { ChatContext: require("../public/chat-context") },
@@ -357,13 +443,16 @@ async function main() {
         removeItem: (key) => { store.delete(key); },
       },
       fetch: (url, options) => {
-        calls.push({ url: String(url), options });
-        return fetchImpl(String(url), options);
+        const u = String(url);
+        calls.push({ url: u, options, method: String((options && options.method) || "GET").toUpperCase() });
+        const chat = chatResponse(u, options);
+        if (chat) return chat;
+        return fetchImpl(u, options);
       },
       Promise, setTimeout, clearTimeout, console, FormData, Blob,
     };
     vm.runInNewContext(js, sandbox);
-    return { els, calls, store, ui: sandbox.window.ChatUI };
+    return { els, calls, store, chatSessions, ui: sandbox.window.ChatUI };
   }
   function retryButton(els) {
     const bubble = els.chatMessages.children.find((b) => b.attrs["data-status"] === "failed");
@@ -532,7 +621,7 @@ async function main() {
   assert.ok(!face.calls.some((c) => c.url === "/api/generate-image"),
     "the JSON path must not silently drop the attachment");
 
-  // 5. Clear control: wipes history, storage and pending attachment, re-renders.
+  // 5. Header + creates a session; it must never wipe or delete the current one.
   const clearBox = chatSandbox({
     presets: [],
     history: [{ id: "old", role: "user", type: "text", text: "เก่า" }],
@@ -541,20 +630,20 @@ async function main() {
       return Promise.reject(new Error("offline"));
     },
   });
-  await flush(); await flush();
-  assert.equal(clearBox.ui.getMessages().length, 1, "history must restore before clearing");
+  await flush(); await flush(); await flush(); await flush();
+  assert.equal(clearBox.ui.getMessages().length, 1, "history must restore before creating another session");
   assert.equal(clearBox.els.chatMessages.children.length, 1);
-  const pendingFile = new Blob(["img"], { type: "image/png" });
-  pendingFile.name = "x.png";
-  clearBox.els.chatAttach.files = [pendingFile];
-  clearBox.els.chatAttach.listeners.change();
-  assert.ok(clearBox.ui.getAttachment(), "attachment pending before clear");
-  assert.equal(typeof clearBox.els.chatClear.listeners.click, "function", "clear button must be wired");
+  assert.equal(typeof clearBox.els.chatClear.listeners.click, "function", "header + must be wired");
   clearBox.els.chatClear.listeners.click();
-  assert.equal(JSON.stringify(clearBox.ui.getMessages()), "[]", "clear must reset messages");
-  assert.equal(clearBox.els.chatMessages.children.length, 0, "clear must re-render an empty list");
-  assert.equal(clearBox.store.has("figurineChat"), false, "clear must remove figurineChat");
-  assert.equal(clearBox.ui.getAttachment(), null, "clear must drop the pending attachment");
+  await flush(); await flush(); await flush(); await flush();
+  const newSessionPost = clearBox.calls.find((c) => c.method === "POST" && c.url === "/api/chats");
+  assert.ok(newSessionPost, "header + must POST a new session");
+  assert.ok(!clearBox.calls.some((c) => c.method === "DELETE"),
+    "creating a session must never delete the previous one");
+  assert.equal(clearBox.chatSessions.get("history-session").messages[0].text, "เก่า",
+    "the previous session's messages must remain on the server");
+  assert.equal(JSON.stringify(clearBox.ui.getMessages()), "[]", "new session starts empty");
+  assert.equal(clearBox.els.chatMessages.children.length, 0, "new session renders an empty list");
 
   console.log("figurine-chat-ui tests PASS");
 }

@@ -51,6 +51,19 @@ body {
   box-shadow: var(--shadow); cursor: pointer; white-space: nowrap;
 }
 .chatNewSession:hover { background: #e7f2ff; }
+.chatProfile {
+  display: flex; flex-direction: column; gap: 0.2rem;
+  margin: 0 0.7rem 0.45rem; font-size: 0.72rem; color: var(--muted);
+}
+.chatProfile input {
+  min-width: 0; min-height: 38px; padding: 0.35rem 0.6rem;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff;
+  color: var(--ink); font: inherit; font-size: 0.82rem; outline: none;
+}
+.chatProfile input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.14); }
+.chatSessionRow { display: flex; align-items: stretch; gap: 0.3rem; }
+.chatSessionRow .chatSessionItem { flex: 1; min-width: 0; }
+.chatSessionRow .chatSessionDelete { align-self: center; }
 .chatSessionList {
   flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain; display: flex; flex-direction: column; gap: 0.3rem;
