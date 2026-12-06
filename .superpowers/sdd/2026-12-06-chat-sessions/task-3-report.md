@@ -929,3 +929,53 @@ Full: `npm test` -> **exit 0, every suite PASS** (Windows PowerShell 5.1; `cmd /
 6. On VM harness `document.querySelector`/`visibilityState` may be absent; all accesses feature-checked; `byId("chatQueuePill")` null-safe; production unaffected.
 7. Standalone `chat-context.test.js` keeps its pre-existing `realvisxl-v5` failure (not in `npm test`, not chased). `npm test` doesn't include chat-flow/chat-ui/chat-context; targeted suites run separately.
 8. **Environmental test flakiness**, not code: `glb-import` (Python trimesh `_ArrayMemoryError`, `numpy._core._exceptions._ArrayMemoryError` allocating 30/60 MiB, ~1GB RAM pressure) and once `figurine-mesh` (`mesh probe failed: 3221226091` = `0xC0000005` ACCESS_VIOLATION of the spawned probe) failed inside a long `npm test` chain; both pass standalone and on a clean re-run of full `npm test`. My diff touches no `worker/`, no Python, no GLB/mesh paths, no `jobs.js`, `runner.js`, `comfy.js`, `preset-catalog*`. Verified by `git diff --name-only`.
+
+## Stall-based generation timeout
+
+### Wait-loop structure found (comfy.js `generate` -> `submitAndPoll`)
+
+- `POST /prompt` -> `prompt_id`; `lastProgress = null`; `startProgressWatch()` (ComfyUI `/ws`, `clientId=figurine-design`, `applyProgressMessage` -> module `lastProgress` `{prompt_id,value,max,ts}`; `progress_state` and `progress` types; `progress()` adds `pct`, returns null when stale >60s).
+- Old loop: `const timeoutMs = Number(opts.timeoutMs) || generationTimeoutMs(preset, opts); const deadline = Date.now() + timeoutMs; while (Date.now() < deadline) { sleep(2000); GET /history/<id>; ... }`. Poll cadence 2000ms; unchanged history/error handling: `missingStreak` + `/queue` probe -> `TypeError("fetch failed: prompt ... not found")` for lost prompt (still `withComfyRetry` resubmit-once); `status_str==="error"` -> `extractHistoryError` -> `ComfyUI generation failed`; success returns first image via `/view`.
+- Old abort: `stopGeneration()` (`POST /interrupt` + `POST /free` unload_models+free_memory) + `jobLog` `ComfyUI timeout after Xs` + `comfy_log_offset=end=...` + throw `ComfyUI generation timed out after Xs (prompt <id> interrupted, VRAM freed)`. Timeouts are NOT retried by `withComfyRetry` (`isConnectionFailure` doesn't match "timed out").
+- `generationTimeoutMs` (UNCHANGED formula, verified untouched; krea2-noct @1024x1536 -> 900000ms budget; stall -> 300000ms): `180s + steps*passes*60s*scale`, `passes=2` when cfg>1, `scale=(w*h*batch)/(1024*1024)`, clamped [600000, 2700000]; `opts.timeoutMs` override preserved.
+
+### New structure
+
+- `const submittedAt = Date.now()` at prompt submit (before `POST /prompt`); `const timeoutMs = Number(opts.timeoutMs) || generationTimeoutMs(preset, opts)`.
+- `while (true) { sample progress; if (state.abort) break; sleep(2000); history... }`. Polling cadence (2000ms) and history/error handling otherwise identical.
+- Each tick samples `progress()`; `progressAdvanced(lastSeenProgress, p)` compares `prompt_id` + `value` + `max` (`Object.is`, so NaN can't spuriously count; `ts`/`pct`-only changes and `null` don't count; first non-null observation counts). On advance: `lastAdvanceAt = Date.now()`. progress() 60s staleness only hides old messages; it cannot block an advance.
+- `timeoutState(...)` evaluated per tick with `now = Date.now()`. Abort keeps `stopGeneration()` + same jobLog lines + same `... (prompt <id> interrupted, VRAM freed)` + `comfy_log_offset=end`; "timed out" phrasing kept; cause distinguished; pinned strings in tests updated.
+
+### Helper semantics (pure, exported; mirrors `generationTimeoutMs` export)
+
+- `timeoutState({ submittedAt, budgetMs, lastAdvanceAt = null, now = Date.now(), hardCapMs = HARD_CAP_MS })` -> `{ abort, cause, elapsedMs, stallMs, stallElapsedMs, budgetMs, hardCapMs, firstStepDeadlineAt, stallDeadlineAt, hardCapAt }`; `cause: null | "first-step" | "stall" | "hard-cap"`. `elapsedMs = max(0, now-submittedAt)`. Checks in order (hard cap wins ties):
+  1. `elapsedMs >= hardCapMs` -> `hard-cap`
+  2. `lastAdvanceAt == null && elapsedMs >= budgetMs` -> `first-step`
+  3. `lastAdvanceAt != null && now - lastAdvanceAt >= stallMs` -> `stall`
+- `HARD_CAP_MS = 2700000` (submit + 2700_000ms absolute, regardless of advances); also exported.
+- `stallMsForBudget(budgetMs) = clamp(round(budgetMs/3), 180_000, 600_000)`; 900s budget -> 300s stall; exported. `stallMs` computed from `budgetMs` (`timeoutMs` in effect).
+- `progressAdvanced(prev, next)` pure advance detection; exported.
+- 1. **First-step allowance**: `budgetMs` from submit until first progress advance; nothing aborts a still-progressing-less generation before `submittedAt + budgetMs`; covers ComfyUI boot + model loads.
+- 2. **Stall**: once any advance observed, abort iff no advance for `stallMs`; each advance resets clock; advance = value/max/prompt_id change via `progress()`.
+- 3. **Hard cap**: absolute `submittedAt + 2700000`.
+- 4. Abort path unchanged; cause text appended, e.g. `... (first-step timeout: no progress advance within 900s budget; ...)`, `... (stall timeout: no progress advance for 300s (stall budget 300s); ...)`, `... (hard-cap timeout: 2700s absolute limit reached; ...)`, prefixed `ComfyUI generation timed out after <elapsed>s`, jobLog `ComfyUI timeout after <elapsed>s (<cause>)`. elapsed + stall duration included where relevant.
+- `generationTimeoutMs` NOT modified; nothing found wrong with its formula for Noct-class jobs (900s @1024x1536 Krea2 Noct verified); no retune.
+
+### Test evidence (TDD: RED `timeoutState must be exported`, then GREEN)
+
+- `node tests/comfy-timeout.test.js` PASS. New pure-helper tests, hand-derived literals: `stallMs` scaling (900000->300000, 600000->200000, 2700000->600000, floor 180000, ceiling 600000; `hardCapMs` 2700000); scenario (a) no progress ever -> abort at first-step budget (before/at/after, counts from submit); scenario (b) advances every stallMs/2 -> no abort until hard cap then `hard-cap`; scenario (c) advance then stop -> abort at lastAdvance+stallMs, `stallElapsedMs=stallMs`; scenario (d) advances past old fixed budget but below hard cap -> no abort; scenario (e) hard cap aborts despite advances + hard cap wins ties; `progressAdvanced` truth table (null->obs, value/max/prompt_id change, ts-only/pct-only/identical/null false).
+- Wait-loop wiring test (real `generate` + local stub server + injected `applyProgressMessage`, no mocks of comfy internals): advancing progress every 100ms with a 1000ms first-step budget does NOT settle/timeout at first-step; generation then completes. `first-step` + interrupt + VRAM-free test preserved (`timed out`, `first-step timeout`, interrupted=1, freed=2); `withComfyRetry` timeout-no-retry preserved; existing `generationTimeoutMs` pins unchanged.
+- comfy/timeout suites: `comfy-timeout`, `comfy-args`, `comfy-error`, `comfy-free-before-gen`, `comfy-history-error`, `krea2-noct`, `workflow`, `image-gen`, `qwen-image` PASS.
+- `node tests/chat-flow.test.js` PASS.
+- full `npm test` PASS (all suites incl. `comfy-timeout`, `krea2-noct`, `glb-import`).
+- `git diff --check` clean; `node --check` clean; UTF-8 no BOM; no mojibake; no Thai touched.
+
+### Concerns
+
+1. **Slow-step risk (human-approved tradeoff, encoded exactly)**: after progress starts, any interval with no value/max/prompt_id change >= stallMs aborts. A single step that legitimately takes > stallMs with no intermediate progress messages at very large resolutions will stall-abort. stallMs = clamp(round(budget/3), 180s, 600s); floor 180s; 900s budget -> 300s. ComfyUI progress typically ticks per step (measured ~35-45s/step for Krea2 Noct 1024x1536, << 300s). First-step allowance is unaffected (full budget before first advance); hard cap still 45min. Huge-resolution slow steps with sparse progress are the residual risk; mitigation would be larger stallMs, but formula is mandated — flagging, not retuning.
+2. **progress() staleness interaction**: `progress()` returns null >60s after last message; my stall clock uses my own `lastAdvanceAt`, so staleness hiding doesn't reset or accelerate abort; an identical re-sent value/max/prompt_id is not an advance per requirement. A slow step emitting no messages counts as stall once `now - lastAdvanceAt >= stallMs`.
+3. **Advance observation latency**: advances are detected at the 2000ms poll tick; `lastAdvanceAt` uses observation time (message `ts` not used for timing). Abort therefore can occur up to ~2s after `lastAdvance + stallMs`; source of truth remains progress() value+max+prompt_id. Polling cadence unchanged.
+4. **First advance counting**: any change from "nothing seen" to non-null progress counts as an advance (including a `value:0` sampler-start message and max/prompt_id changes); `lastProgress=null` reset at submit and per `withComfyRetry` resubmit; per-attempt `lastAdvanceAt`/`lastSeenProgress` reset. Requirement-sanctioned. On `withComfyRetry` connection-failure resubmit, submittedAt/budget/stall restart for the new attempt.
+5. **Hard cap vs opts.timeoutMs**: hard cap fixed 2700000 regardless of `opts.timeoutMs`; a `timeoutMs` override sets first-step budget + stallMs base. `opts.timeoutMs`=0/NaN/unset falls back to `generationTimeoutMs` (`Number(opts.timeoutMs) || ...`, unchanged); a negative `opts.timeoutMs` is truthy and would immediate first-step-abort, same as before.
+6. **`generationTimeoutMs` unchanged**: not retuned; no evidence found it is wrong for Noct-class jobs. (Stall logic likely makes any budget question moot for slow-but-progressing runs, but hard cap and first-step still use this budget.)
+7. Only `comfy.js` + `tests/comfy-timeout.test.js` changed (+ this report append); no server/client/catalog changes; `stopGeneration`/`withComfyRetry`/jobLog untouched; no subagents dispatched.

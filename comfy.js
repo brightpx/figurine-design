@@ -278,6 +278,66 @@ function generationTimeoutMs(preset, opts = {}) {
   return Math.min(45 * 60 * 1000, Math.max(10 * 60 * 1000, Math.ceil(raw / 1000) * 1000));
 }
 
+// Stall-based generation timeout. A fixed total deadline punishes slow-but-
+// progressing generations (e.g. severe RAM pressure slowing a legit run); a
+// generation is aborted only when it stops making progress.
+// - First-step allowance: from prompt submit, `budgetMs` to reach the first
+//   progress advance (ComfyUI boot + model loads can take minutes cold).
+// - Stall detection: once any advance is observed, abort if no advance for
+//   `stallMs = clamp(round(budgetMs/3), 180_000, 600_000)`; each advance
+//   resets the stall clock. Advance = value/max/prompt_id change in progress().
+// - Hard cap: absolute abort at submit + HARD_CAP_MS regardless of advances.
+const HARD_CAP_MS = 2700000; // 45 min absolute ceiling
+const STALL_MIN_MS = 180000;
+const STALL_MAX_MS = 600000;
+
+function stallMsForBudget(budgetMs) {
+  const budget = Number.isFinite(budgetMs) ? budgetMs : 0;
+  return Math.min(STALL_MAX_MS, Math.max(STALL_MIN_MS, Math.round(budget / 3)));
+}
+
+// Pure: did `next` progress sample advance vs `prev`? A change in
+// value/max/prompt_id counts; timestamps, pct, or a null `next` do not.
+// `prev == null` + non-null `next` = first observed progress = advance.
+function progressAdvanced(prev, next) {
+  if (!next) return false;
+  if (!prev) return true;
+  // Object.is so a NaN field can't count as a fresh change every tick.
+  return !Object.is(next.prompt_id, prev.prompt_id) ||
+    !Object.is(Number(next.max), Number(prev.max)) ||
+    !Object.is(Number(next.value), Number(prev.value));
+}
+
+// Pure deadline computation for the wait loop. `lastAdvanceAt` is the ms
+// timestamp of the most recent progress advance, or null if none observed.
+// Returns { abort, cause, elapsedMs, stallMs, stallElapsedMs, budgetMs,
+// hardCapMs, firstStepDeadlineAt, stallDeadlineAt, hardCapAt }.
+// cause: null | "first-step" | "stall" | "hard-cap". Hard cap wins ties.
+function timeoutState({ submittedAt, budgetMs, lastAdvanceAt = null, now = Date.now(), hardCapMs = HARD_CAP_MS } = {}) {
+  const elapsedMs = Math.max(0, now - submittedAt);
+  const stallMs = stallMsForBudget(budgetMs);
+  const firstStepDeadlineAt = submittedAt + budgetMs;
+  const stallElapsedMs = lastAdvanceAt == null ? null : Math.max(0, now - lastAdvanceAt);
+  const stallDeadlineAt = lastAdvanceAt == null ? null : lastAdvanceAt + stallMs;
+  const hardCapAt = submittedAt + hardCapMs;
+  let abort = false;
+  let cause = null;
+  if (elapsedMs >= hardCapMs) {
+    abort = true;
+    cause = "hard-cap";
+  } else if (lastAdvanceAt == null && elapsedMs >= budgetMs) {
+    abort = true;
+    cause = "first-step";
+  } else if (lastAdvanceAt != null && now - lastAdvanceAt >= stallMs) {
+    abort = true;
+    cause = "stall";
+  }
+  return {
+    abort, cause, elapsedMs, stallMs, stallElapsedMs,
+    budgetMs, hardCapMs, firstStepDeadlineAt, stallDeadlineAt, hardCapAt,
+  };
+}
+
 // ComfyUI publishes real sampler progress over its websocket to clients using
 // the same client_id as the submitted prompt. The HTTP API has no /progress.
 function applyProgressMessage(raw) {
@@ -436,6 +496,7 @@ async function generate(preset, opts, onLog = () => {}) {
 
   async function submitAndPoll() {
   onLog("submitting workflow to local ComfyUI");
+  const submittedAt = Date.now(); // prompt submitted; hard cap counts from here
   let created;
   try {
     created = await (await api("/prompt", {
@@ -454,9 +515,23 @@ async function generate(preset, opts, onLog = () => {}) {
   startProgressWatch();
 
   const timeoutMs = Number(opts.timeoutMs) || generationTimeoutMs(preset, opts);
-  const deadline = Date.now() + timeoutMs;
   let missingStreak = 0;
-  while (Date.now() < deadline) {
+  // Progress-aware timeout (see timeoutState): first-step allowance of
+  // timeoutMs to the first advance, then stall detection on progress()
+  // value/max/prompt_id advances, plus an absolute hard cap. Polling cadence
+  // and history/error handling are unchanged.
+  let lastAdvanceAt = null;
+  let lastSeenProgress = null;
+  let timeoutInfo = null;
+  while (true) {
+    // progress() is the source of truth; each advance resets the stall clock.
+    const p = progress();
+    if (progressAdvanced(lastSeenProgress, p)) {
+      lastSeenProgress = { prompt_id: p.prompt_id, value: Number(p.value), max: Number(p.max) };
+      lastAdvanceAt = Date.now();
+    }
+    const state = timeoutState({ submittedAt, budgetMs: timeoutMs, lastAdvanceAt, now: Date.now() });
+    if (state.abort) { timeoutInfo = state; break; }
     await new Promise((r) => setTimeout(r, 2000));
     const hist = await (await api("/history/" + encodeURIComponent(id))).json();
     const entry = hist[id];
@@ -503,12 +578,24 @@ async function generate(preset, opts, onLog = () => {}) {
       return { buffer: Buffer.from(await res.arrayBuffer()), filename: img.filename };
     }
   }
+  // Timed out: same interrupt + VRAM-free path + log lines as before, with
+  // the cause distinguished: first-step timeout vs stall timeout vs hard-cap.
   await stopGeneration();
+  const elapsedS = Math.round(timeoutInfo.elapsedMs / 1000);
+  let causeText;
+  if (timeoutInfo.cause === "first-step") {
+    causeText = `first-step timeout: no progress advance within ${Math.round(timeoutInfo.budgetMs / 1000)}s budget`;
+  } else if (timeoutInfo.cause === "stall") {
+    causeText = `stall timeout: no progress advance for ${Math.round((timeoutInfo.stallElapsedMs ?? timeoutInfo.stallMs) / 1000)}s ` +
+      `(stall budget ${Math.round(timeoutInfo.stallMs / 1000)}s)`;
+  } else {
+    causeText = `hard-cap timeout: ${Math.round(timeoutInfo.hardCapMs / 1000)}s absolute limit reached`;
+  }
   if (jobId) {
-    jobLog.logJob(jobId, `ComfyUI timeout after ${Math.round(timeoutMs / 1000)}s`);
+    jobLog.logJob(jobId, `ComfyUI timeout after ${elapsedS}s (${causeText})`);
     jobLog.logJob(jobId, `comfy_log_offset=end=${comfyLogSize()}`);
   }
-  throw new Error(`ComfyUI generation timed out after ${Math.round(timeoutMs / 1000)}s (prompt ${id} interrupted, VRAM freed)`);
+  throw new Error(`ComfyUI generation timed out after ${elapsedS}s (${causeText}; prompt ${id} interrupted, VRAM freed)`);
   }
 
   return withComfyRetry(submitAndPoll, async () => {
@@ -523,4 +610,5 @@ module.exports = {
   BASE, alive, ensure, stop, comfyArgs, buildWorkflow,
   generationTimeoutMs, extractHistoryError, applyProgressMessage, progress, systemStats,
   interrupt, freeMemory, stopGeneration, generate, withComfyRetry, isConnectionFailure,
+  timeoutState, progressAdvanced, stallMsForBudget, HARD_CAP_MS,
 };
