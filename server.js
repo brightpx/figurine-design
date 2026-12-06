@@ -607,10 +607,15 @@ app.get("/api/models/:id/status", (req, res) => {
 
 // Qwen-Image-2.1 uses a 4-step Lightning schedule at cfg 1. Legacy clients
 // still send 20 steps / cfg 7, which builds an oversized graph and OOMs XPU.
+// Other presets keep their workflow steps/cfg: turbo models are designed for
+// few steps at cfg 1, and forcing 20 steps/cfg 7 makes them slow and mushy.
 function imageParams(presetId, body = {}) {
   const prompt = String(body.prompt || "");
   if (presetId === "qwen-image-21") return { prompt, steps: 4, cfg: 1 };
-  return { prompt, steps: body.steps || 20, cfg: body.cfg || 7 };
+  const out = { prompt };
+  if (body.steps !== undefined) out.steps = body.steps;
+  if (body.cfg !== undefined) out.cfg = body.cfg;
+  return out;
 }
 
 function editParams(presetId, params = {}) {

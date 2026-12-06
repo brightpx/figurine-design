@@ -80,8 +80,13 @@ assert.ok(grouped.some((g) => g.name === "Image Edit" && g.presets.some((p) => p
 assert.ok(grouped.some((g) => g.name === "Image Edit" && g.presets.some((p) => p.id === "qwen-image-21-edit-25")),
   "chat picker must offer Qwen Edit 25 steps under Image Edit");
 // Legacy clients send 20 steps / cfg 7; Lightning Qwen must override both to
-// avoid an oversized sampling graph and XPU OOM.
+// avoid an oversized sampling graph and XPU OOM. Other presets must keep
+// their workflow steps/cfg (turbo models are designed for e.g. 8 steps/cfg 1;
+// forcing 20/7 makes them slow and mushy).
 const server = require("../server");
+assert.deepEqual(server.imageParams("krea2-turbo", { prompt: "x" }), { prompt: "x" },
+  "turbo presets must keep workflow steps/cfg");
+assert.deepEqual(server.imageParams("sdxl", { prompt: "x", steps: 20 }), { prompt: "x", steps: 20 });
 assert.deepEqual(server.imageParams("qwen-image-21", { prompt: "x", steps: 20, cfg: 7 }),
   { prompt: "x", steps: 4, cfg: 1 });
 assert.deepEqual(server.editParams("qwen-image-21-edit", { prompt: "x", steps: 20, cfg: 7 }),
