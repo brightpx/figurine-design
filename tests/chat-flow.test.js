@@ -1120,15 +1120,16 @@ function boot(options) {
     assert.equal(s1.title, "New title", "client sessionList title not reverted");
   }
 
-  // Scenario T: first naming an UNNAMED profile adopts unnamed history into the
-  // named profile, even if that name already has a (pre-existing) session.
+  // Scenario T: first naming an UNNAMED profile adopts unnamed history into a
+  // named profile whose target has NO real history. Target sessions that are
+  // only default-titled with 0 messages don't block adoption (merge).
   {
     const box = boot({
       profile: "", // old profile unnamed
       sessions: [
         { id: "u1", owner: "", title: "Unnamed", messages: [{ id: "m", role: "user", type: "text", text: "legacy" }] },
         { id: "u2", owner: "", title: "Unnamed two", messages: [] },
-        { id: "t1", owner: "target", title: "Existing target", messages: [{ id: "tm", role: "user", type: "text", text: "target" }] },
+        { id: "t1", owner: "target", title: DEFAULT_TITLE, messages: [] }, // default-titled, empty
       ],
     });
     await flush(10);
@@ -1138,13 +1139,57 @@ function boot(options) {
     await flush(16);
     const claim = box.chatApi.calls.slice(callsBefore)
       .find((c) => c.method === "POST" && c.url === "/api/chats/claim-owner");
-    assert.ok(claim, "first naming an unnamed profile must claim even when target is non-empty");
+    assert.ok(claim, "first naming an unnamed profile claims when target has no real history");
     assert.deepEqual(bodyOf(claim.options), { from: "", to: "target" }, "claim from unnamed '' to target");
     const targetIds = [...box.chatApi.store.values()].filter((r) => r.owner === "target").map((r) => r.id).sort();
     assert.deepEqual(targetIds, ["t1", "u1", "u2"].sort(),
-      "target keeps its pre-existing session AND gains adopted unnamed ones");
+      "target keeps its default-empty session AND gains adopted unnamed ones");
     assert.ok(![...box.chatApi.store.values()].some((r) => r.owner === ""), "unnamed '' list is empty");
-    assert.equal(box.chatApi.store.get("t1").title, "Existing target", "pre-existing target session untouched");
+  }
+
+  // Scenario U: unnamed→named is NOT adopted if target has a custom-titled
+  // session (real history, even with 0 messages). Plain switch; nothing moves.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "u1", owner: "", title: "Unnamed", messages: [{ id: "m", role: "user", type: "text", text: "legacy" }] },
+        { id: "t1", owner: "target", title: "My real chat", messages: [] }, // custom title => real history
+      ],
+    });
+    await flush(10);
+    const before = [...box.chatApi.store.values()].map((r) => ({ id: r.id, owner: r.owner, title: r.title, n: r.messages.length }));
+    const callsBefore = box.chatApi.calls.length;
+    box.els.chatProfileName.value = "target";
+    box.els.chatProfileName.listeners.change();
+    await flush(16);
+    assert.ok(!box.chatApi.calls.slice(callsBefore).some((c) => c.url === "/api/chats/claim-owner"),
+      "NO claim when target has a custom-titled session");
+    const after = [...box.chatApi.store.values()].map((r) => ({ id: r.id, owner: r.owner, title: r.title, n: r.messages.length }));
+    assert.deepEqual(after.sort((a, b) => a.id.localeCompare(b.id)), before.sort((a, b) => a.id.localeCompare(b.id)),
+      "stub store unchanged; unnamed sessions stay under ''");
+    assert.ok(box.chatApi.store.get("u1").owner === "", "unnamed session stays under ''");
+  }
+
+  // Scenario V: unnamed→named is NOT adopted if target has a default-titled
+  // session WITH messages (messageCount > 0 => real history). No claim.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "u1", owner: "", title: "Unnamed", messages: [] },
+        { id: "t1", owner: "target", title: DEFAULT_TITLE, messages: [{ id: "tm", role: "user", type: "text", text: "target msg" }] },
+      ],
+    });
+    await flush(10);
+    const callsBefore = box.chatApi.calls.length;
+    box.els.chatProfileName.value = "target";
+    box.els.chatProfileName.listeners.change();
+    await flush(16);
+    assert.ok(!box.chatApi.calls.slice(callsBefore).some((c) => c.url === "/api/chats/claim-owner"),
+      "NO claim when a default-titled target has messageCount > 0");
+    assert.ok(box.chatApi.store.get("u1").owner === "", "unnamed session stays under ''");
+    assert.ok(box.chatApi.store.get("t1").owner === "target", "target session untouched");
   }
 
   assert.ok(js.includes("pagehide") && js.includes("visibilitychange"),

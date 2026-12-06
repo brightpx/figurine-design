@@ -441,6 +441,16 @@
     return sessionList.some((session) => session && session.id === id);
   }
 
+  // "Real history" for unnamed-adoption gating (refined rule): a target
+  // session blocks adoption if its title is not the default title, OR it has
+  // messageCount > 0. Default-titled + empty sessions (e.g. auto-created)
+  // don't count. Summaries from GET /api/chats?owner= carry title+messageCount.
+  function sessionHasRealHistory(session) {
+    if (!session) return false;
+    const title = typeof session.title === "string" && session.title ? session.title : DEFAULT_TITLE;
+    return title !== DEFAULT_TITLE || (Number(session.messageCount) || 0) > 0;
+  }
+
   function performSave(id, list, title) {
     // A deleted session has nothing left to save; stay silent.
     if (!id || !sessionExists(id)) return Promise.resolve();
@@ -695,30 +705,38 @@
     render(messages);
     // Feature 1: carry history on profile rename. Claim trigger:
     //  - old profile UNNAMED ("" after normalization) and new profile non-empty
-    //    + different: ALWAYS claim (adopt unnamed history into the named
-    //    profile, even if the new name already has sessions); or
-    //  - old profile NAMED: claim only when the new profile's list is EMPTY.
+    //    + different: claim ONLY IF target has NO real history (see
+    //    sessionHasRealHistory); default-titled + 0-message targets don't
+    //    block adoption. Merges with any existing target sessions. OR
+    //  - old profile NAMED: claim only when the new profile's list is
+    //    COMPLETELY EMPTY (stricter than the unnamed rule).
     // Either way old count > 0 and old != new. Clearing a name back to "" is a
     // named-old rename and uses the named rule (claim only if "" list empty).
     // A superseded profile change must not claim. Re-check profileSeq after
     // every await. old==new is a no-op (requested !== oldProfile).
     if (requested !== oldProfile && oldSessionCount > 0) {
       const oldUnnamed = oldProfile === "";
+      // Fetch target list once; summaries already carry title + messageCount.
+      let targetList = [];
+      let targetEmpty = false;
+      let listOk = false;
+      try {
+        const data = await requestJson("/api/chats?owner=" + encodeURIComponent(requested));
+        const list = Array.isArray(data) ? data : [];
+        const filtered = list.filter((session) => session && session.id && (session.owner || "") === requested);
+        targetList = filtered;
+        targetEmpty = filtered.length === 0;
+        listOk = true;
+      } catch (_) { targetEmpty = false; targetList = []; listOk = false; }
+      if (myProfile !== profileSeq) return false;
       let shouldClaim = false;
       if (oldUnnamed) {
-        // First naming an unnamed profile: no target-emptiness check; new name
-        // must be non-empty (it is, requested !== oldProfile === "").
-        if (myProfile !== profileSeq) return false;
-        shouldClaim = requested !== "";
+        // First naming an unnamed profile: adopt only into a target with no
+        // real history; new name must be non-empty (requested !== oldProfile
+        // === "").
+        shouldClaim = requested !== "" && listOk && !targetList.some(sessionHasRealHistory);
       } else {
         // Named old profile: claim only when the new profile's list is empty.
-        let targetEmpty = false;
-        try {
-          const data = await requestJson("/api/chats?owner=" + encodeURIComponent(requested));
-          const list = Array.isArray(data) ? data : [];
-          targetEmpty = !list.some((session) => session && session.id && (session.owner || "") === requested);
-        } catch (_) { targetEmpty = false; }
-        if (myProfile !== profileSeq) return false;
         shouldClaim = targetEmpty;
       }
       if (shouldClaim) {

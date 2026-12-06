@@ -676,3 +676,61 @@ node tests/chat-sessions-api.test.js && npm test`.
 Separate commit `feat: adopt unnamed chat history on first profile naming`;
 no server changes; no new deps; no preset/catalog/comfy; no subagents;
 `git diff --check` clean; UTF-8 Thai intact.
+
+### Unnamed-adoption guard: no real history (human-approved refinement)
+
+Guard added to the unnamed-adoption rule. Unnamed adoption (old `""` →
+non-empty different new name) now claims ONLY IF the target profile has **no
+real history**. A target session counts as real history when its `title` is
+not the default title `แชทใหม่` (`DEFAULT_TITLE`), OR `messageCount > 0`.
+Target sessions that are all default-titled with 0 messages (typical
+auto-created empties) do not block adoption (merge as before). If any target
+session is custom-titled or message-bearing → NO claim; unnamed sessions stay
+under `""`; plain switch. Old count > 0 still required; superseded-change
+guards (`profileSeq`, re-check after every await, before claiming) unchanged;
+claim failure proceeds; no server/store change; named→named
+`migrateLegacy`/`loadSessions` ordering unaffected.
+
+Implementation (`public/chat.js`):
+- New single-place predicate `sessionHasRealHistory(session)` with a short
+  comment citing the rule: `title !== DEFAULT_TITLE || messageCount > 0`
+  (empty/missing title treated as `DEFAULT_TITLE`; `messageCount` coerced).
+- Restructure: fetch the `GET /api/chats?owner=<new>` summaries ONCE and
+  filter `(owner||"")===requested`. The summaries already carry `title` +
+  `messageCount`; no extra fetch. `targetList` + `targetEmpty`
+  (completely-empty) + `listOk`.
+  - Unnamed-old: `shouldClaim = requested !== "" && listOk &&
+    !targetList.some(sessionHasRealHistory)`.
+  - Named-old UNCHANGED: `shouldClaim = targetEmpty` — completely empty
+    target (stricter than unnamed rule); `targetEmpty=false` on fetch error.
+  (Unnamed-old now does use the target list, but only for this check; no
+  extra request beyond the existing `GET`.)
+- `profileSeq` re-checked after the `await requestJson(GET...)` before
+  claiming and after `await requestJson(claim-owner)`; `listOk` false on
+  fetch error blocks unnamed claim.
+
+Tests (chat-flow VM, scenario T reworked + extended; TDD RED first):
+- T (renamed): `""`→target with only default-titled 0-message target +
+  unnamed `u1`,`u2` → claim `{from:"",to:"target"}`; merged `t1,u1,u2`;
+  `""` empty. (committed scenario used custom target; adjusted.)
+- U NEW: `""`→target with custom-titled session (0 messages) → NO claim;
+  stub store unchanged; unnamed stays under `""`. RED before fix
+  (`AssertionError ... NO claim when target has a custom-titled session`).
+- V NEW: `""`→target with default-titled session `messageCount > 0` → NO
+  claim.
+- Named-old still green: O (named→named completely-empty target claims),
+  P (named→named non-empty target no-claim, distinct from unnamed rule),
+  K profile-race, S rename-race.
+
+Docs: amended the spec's first-naming bullet — unnamed adoption only when
+target has no real history; default-titled empty sessions don't block;
+named→named stricter (completely empty).
+
+Command run (all green, exit 0; `cmd /c` on PowerShell 5.1):
+`node tests/chat-flow.test.js && node tests/chat-ui.test.js &&
+node tests/chat-sessions-api.test.js && npm test`. (Instruction said adjust
+to touched suites; full set run.)
+
+Separate commit `fix: do not adopt unnamed history into a profile with real
+history`. No server changes; no new deps; no preset/catalog/comfy; no
+subagents; `git diff --check` clean; UTF-8 Thai intact.

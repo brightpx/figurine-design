@@ -70,10 +70,15 @@ earlier). Instead, sessions gain a client-chosen **profile name** namespace:
   old profile to the new one (owner normalized; nothing else changes; strict
   filtering above is unchanged).
 - First naming (from unnamed `""`) adopts unnamed history into the chosen
-  name even if that name already has sessions: renaming an unnamed profile to
-  a non-empty, different name always claims the unnamed sessions, merging
-  them with any sessions the new name already has. Clearing a name back to
-  `""` is a named→unnamed rename and only claims if the `""` list is empty.
+  name only when the target profile has no real history: renaming an unnamed
+  profile to a non-empty, different name claims the unnamed sessions (merging
+  them with any target sessions) if no target session has a non-default title
+  or `messageCount > 0`. Default-titled (`แชทใหม่`) empty sessions (e.g.
+  auto-created ones) do not block adoption; a custom-titled or
+  message-bearing target does. Old count > 0 still required. (Named→named
+  renames are stricter: claim only when the target list is completely empty.)
+  Clearing a name back to `""` is a named→unnamed rename and only claims if
+  the `""` list is empty.
 
 ## Left to the human partner
 
