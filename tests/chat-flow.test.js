@@ -2065,7 +2065,12 @@ function boot(options) {
     await reloadChat(box);
     assert.ok(box.sandbox.window.ChatUI.getSessionList().some((s) => s.id === box.sandbox.window.ChatUI.getActiveSessionId()),
       "after deletion + reload, active session exists in the list");
-    assert.ok(bubbleTexts(box.els.chatMessages).length >= 0, "no crash");
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s1",
+      "after deleting remembered s2 + reload, the remaining session s1 is active");
+    assert.ok(bubbleTexts(box.els.chatMessages).includes("s1 msg"),
+      "after deletion + reload, the remaining session's messages render (no crash)");
+    assert.ok(!bubbleTexts(box.els.chatMessages).includes("s2 msg"),
+      "deleted session's messages do not render");
     // Part B: stub removal out-of-band leaves a dangling stored id; reload still falls back.
     box = boot({
       profile: "alice",

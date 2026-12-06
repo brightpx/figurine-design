@@ -883,15 +883,16 @@
     upsertSummary(session, messages);
     render(messages);
     renderSessionList();
-    // Freshly loaded session is clean; restore() may re-mark dirty below.
-    saveDirty = false;
-    await restore();
     // Remember the last active session per current profile for reloads; only
-    // record when this open is still current (not superseded by a newer
-    // open/create/profile switch while awaiting).
+    // record when this open is still current (token rechecked after fetch;
+    // no await between render and record). A reload landing during the
+    // restore() window below must not lose the just-opened session.
     if (token === openSeq && activeSessionId === requestedId) {
       rememberActiveSession(profileName, requestedId);
     }
+    // Freshly loaded session is clean; restore() may re-mark dirty below.
+    saveDirty = false;
+    await restore();
     return token === openSeq && activeSessionId === requestedId;
   }
 
