@@ -180,6 +180,83 @@ assert.ok(js.includes("if (!text && !file) return;"),
   "empty prompt must still send when an image is attached");
 assert.ok(js.includes("presetStrength"), "chat must render the preset strength map");
 
+// Custom screenshot-style model dropdown panel; native select stays as hidden state holder.
+assert.ok(html.includes('id="chatModelButton"'), "custom model trigger button must exist");
+assert.ok(html.includes('id="chatModelPanel"'), "custom model panel must exist");
+assert.ok(html.includes('id="chatModelSearch"'), "model panel must expose a search input");
+assert.ok(html.includes('id="chatModelList"'), "model panel must expose a list container");
+assert.ok(html.includes('id="chatModelPicker"'), "native select must stay in the DOM as state holder");
+assert.ok(html.includes('class="chatModelPickerWrap"'), "trigger/panel must be wrapped in .chatModelPickerWrap");
+// Trigger button contract.
+assert.ok(/<button[^>]*id="chatModelButton"/.test(html), "#chatModelButton must be a real button");
+assert.ok(/id="chatModelButton"[^>]*type="button"|type="button"[^>]*id="chatModelButton"/.test(html),
+  "model trigger must be type=button");
+assert.ok(html.includes('aria-haspopup="listbox"'), "model trigger must advertise listbox popup");
+assert.ok(/id="chatModelButton"[^>]*aria-expanded="false"|aria-expanded="false"[^>]*id="chatModelButton"/.test(html),
+  "model trigger must start collapsed");
+// Panel contract.
+assert.ok(/id="chatModelPanel"[^>]*\bhidden\b/.test(html), "model panel must start hidden");
+assert.ok(/id="chatModelList"[^>]*role="listbox"|role="listbox"[^>]*id="chatModelList"/.test(html),
+  "model list must be role=listbox");
+assert.ok(/id="chatModelSearch"[^>]*type="text"|type="text"[^>]*id="chatModelSearch"/.test(html),
+  "model search must be a text input");
+assert.ok(html.includes('placeholder="ค้นหาโมเดล"'), "model search placeholder must be Thai ค้นหาโมเดล");
+assert.ok(/id="chatModelSearch"[^>]*autocomplete="off"|autocomplete="off"[^>]*id="chatModelSearch"/.test(html),
+  "model search must disable autocomplete");
+// Hidden native select contract.
+assert.ok(/id="chatModelPicker"[^>]*aria-hidden="true"|aria-hidden="true"[^>]*id="chatModelPicker"/.test(html),
+  "native select must be aria-hidden");
+assert.ok(/id="chatModelPicker"[^>]*tabindex="-1"|tabindex="-1"[^>]*id="chatModelPicker"/.test(html),
+  "native select must not be tabbable");
+assert.ok(/id="chatModelPicker"[^>]*class="chatModelSelectHidden"|class="chatModelSelectHidden"[^>]*id="chatModelPicker"/.test(html),
+  "native select must use .chatModelSelectHidden");
+// Trigger must live inside the always-visible .chatTopRow, not sidebar/settings.
+{
+  const topRowStart = html.indexOf('class="chatTopRow"');
+  const topRowEnd = html.indexOf('id="chatSettings"');
+  const topRow = html.slice(topRowStart, topRowEnd);
+  assert.ok(topRow.includes('id="chatModelButton"'), "model trigger must be inside .chatTopRow");
+  assert.ok(topRow.includes('id="chatModelPicker"'), "hidden select must be inside .chatTopRow");
+  assert.ok(topRow.includes('class="chatModelPickerWrap"'), "picker wrap must be inside .chatTopRow");
+  const sidebar = html.slice(html.indexOf('id="chatSidebar"'), html.indexOf("</aside>"));
+  assert.ok(!sidebar.includes("chatModelButton") && !sidebar.includes("chatModelPanel"),
+    "custom model dropdown must not move into the sidebar");
+}
+// JS behavior hooks.
+assert.ok(js.includes("chatModelButton"), "JS must wire the model trigger");
+assert.ok(js.includes("chatModelPanel"), "JS must wire the model panel");
+assert.ok(js.includes("chatModelSearch"), "JS must wire model search");
+assert.ok(js.includes("chatModelList"), "JS must build the model list");
+assert.ok(js.includes("figurineRecentModels"), "recents must persist under localStorage key figurineRecentModels");
+assert.ok(js.includes("ล่าสุด"), "Recent section header must use Thai ล่าสุด");
+assert.ok(js.includes("chatModelItem"), "panel items must use .chatModelItem");
+assert.ok(js.includes('"option"'), "panel items must be role=option");
+// CSS pins.
+assert.ok(/\.chatModelPickerWrap\s*\{[^}]*position:\s*relative/.test(css),
+  ".chatModelPickerWrap must establish positioning context");
+assert.ok(/\.chatModelPanel\s*\{[^}]*position:\s*absolute/.test(css), ".chatModelPanel must be absolutely positioned");
+assert.ok(/\.chatModelPanel\s*\{[^}]*top:\s*calc\(100%\s*\+\s*6px\)/.test(css),
+  ".chatModelPanel must sit just below the trigger");
+assert.ok(/\.chatModelPanel\s*\{[^}]*left:\s*0/.test(css), ".chatModelPanel must align left");
+assert.ok(/\.chatModelPanel\s*\{[^}]*width:\s*min\(92vw\s*,\s*380px\)/.test(css),
+  ".chatModelPanel width must be min(92vw, 380px)");
+assert.ok(/\.chatModelPanel\s*\{[^}]*max-height:\s*62vh/.test(css), ".chatModelPanel max-height must be 62vh");
+assert.ok(/\.chatModelPanel\s*\{[^}]*overflow-y:\s*auto/.test(css), ".chatModelPanel must scroll");
+assert.ok(/\.chatModelPanel\s*\{[^}]*background:\s*#fff/.test(css), ".chatModelPanel must be white (light theme)");
+assert.ok(/\.chatModelPanel\s*\{[^}]*border-radius:\s*16px/.test(css), ".chatModelPanel radius must be 16px");
+assert.ok(/\.chatModelPanel\s*\{[^}]*z-index:\s*40/.test(css), ".chatModelPanel z-index must be 40");
+assert.ok(/\.chatModelPanel\[hidden\][^}]*display:\s*none/.test(css), "hidden panel must not render");
+assert.ok(/\.chatModelItem\s*\{/.test(css), ".chatModelItem must be styled");
+assert.ok(/\.chatModelItem[^}]*text-align:\s*left/.test(css), ".chatModelItem rows must be full-width left");
+assert.ok(/\.chatModelItem:hover/.test(css) && /\.chatModelItem\.isActive/.test(css),
+  "hover and keyboard-active highlight must be styled");
+assert.ok(/\.chatModelCheck/.test(css), "selected check must be styled");
+assert.ok(/\.chatModelSelectHidden\s*\{[^}]*opacity:\s*0/.test(css) &&
+  /\.chatModelSelectHidden\s*\{[^}]*pointer-events:\s*none/.test(css),
+  "native select must be visually hidden without display:none");
+assert.ok(!/\.chatModelSelectHidden\s*\{[^}]*display:\s*none/.test(css),
+  "hidden select keeps box for value reads; use opacity trick not display:none");
+
 function fakeEl(tag) {
   const el = {
     tagName: String(tag || "").toUpperCase(),

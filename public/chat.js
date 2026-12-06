@@ -39,6 +39,16 @@
   const pollTimers = new Map();
   const sourceFiles = new Map();
   const presetsById = new Map();
+  // Custom model dropdown panel state (native select remains the state holder).
+  const RECENT_MODELS_KEY = "figurineRecentModels";
+  const RECENT_MODELS_MAX = 5;
+  const DEFAULT_MODEL_LABEL = "เลือกโมเดล";
+  const RECENT_SECTION_LABEL = "ล่าสุด";
+  let modelPickerGroups = [];                 // [{name, presets:[...]}] selectable groups
+  let selectablePresetById = new Map();       // id -> preset (only panel-selectable)
+  let modelPickerSections = [];               // built section records for filtering
+  let modelPickerItems = [];                  // built item records for filtering/keyboard
+  let activeModelIndex = -1;                  // keyboard highlight index into visible items
   let presetsReady = Promise.resolve();
   let presetsSettled = false;
   let batching = false;
@@ -1085,11 +1095,366 @@
       cfgEl.value = "1";
     }
     const el = byId("chatModelStrength");
-    if (!el) return;
+    if (el) {
+      const contextApi = root && root.ChatContext;
+      el.textContent = contextApi && typeof contextApi.presetStrength === "function"
+        ? String(contextApi.presetStrength(presetId) || "")
+        : "";
+    }
+    syncModelPickerUI();
+  }
+
+  // ---- Custom screenshot-style model dropdown panel ----
+  // Native <select id="chatModelPicker"> stays in the DOM as the state holder;
+  // every read/change path keeps working. The custom panel is purely visual.
+
+  function currentPickerId() {
+    const picker = byId("chatModelPicker");
+    return picker ? String(picker.value || "") : "";
+  }
+
+  function presetStrengthText(presetId) {
     const contextApi = root && root.ChatContext;
-    el.textContent = contextApi && typeof contextApi.presetStrength === "function"
+    return contextApi && typeof contextApi.presetStrength === "function"
       ? String(contextApi.presetStrength(presetId) || "")
       : "";
+  }
+
+  function readRecentModels() {
+    try {
+      if (typeof localStorage === "undefined") return [];
+      const raw = localStorage.getItem(RECENT_MODELS_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) return [];
+      const seen = new Set();
+      const out = [];
+      for (const id of list) {
+        if (typeof id !== "string" || !id || !selectablePresetById.has(id)) continue; // present in catalog
+        if (seen.has(id)) continue; // dedupe
+        seen.add(id);
+        out.push(id);
+        if (out.length >= RECENT_MODELS_MAX) break; // max 5
+      }
+      return out;
+    } catch (_) { return []; }
+  }
+
+  function writeRecentModels(list) {
+    try {
+      if (typeof localStorage === "undefined") return;
+      localStorage.setItem(RECENT_MODELS_KEY, JSON.stringify(list.slice(0, RECENT_MODELS_MAX)));
+    } catch (_) { /* storage disabled */ }
+  }
+
+  // Single place recents are recorded: selection changes through the native change path.
+  function recordRecentSelection(presetId) {
+    const id = String(presetId || "");
+    if (!id || !selectablePresetById.has(id)) return;
+    const recents = readRecentModels().filter((existing) => existing !== id); // dedupe
+    recents.unshift(id);
+    writeRecentModels(recents);
+  }
+
+  function nodeContains(rootNode, node) {
+    if (!rootNode || !node) return false;
+    if (typeof rootNode.contains === "function") {
+      try { return rootNode.contains(node); } catch (_) { /* fall through */ }
+    }
+    let cur = node;
+    while (cur) { if (cur === rootNode) return true; cur = cur.parentElement; }
+    return false;
+  }
+
+  function modelPickerWrap() {
+    const button = byId("chatModelButton");
+    if (button && button.parentElement) return button.parentElement;
+    const panel = byId("chatModelPanel");
+    if (panel && panel.parentElement) return panel.parentElement;
+    const picker = byId("chatModelPicker");
+    if (picker && picker.parentElement) return picker.parentElement;
+    return null;
+  }
+
+  function isModelPanelOpen() {
+    const panel = byId("chatModelPanel");
+    return !!panel && panel.hidden === false;
+  }
+
+  function findSelectablePreset(presetId) {
+    return selectablePresetById.get(String(presetId || "")) || null;
+  }
+
+  function clearActiveModelItem() {
+    for (const item of modelPickerItems) item.el.classList.remove("isActive");
+    activeModelIndex = -1;
+  }
+
+  function visibleModelItems() {
+    return modelPickerItems.filter((item) => !item.el.hidden);
+  }
+
+  function setActiveModelIndex(index) {
+    const visible = visibleModelItems();
+    for (const item of modelPickerItems) item.el.classList.remove("isActive");
+    if (!visible.length) { activeModelIndex = -1; return; }
+    const clamped = Math.max(0, Math.min(index, visible.length - 1)); // clamp, no wrap-around
+    activeModelIndex = clamped;
+    const target = visible[clamped];
+    if (target) {
+      target.el.classList.add("isActive");
+      if (typeof target.el.scrollIntoView === "function") {
+        try { target.el.scrollIntoView({ block: "nearest" }); } catch (_) { /* noop */ }
+      }
+    }
+  }
+
+  function appendModelItem(sectionEl, section, preset, selectedId) {
+    if (!doc) return;
+    const id = String(preset.id || "");
+    const name = preset.name || id;
+    const strength = presetStrengthText(id);
+    const item = doc.createElement("button");
+    item.type = "button";
+    item.className = "chatModelItem";
+    item.setAttribute("type", "button");
+    item.setAttribute("role", "option");
+    item.setAttribute("data-preset-id", id);
+    const selected = id === selectedId;
+    item.setAttribute("aria-selected", selected ? "true" : "false");
+    if (selected) item.classList.add("isSelected");
+
+    const check = doc.createElement("span");
+    check.className = "chatModelCheck";
+    check.setAttribute("aria-hidden", "true");
+    check.textContent = selected ? "✓" : ""; // checkmark only when selected
+    item.appendChild(check);
+
+    const nameEl = doc.createElement("span");
+    nameEl.className = "chatModelName";
+    nameEl.textContent = name; // Thai-safe: textContent, never HTML parsing
+    item.appendChild(nameEl);
+
+    const strengthEl = doc.createElement("span");
+    strengthEl.className = "chatModelStrengthTag";
+    strengthEl.textContent = strength; // muted standout strength; may be empty
+    item.appendChild(strengthEl);
+
+    item.addEventListener("click", (event) => {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      selectModel(id);
+    });
+
+    sectionEl.appendChild(item);
+    const record = { el: item, section, id, name, strength };
+    section.items.push(record);
+    modelPickerItems.push(record);
+  }
+
+  function appendModelSection(listEl, title, presets, selectedId, isRecent) {
+    if (!doc || !presets.length) return; // hide sections with no visible items
+    const group = doc.createElement("div");
+    group.className = "chatModelGroup";
+    const header = doc.createElement("div");
+    header.className = "chatModelSection";
+    header.textContent = title; // Thai-safe
+    const section = { header, group, items: [], isRecent: !!isRecent };
+    group.appendChild(header);
+    listEl.appendChild(group);
+    for (const preset of presets) appendModelItem(group, section, preset, selectedId);
+    modelPickerSections.push(section);
+  }
+
+  // Rebuild the panel list (Recent + grouped sections), then apply current search.
+  function renderModelList(selectedId) {
+    const list = byId("chatModelList");
+    if (!list || !doc) return;
+    while (list.firstChild) list.removeChild(list.firstChild);
+    list.textContent = "";
+    modelPickerSections = [];
+    modelPickerItems = [];
+
+    const query = modelSearchValue();
+    // Recent section first; only when recents exist; hidden entirely while searching.
+    if (!query) {
+      const recents = readRecentModels()
+        .map((id) => findSelectablePreset(id))
+        .filter(Boolean);
+      appendModelSection(list, RECENT_SECTION_LABEL, recents, selectedId, true);
+    }
+    for (const group of modelPickerGroups) {
+      appendModelSection(list, group.name, group.presets, selectedId, false);
+    }
+    applyModelFilter(query);
+  }
+
+  function modelSearchValue() {
+    const search = byId("chatModelSearch");
+    return search ? String(search.value || "").trim().toLowerCase() : "";
+  }
+
+  // Filter items by lowercased name+strength; hide empty sections; hide Recent while searching.
+  function applyModelFilter(query) {
+    const q = String(query || "").trim().toLowerCase();
+    for (const item of modelPickerItems) {
+      const haystack = (item.name + " " + item.strength).toLowerCase();
+      const visible = !q || haystack.includes(q);
+      item.el.hidden = !visible;
+      if (!visible) item.el.classList.remove("isActive");
+    }
+    for (const section of modelPickerSections) {
+      const anyVisible = section.items.some((item) => !item.el.hidden);
+      const recentSuppressed = section.isRecent && !!q;
+      const visible = anyVisible && !recentSuppressed;
+      section.header.hidden = !visible;
+      if (recentSuppressed) for (const item of section.items) item.el.hidden = true;
+    }
+    clearActiveModelItem();
+  }
+
+  // Sync trigger label + selection state + rebuild panel. Called on every selection change.
+  function syncModelPickerUI() {
+    const button = byId("chatModelButton");
+    const id = currentPickerId();
+    if (button) {
+      const preset = id ? (selectablePresetById.get(id) || presetsById.get(id)) : null;
+      const name = preset ? (preset.name || preset.id) : "";
+      button.textContent = name || DEFAULT_MODEL_LABEL;
+    }
+    renderModelList(id);
+  }
+
+  function openModelPanel() {
+    const panel = byId("chatModelPanel");
+    const button = byId("chatModelButton");
+    const search = byId("chatModelSearch");
+    if (!panel) return;
+    if (search) search.value = ""; // clear search; show all
+    syncModelPickerUI();
+    if (search) { search.value = ""; applyModelFilter(""); }
+    panel.hidden = false;
+    if (button) button.setAttribute("aria-expanded", "true");
+    clearActiveModelItem();
+    if (search && typeof search.focus === "function") search.focus();
+  }
+
+  function closeModelPanel() {
+    const panel = byId("chatModelPanel");
+    const button = byId("chatModelButton");
+    if (panel) panel.hidden = true;
+    if (button) button.setAttribute("aria-expanded", "false");
+    clearActiveModelItem();
+  }
+
+  function focusModelTrigger() {
+    const button = byId("chatModelButton");
+    if (button && typeof button.focus === "function") button.focus();
+  }
+
+  function toggleModelPanel() {
+    if (isModelPanelOpen()) closeModelPanel();
+    else openModelPanel();
+  }
+
+  // Select a model: set native value + dispatch bubbling change so all existing handlers run.
+  function selectModel(presetId) {
+    const picker = byId("chatModelPicker");
+    const id = String(presetId || "");
+    if (!picker || !id) return;
+    picker.value = id;
+    dispatchPickerChange(picker);
+    closeModelPanel();
+    focusModelTrigger();
+  }
+
+  function dispatchPickerChange(picker) {
+    if (!picker) return;
+    const ev = makeChangeEvent(picker);
+    if (typeof picker.dispatchEvent === "function") {
+      picker.dispatchEvent(ev);
+    } else if (picker.listeners && typeof picker.listeners.change === "function") {
+      // minimal fake-DOM fallback used by tests
+      picker.listeners.change(ev);
+    }
+  }
+
+  function makeChangeEvent(target) {
+    const EventCtor = (root && root.Event) || (typeof Event !== "undefined" ? Event : null);
+    if (EventCtor) {
+      try { return new EventCtor("change", { bubbles: true }); } catch (_) { /* fall through */ }
+    }
+    return { type: "change", bubbles: true, target };
+  }
+
+  // The existing native change path; recents + panel sync live here (single place).
+  function onModelPickerChange() {
+    recordRecentSelection(currentPickerId()); // before render so panel sees updated recents
+    refreshModelStrength();
+  }
+
+  function onModelSearchInput() {
+    applyModelFilter(modelSearchValue());
+  }
+
+  function onModelSearchKeydown(event) {
+    if (!event) return;
+    const key = event.key;
+    if (key === "Escape") {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      closeModelPanel();
+      focusModelTrigger();
+      return;
+    }
+    if (!isModelPanelOpen()) return;
+    const visible = visibleModelItems();
+    if (key === "ArrowDown") {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      setActiveModelIndex(activeModelIndex + 1);
+    } else if (key === "ArrowUp") {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      setActiveModelIndex(activeModelIndex - 1);
+    } else if (key === "Enter") {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      const target = activeModelIndex >= 0 ? visible[activeModelIndex] : visible[0]; // none active -> first visible
+      if (target) selectModel(target.id);
+    }
+  }
+
+  function onModelPickerDocClick(event) {
+    if (!isModelPanelOpen()) return;
+    const target = event && event.target;
+    const wrap = modelPickerWrap();
+    if (wrap && nodeContains(wrap, target)) return;
+    closeModelPanel();
+  }
+
+  function onModelPickerDocKeydown(event) {
+    if (!event || event.key !== "Escape") return;
+    if (!isModelPanelOpen()) return;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    closeModelPanel();
+    focusModelTrigger();
+  }
+
+  function bindModelPicker() {
+    const button = byId("chatModelButton");
+    const panel = byId("chatModelPanel");
+    const search = byId("chatModelSearch");
+    if (panel) panel.hidden = true; // starts hidden
+    if (button) {
+      button.setAttribute("aria-expanded", "false");
+      button.addEventListener("click", (event) => {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        toggleModelPanel();
+      });
+    }
+    if (search) {
+      search.addEventListener("input", onModelSearchInput);
+      search.addEventListener("keydown", onModelSearchKeydown);
+    }
+    if (doc && typeof doc.addEventListener === "function") {
+      doc.addEventListener("click", onModelPickerDocClick);
+      doc.addEventListener("keydown", onModelPickerDocKeydown);
+    }
   }
 
   function assistantFor(message, presetId) {
@@ -1659,6 +2024,13 @@
         const available = new Set();
         const groupsByName = new Map();
         const order = ["3D", "Image Gen", "Image Edit"];
+        // Custom panel mirrors the same grouped, selectable catalog.
+        modelPickerGroups = groups;
+        const nextSelectable = new Map();
+        for (const group of groups) {
+          for (const preset of group.presets) nextSelectable.set(String(preset.id), preset);
+        }
+        selectablePresetById = nextSelectable;
         while (picker.firstChild) picker.removeChild(picker.firstChild);
         for (const group of groups) {
           const optgroup = doc.createElement("optgroup");
@@ -1956,7 +2328,8 @@
     if (translate) translate.addEventListener("click", () => translatePrompt(input));
     bindSettingsToggle();
     const picker = byId("chatModelPicker");
-    if (picker) picker.addEventListener("change", refreshModelStrength);
+    if (picker) picker.addEventListener("change", onModelPickerChange);
+    bindModelPicker();
 
     const attachButton = byId("chatAttachButton");
     if (attachButton && typeof attachButton.addEventListener === "function") {

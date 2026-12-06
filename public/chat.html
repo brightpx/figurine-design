@@ -24,9 +24,16 @@
       <div class="chatTopRow">
         <button id="chatSidebarToggle" type="button" class="chatSidebarToggle" aria-expanded="false" aria-controls="chatSidebar" aria-label="รายการแชท" title="รายการแชท">☰</button>
         <strong class="chatBrand"><span class="chatAccent">AI</span> PLAYGROUND <span class="chatStudio">studio</span></strong>
-        <label class="chatLabel chatModelLabel" for="chatModelPicker">โมเดล
-          <select id="chatModelPicker" name="model"></select>
-        </label>
+        <div class="chatModelPickerWrap">
+          <button type="button" id="chatModelButton" class="chatModelButton" aria-haspopup="listbox" aria-expanded="false">เลือกโมเดล</button>
+          <div id="chatModelPanel" class="chatModelPanel" hidden>
+            <div class="chatModelSearchWrap">
+              <input id="chatModelSearch" type="text" placeholder="ค้นหาโมเดล" autocomplete="off">
+            </div>
+            <div id="chatModelList" class="chatModelList" role="listbox" aria-label="โมเดล"></div>
+          </div>
+          <select id="chatModelPicker" name="model" class="chatModelSelectHidden" aria-hidden="true" tabindex="-1"></select>
+        </div>
         <button id="chatSettingsToggle" type="button" class="chatSettingsToggle" aria-expanded="false" aria-controls="chatSettings" aria-label="การตั้งค่าเพิ่มเติม" title="การตั้งค่าเพิ่มเติม">⌄</button>
         <button id="chatClear" type="button" class="chatClear" aria-label="แชทใหม่" title="แชทใหม่">+</button>
       </div>

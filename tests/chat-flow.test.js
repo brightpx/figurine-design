@@ -95,6 +95,17 @@ function fakeEl(tag) {
     appendChild(c) { this.children.push(c); c.parentElement = this; return c; },
     removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); return c; },
     replaceChildren(...n) { this.children = []; n.forEach((x) => this.appendChild(x)); },
+    contains(node) {
+      let cur = node;
+      while (cur) { if (cur === this) return true; cur = cur.parentElement; }
+      return false;
+    },
+    dispatchEvent(ev) {
+      (this.dispatched = this.dispatched || []).push(ev);
+      const fn = this.listeners && ev && this.listeners[ev.type];
+      if (typeof fn === "function") fn(ev);
+      return true;
+    },
     insertBefore(node, ref) {
       const i = this.children.indexOf(ref);
       if (i >= 0) this.children.splice(i, 0, node); else this.children.push(node);
@@ -256,6 +267,8 @@ const ELEMENT_IDS = [
   "chatLightboxClose", "chatLightboxImage", "chatLightboxCaption", "chatSidebar",
   "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
   "chatSettings", "chatSettingsToggle", "chatProfileName",
+  // Custom model dropdown panel.
+  "chatModelButton", "chatModelPanel", "chatModelSearch", "chatModelList",
 ];
 
 function makeEls() {
@@ -1203,5 +1216,218 @@ function boot(options) {
     "retry must not interrupt another job that is still running");
   assert.ok(/assistant\.status !== "failed"/.test(js),
     "retry must ignore a second click once the message is no longer failed");
+
+  // ---- Custom screenshot-style model dropdown panel ----
+  const dropPresets = [
+    { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
+    { id: "hunyuan3d-21", name: "Hunyuan3D 2.1", category: "edit-images", mediaType: "model3d", unsupported: false },
+    { id: "krea2-noct", name: "Krea 2 Noct", category: "create-images", mediaType: "image", unsupported: false },
+    { id: "krea2-noct-edit", name: "Krea 2 Noct Edit", category: "edit-images", mediaType: "image", unsupported: false },
+    { id: "flux2-klein-4b-edit", name: "FLUX.2 Klein 4B Edit", category: "edit-images", mediaType: "image", unsupported: false },
+  ];
+  function collectModelItems(root) {
+    const out = [];
+    (function walk(node) {
+      if (!node) return;
+      if (String(node.className || "").split(/\s+/).includes("chatModelItem")) out.push(node);
+      (node.children || []).forEach(walk);
+    })(root);
+    return out;
+  }
+  function collectModelSections(root) {
+    const out = [];
+    (function walk(node) {
+      if (!node) return;
+      if (String(node.className || "").split(/\s+/).includes("chatModelGroup")) out.push(node);
+      (node.children || []).forEach(walk);
+    })(root);
+    return out;
+  }
+  const sectionName = (s) => {
+    const header = (s.children || []).find((c) => String(c.className || "").split(/\s+/).includes("chatModelSection"));
+    return header ? String(header.textContent || "") : "";
+  };
+
+  // Scenario D1: presets load -> grouped panel items incl. Image Edit; trigger shows selection.
+  {
+    const box = boot({ profile: "", presets: dropPresets });
+    await flush(10);
+    const panel = box.els.chatModelPanel;
+    const button = box.els.chatModelButton;
+    const list = box.els.chatModelList;
+    assert.equal(panel.hidden, true, "panel starts hidden");
+    assert.equal(button.getAttribute("aria-expanded"), "false", "trigger starts collapsed");
+    assert.ok(box.els.chatModelPicker, "native select kept in DOM");
+    const items = collectModelItems(list);
+    assert.ok(items.length > 0, "panel must render model items");
+    assert.ok(items.every((i) => i.getAttribute("role") === "option"), "items are role=option");
+    assert.ok(items.every((i) => i.tagName === "BUTTON"), "items are buttons");
+    assert.ok(items.some((i) => i.getAttribute("data-preset-id") === "krea2-noct-edit"),
+      "an Image Edit preset must appear in the panel");
+    const sectionNames = collectModelSections(list).map(sectionName);
+    assert.ok(sectionNames.includes("Image Edit"), "Image Edit section header must render");
+    assert.ok(sectionNames.includes("Image Gen"), "Image Gen section header must render");
+    assert.ok(sectionNames.includes("3D"), "3D section header must render");
+    // trigger label shows default/first selection name (or the เลือกโมเดล default)
+    const selectedId = String(box.els.chatModelPicker.value || "");
+    const selectedPreset = dropPresets.find((p) => p.id === selectedId);
+    assert.equal(button.textContent, selectedPreset ? (selectedPreset.name || selectedPreset.id) : "เลือกโมเดล",
+      "trigger label shows the selected model name");
+    // checkmark only on selected
+    const checked = items.filter((i) => {
+      const check = (i.children || []).find((c) => String(c.className || "").split(/\s+/).includes("chatModelCheck"));
+      return check && String(check.textContent || "").includes("✓");
+    });
+    assert.ok(checked.every((i) => i.getAttribute("data-preset-id") === selectedId),
+      "checkmark only on the selected model");
+  }
+
+  // Scenario D2: open panel + search filtering hides non-matching items + empty sections.
+  {
+    const box = boot({ profile: "", presets: dropPresets });
+    await flush(10);
+    const panel = box.els.chatModelPanel;
+    const button = box.els.chatModelButton;
+    const search = box.els.chatModelSearch;
+    const list = box.els.chatModelList;
+    button.listeners.click({ preventDefault() {} });
+    assert.equal(panel.hidden, false, "trigger click opens panel");
+    assert.equal(button.getAttribute("aria-expanded"), "true", "aria-expanded flips true");
+    assert.equal(search.focused, true, "opening focuses the search input");
+    assert.equal(search.value, "", "search clears on open");
+    const before = collectModelItems(list).length;
+    assert.ok(before > 0, "items rendered when open");
+    search.value = "noct";
+    search.listeners.input({});
+    const items = collectModelItems(list);
+    const visible = items.filter((i) => !i.hidden);
+    assert.ok(visible.length > 0, "some items still match 'noct'");
+    assert.ok(visible.every((i) => !i.hidden), "matching items stay visible");
+    assert.ok(items.filter((i) => i.hidden).length > 0, "non-matching items hidden");
+    // group headers with no visible items are hidden
+    const sections = collectModelSections(list);
+    const threeD = sections.find((s) => sectionName(s) === "3D");
+    const headerHidden = (s) => {
+      const header = (s.children || []).find((c) => String(c.className || "").split(/\s+/).includes("chatModelSection"));
+      return !header || header.hidden;
+    };
+    assert.ok(!threeD || headerHidden(threeD), "empty group header hidden when no match");
+    // Escape closes + refocuses trigger
+    search.listeners.keydown({ key: "Escape", preventDefault() {} });
+    assert.equal(panel.hidden, true, "Escape closes panel");
+    assert.equal(button.getAttribute("aria-expanded"), "false", "aria-expanded false after Escape");
+    assert.equal(button.focused, true, "Escape refocuses trigger");
+  }
+
+  // Scenario D3: click item -> value set + change dispatched + strength + close + label + recents-ready.
+  {
+    const box = boot({ profile: "", presets: dropPresets });
+    await flush(10);
+    const picker = box.els.chatModelPicker;
+    const panel = box.els.chatModelPanel;
+    const button = box.els.chatModelButton;
+    const search = box.els.chatModelSearch;
+    const list = box.els.chatModelList;
+    // change dispatched on the native select; strength line updated per existing behavior
+    button.listeners.click({ preventDefault() {} });
+    search.value = "noct";
+    search.listeners.input({});
+    const target = collectModelItems(list).find((i) => i.getAttribute("data-preset-id") === "krea2-noct-edit" && !i.hidden);
+    assert.ok(target, "edit preset item found after searching noct");
+    target.listeners.click({ preventDefault() {} });
+    assert.equal(picker.value, "krea2-noct-edit", "native select value updated");
+    assert.ok((picker.dispatched || []).some((ev) => ev && ev.type === "change" && ev.bubbles === true),
+      "change dispatched (bubbles) on the native select");
+    assert.equal(box.els.chatModelStrength.textContent, require("../public/chat-context").presetStrength("krea2-noct-edit"),
+      "strength line updated per existing change behavior");
+    assert.equal(panel.hidden, true, "panel closes on select");
+    assert.equal(button.getAttribute("aria-expanded"), "false", "trigger collapsed after select");
+    assert.equal(button.textContent, "Krea 2 Noct Edit", "trigger label = selected preset name");
+    assert.equal(button.focused, true, "trigger refocused after select");
+  }
+
+  // Scenario D4: recents persisted + Recent section first on reopen.
+  {
+    const box = boot({ profile: "", presets: dropPresets });
+    await flush(10);
+    const button = box.els.chatModelButton;
+    const search = box.els.chatModelSearch;
+    const list = box.els.chatModelList;
+    // no Recent section initially
+    button.listeners.click({ preventDefault() {} });
+    let sections = collectModelSections(list).map(sectionName);
+    assert.ok(!sections.includes("ล่าสุด"), "no Recent section before any selection");
+    search.value = "noct";
+    search.listeners.input({});
+    const target = collectModelItems(list).find((i) => i.getAttribute("data-preset-id") === "krea2-noct-edit" && !i.hidden);
+    assert.ok(target, "edit preset item found");
+    target.listeners.click({ preventDefault() {} });
+    // localStorage updated
+    const stored = JSON.parse(box.store.get("figurineRecentModels") || "[]");
+    assert.ok(Array.isArray(stored), "figurineRecentModels is a JSON array");
+    assert.equal(stored[0], "krea2-noct-edit", "selected model recorded first");
+    assert.ok(stored.length <= 5, "recents capped at 5");
+    // reopen -> Recent section first, item first
+    button.listeners.click({ preventDefault() {} });
+    sections = collectModelSections(list);
+    const names = sections.map(sectionName);
+    assert.ok(names.includes("ล่าสุด"), "Recent section header ล่าสุด");
+    assert.equal(names[0], "ล่าสุด", "Recent section is first");
+    const recentSection = sections.find((s) => sectionName(s) === "ล่าสุด");
+    const recentItems = collectModelItems(recentSection);
+    assert.ok(recentItems.length > 0, "Recent section has items");
+    assert.equal(recentItems[0].getAttribute("data-preset-id"), "krea2-noct-edit",
+      "selected model listed first in Recent");
+  }
+
+  // Scenario D5: keyboard navigation on the search input.
+  {
+    const box = boot({ profile: "", presets: dropPresets });
+    await flush(10);
+    const button = box.els.chatModelButton;
+    const search = box.els.chatModelSearch;
+    const list = box.els.chatModelList;
+    button.listeners.click({ preventDefault() {} });
+    const visibleCount = () => collectModelItems(list).filter((i) => !i.hidden).length;
+    const total = visibleCount();
+    assert.ok(total >= 2, "enough items to navigate");
+    const isActive = (i) => (i.classList && typeof i.classList.contains === "function")
+      ? i.classList.contains("isActive")
+      : String(i.className || "").split(/\s+/).includes("isActive");
+    search.listeners.keydown({ key: "ArrowDown", preventDefault() {} });
+    let active = collectModelItems(list).filter(isActive);
+    assert.equal(active.length, 1, "one active item after ArrowDown");
+    search.listeners.keydown({ key: "ArrowDown", preventDefault() {} });
+    search.listeners.keydown({ key: "ArrowUp", preventDefault() {} });
+    active = collectModelItems(list).filter(isActive);
+    assert.equal(active.length, 1, "active moves and clamps");
+    // Enter selects active
+    const activeId = active[0].getAttribute("data-preset-id");
+    search.listeners.keydown({ key: "Enter", preventDefault() {} });
+    assert.equal(box.els.chatModelPicker.value, activeId, "Enter selects active item");
+    assert.equal(box.els.chatModelPanel.hidden, true, "Enter closes panel");
+  }
+
+  // Scenario D6: Enter with no active selects first visible; outside click closes.
+  {
+    const box = boot({ profile: "", presets: dropPresets });
+    await flush(10);
+    const button = box.els.chatModelButton;
+    const search = box.els.chatModelSearch;
+    const list = box.els.chatModelList;
+    button.listeners.click({ preventDefault() {} });
+    const firstVisible = collectModelItems(list).find((i) => !i.hidden);
+    search.listeners.keydown({ key: "Enter", preventDefault() {} });
+    assert.equal(box.els.chatModelPicker.value, firstVisible.getAttribute("data-preset-id"),
+      "Enter with no active selects first visible");
+    // reopen + outside click closes
+    button.listeners.click({ preventDefault() {} });
+    assert.equal(box.els.chatModelPanel.hidden, false, "reopened");
+    if (box.docListeners.click) {
+      box.docListeners.click({ target: box.els.chatMessages });
+      assert.equal(box.els.chatModelPanel.hidden, true, "outside click closes panel");
+    }
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });
