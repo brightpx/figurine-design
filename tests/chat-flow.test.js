@@ -1205,6 +1205,107 @@ function boot(options) {
     assert.ok(box.chatApi.store.get("t1").owner === "target", "target session untouched");
   }
 
+  // Scenario W (dirty-flag flush): hide-flush with nothing pending issues NO PUT.
+  // A stale tab whose local state hasn't changed must not clobber server history.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [{ id: "m1", role: "user", type: "text", text: "existing" }] }],
+    });
+    await flush(10);
+    // Let any load-time scheduling drain + clear controlled timers; load settled.
+    box.timers.run(400);
+    await flush(8);
+    const callsBefore = box.chatApi.calls.length;
+    assert.equal(typeof box.windowListeners.pagehide, "function",
+      "init must register a pagehide flush handler");
+    box.windowListeners.pagehide();
+    await flush(8);
+    // visibilitychange->hidden with nothing pending likewise issues nothing.
+    assert.equal(typeof box.docListeners.visibilitychange, "function",
+      "init must register a visibilitychange handler");
+    box.sandbox.document.visibilityState = "hidden";
+    box.docListeners.visibilitychange();
+    await flush(8);
+    const newCalls = box.chatApi.calls.slice(callsBefore);
+    const puts = newCalls.filter((c) => c.method === "PUT" && /^\/api\/chats\/[^/]+$/.test(c.url));
+    assert.equal(puts.length, 0,
+      "hide-flush with nothing pending must issue ZERO PUTs to /api/chats/<id>");
+    // Server history untouched.
+    assert.equal(box.chatApi.store.get("s1").messages.length, 1, "server history intact");
+  }
+
+  // Scenario X (dirty-flag flush): edit + persist inside the debounce window,
+  // then hide-flush PUTs the pending snapshot EXACTLY once with full messages;
+  // a second immediate hide-flush adds no further PUT; pending timer cleared.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+    });
+    await flush(10);
+    const puts = () => box.chatApi.calls.filter((c) =>
+      c.method === "PUT" && c.url === "/api/chats/s1" && "messages" in bodyOf(c.options));
+    // edit + persist inside debounce window (controlled timer NOT run yet)
+    box.sandbox.window.ChatUI.append({ id: "u-x", role: "user", type: "text", text: "typed inside debounce" });
+    box.sandbox.window.ChatUI.persist(box.sandbox.window.ChatUI.getMessages());
+    assert.equal(puts().length, 0, "nothing PUT before hide-flush inside debounce window");
+    // hide-flush inside debounce window
+    box.windowListeners.pagehide();
+    await flush(8);
+    assert.equal(puts().length, 1, "exactly the pending snapshot PUTs once");
+    const body = bodyOf(puts()[0].options);
+    assert.ok(Array.isArray(body.messages), "PUT carries full messages array");
+    assert.ok(body.messages.some((m) => m.text === "typed inside debounce"),
+      "pending snapshot contains the edited message");
+    // second hide-flush immediately after adds no further PUT
+    box.windowListeners.pagehide();
+    await flush(8);
+    assert.equal(puts().length, 1, "second hide-flush adds no further PUT");
+    // pending debounce timer was cleared: running timers adds nothing
+    box.timers.run(400);
+    await flush(8);
+    assert.equal(puts().length, 1, "cleared debounce timer adds no extra PUT");
+    assert.equal(box.chatApi.store.get("s1").messages.length, 1, "server has exactly the snapshot once");
+  }
+
+  // Scenario Y (dirty-flag flush): a FAILED save keeps dirty=true (existing
+  // notice still shows); a later hide-flush retries; once a retry succeeds a
+  // further hide-flush is a no-op.
+  {
+    let failPut = true;
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+      chatInterceptor: (url, fetchOptions) => {
+        const method = String((fetchOptions && fetchOptions.method) || "GET").toUpperCase();
+        if (failPut && method === "PUT" && url === "/api/chats/s1") return fail(500, "save failed");
+        return null;
+      },
+    });
+    await flush(10);
+    const puts = () => box.calls.filter((c) =>
+      c.method === "PUT" && c.url === "/api/chats/s1" && "messages" in bodyOf(c.opts));
+    box.sandbox.window.ChatUI.append({ id: "u-fail", role: "user", type: "text", text: "retry me" });
+    // hide-flush inside debounce window -> PUT attempted but FAILS
+    box.windowListeners.pagehide();
+    await flush(8);
+    assert.equal(puts().length, 1, "first attempt PUT once");
+    assert.ok(!box.chatApi.store.get("s1").messages.some((m) => m.text === "retry me"),
+      "failed save not applied server-side");
+    // dirty kept: later hide-flush retries (server recovered)
+    failPut = false;
+    box.windowListeners.pagehide();
+    await flush(8);
+    assert.equal(puts().length, 2, "later flush retries after a failed save");
+    assert.ok(box.chatApi.store.get("s1").messages.some((m) => m.text === "retry me"),
+      "retried save applied");
+    // successful retry clears dirty: another hide-flush is a no-op
+    box.windowListeners.pagehide();
+    await flush(8);
+    assert.equal(puts().length, 2, "clean after successful retry: no further PUT");
+  }
+
   assert.ok(js.includes("pagehide") && js.includes("visibilitychange"),
     "chat must flush pending saves when the page is hidden or unloaded");
   assert.ok(js.includes("openSeq"), "session switches must carry a stale-completion token");

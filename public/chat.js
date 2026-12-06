@@ -29,6 +29,13 @@
   let profileName = "";
   let saveTimer = null;
   let saveChain = Promise.resolve();
+  // Save-dirty tracking: true while there are changes not yet confirmed saved.
+  // scheduleSave() sets dirty and captures a monotonic generation with its
+  // snapshot; a performSave clears dirty ONLY if no newer scheduleSave has
+  // happened since (generation still current). Failed saves keep dirty=true
+  // so a later flushSave retries. A clean session emits no PUT at all.
+  let saveDirty = false;
+  let saveGeneration = 0;
   // Invalidates stale session/profile completions (openSession, createSession, applyProfile).
   let openSeq = 0;
   let profileSeq = 0;
@@ -344,12 +351,13 @@
     try {
       // Race guard: if renaming the ACTIVE session, flush any pending
       // (scheduled, snapshotted) message save FIRST. flushSave clears the
-      // debounce timer, sends the pre-rename snapshot, and awaits saveChain,
-      // so the title-only PUT below is ordered LAST and can't be reverted by a
-      // stale snapshot re-sending the old title. Non-active sessions can't
-      // have a pending save: scheduleSave snapshots only activeSessionId, and
-      // switching sessions already flushes + clears saveTimer, so no scheduled
-      // timer can target a non-active session when it is renamed.
+      // debounce timer, sends the pre-rename snapshot when dirty (no PUT when
+      // clean), and awaits saveChain either way, so the title-only PUT below
+      // is ordered LAST and can't be reverted by a stale snapshot re-sending
+      // the old title. Non-active sessions can't have a pending save:
+      // scheduleSave snapshots only activeSessionId, and switching sessions
+      // already flushes + clears saveTimer, so no scheduled timer can target
+      // a non-active session when it is renamed.
       if (activeSessionId === id) await flushSave();
       const saved = await requestJson("/api/chats/" + encodeURIComponent(id),
         jsonOptions("PUT", { title: next }));
@@ -440,10 +448,14 @@
   function scheduleSave() {
     const snapshot = saveSnapshot();
     if (!snapshot) return;
+    // Mark dirty + capture this generation with the snapshot.
+    const generation = ++saveGeneration;
+    saveDirty = true;
+    snapshot.generation = generation;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = null;
-      performSave(snapshot.sessionId, snapshot.messages, snapshot.title);
+      performSave(snapshot.sessionId, snapshot.messages, snapshot.title, snapshot.generation);
     }, SAVE_DEBOUNCE_MS);
   }
 
@@ -461,7 +473,7 @@
     return title !== DEFAULT_TITLE || (Number(session.messageCount) || 0) > 0;
   }
 
-  function performSave(id, list, title) {
+  function performSave(id, list, title, generation) {
     // A deleted session has nothing left to save; stay silent.
     if (!id || !sessionExists(id)) return Promise.resolve();
     const payload = JSON.stringify({ messages: Array.isArray(list) ? list : messages.slice(), title });
@@ -476,8 +488,12 @@
         upsertSummary(saved);
         if (activeSessionId === saved.id) activeTitle = saved.title || activeTitle;
         renderSessionList();
+        // Save succeeded: clear dirty ONLY if no newer scheduleSave happened
+        // since this snapshot's generation (still N). Failures keep dirty=true.
+        if (generation !== undefined && saveGeneration === generation) saveDirty = false;
       }).catch((error) => {
         // A PUT racing a delete is expected; only real failures deserve a notice.
+        // Failed saves keep dirty=true so a later flushSave retries.
         if (error && error.status === 404) return;
         if (!sessionExists(id)) return;
         showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error));
@@ -488,12 +504,18 @@
   }
 
   async function flushSave() {
+    // Clear any pending debounce timer.
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    const snapshot = saveSnapshot();
-    if (snapshot) performSave(snapshot.sessionId, snapshot.messages, snapshot.title);
+    // If nothing changed since the last successful save, skip the PUT entirely
+    // (never emit a stale/empty snapshot) — but still drain in-flight saves
+    // on the chain: renameSession relies on flush ordering.
+    if (saveDirty) {
+      const snapshot = saveSnapshot();
+      if (snapshot) performSave(snapshot.sessionId, snapshot.messages, snapshot.title, saveGeneration);
+    }
     await saveChain;
   }
 
@@ -574,6 +596,8 @@
     await flushSave();
     if (token !== openSeq) return false;
     stopActivePolls();
+    // The outgoing session has been flushed; nothing carries over as dirty.
+    saveDirty = false;
     // Detach before the fetch: no debounced save or poll may attribute the
     // outgoing messages to the incoming id.
     activeSessionId = null;
@@ -606,6 +630,8 @@
     upsertSummary(session, messages);
     render(messages);
     renderSessionList();
+    // Freshly loaded session is clean; restore() may re-mark dirty below.
+    saveDirty = false;
     await restore();
     return token === openSeq && activeSessionId === requestedId;
   }
@@ -629,6 +655,8 @@
     await flushSave();
     if (token !== openSeq) return false;
     stopActivePolls();
+    // Flushed outgoing session; nothing carries over as dirty.
+    saveDirty = false;
     activeSessionId = null;
     messages = [];
     let created;
@@ -647,6 +675,8 @@
     activeSessionId = created.id;
     activeTitle = created.title || DEFAULT_TITLE;
     messages = [];
+    // Fresh empty session is clean.
+    saveDirty = false;
     resetComposerDraft();
     upsertSummary(created, messages);
     render(messages);
@@ -670,6 +700,10 @@
     }
     // Serialize queued PUTs before DELETE so none can land afterwards.
     await saveChain;
+    if (wasActive) {
+      // Pending save cancelled + chain drained; deleted session is not dirty.
+      saveDirty = false;
+    }
     try {
       await requestJson("/api/chats/" + encodeURIComponent(id), { method: "DELETE" });
     } catch (error) {
@@ -702,6 +736,8 @@
     ++openSeq;
     await flushSave();
     if (myProfile !== profileSeq) return false;
+    // Old profile's session flushed; nothing carries over as dirty.
+    saveDirty = false;
     // Old session count, captured before switching and before clearing the list.
     const oldSessionCount = sessionList.filter((session) => session && (session.owner || "") === oldProfile).length;
     profileName = requested;

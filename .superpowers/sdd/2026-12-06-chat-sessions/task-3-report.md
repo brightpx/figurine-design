@@ -735,6 +735,56 @@ Separate commit `fix: do not adopt unnamed history into a profile with real
 history`. No server changes; no new deps; no preset/catalog/comfy; no
 subagents; `git diff --check` clean; UTF-8 Thai intact.
 
+### Dirty-flag flush fix
+
+Client-side save-dirty tracking in `public/chat.js` (no server changes;
+complements the server's empty-over-nonempty guard). `scheduleSave()` now
+sets `saveDirty=true` and captures a monotonic `saveGeneration` with its
+snapshot; `performSave(id, list, title, generation)` clears dirty ONLY on
+successful resolution AND only if no newer `scheduleSave` happened since
+(generation still N); failed saves keep dirty=true (existing
+`showNotice("บันทึกแชทไม่สำเร็จ: ...")` unchanged) so a later flush retries.
+`flushSave()` clears any pending timer; when NOT dirty it skips the PUT
+entirely (never emits a stale/empty `{messages:[], title:default}` snapshot)
+but still `await saveChain` to drain in-flight saves; when dirty it snapshots
++`performSave` as before and awaits the chain. This kills the page-refresh
+clobber: a stale/empty tab on `pagehide`/`visibilitychange` no longer PUTs,
+and `renameSession` keeps its ordering — active-session `await flushSave()`
+before the title-only rename PUT: when dirty flush PUTs messages first +
+rename last; when clean flush is a no-op PUT-wise but still drains the chain.
+Switch/open/create/delete flows unchanged in structure; `saveDirty` reset
+after flushing + re-keying (`openSession`, `createSession`, `deleteSession`,
+`applyProfile`) so a clean session never emits a PUT; `restore()`-driven
+re-marking still allows job reconciliation saves. `saveDirty`/`saveGeneration`
+kept internal; no API shape changes.
+
+Tests (`tests/chat-flow.test.js` VM, TDD RED first, no existing assertion
+weakened):
+- W NEW (req #1): hide-flush with nothing pending — `pagehide` +
+  `visibilitychange(hidden)` after load settles → ZERO PUTs to
+  `/api/chats/<id>`; server history intact. RED before fix
+  (`hide-flush with nothing pending must issue ZERO PUTs... 2 !== 0`).
+- X NEW (req #2): append+persist inside the ~400ms debounce window +
+  hide-flush → exactly one PUT with full messages; second immediate
+  hide-flush adds no further PUT; pending debounce timer cleared; server
+  has exactly the snapshot once. RED before fix (`second hide-flush adds no
+  further PUT 2 !== 1`; `ZERO PUTs 2 !== 0`).
+- Y NEW: failed PUT keeps dirty=true (notice unchanged); later hide-flush
+  retries; successful retry clears dirty; further hide-flush no-op.
+- S rename race + Q clean rename + M delete-drains-chain + C/D/H/N/O/K
+  switch+clean flows stay green; no existing PUT-count assertion changed
+  (in clean cases PUT counts are <= before; nothing needed adjusting).
+- Probe-verified (not committed): generation N success while gen N+1
+  scheduled does NOT clear dirty; second save carries full messages;
+  `saveDirty` reset across session transitions prevents a stale flag on a
+  failed-flush + switch + hide-flush from PUTting a clean target session.
+
+Command run (all green, exit 0): `node tests/chat-flow.test.js &&
+node tests/chat-ui.test.js && node tests/chat-sessions-api.test.js &&
+npm test`. No server files touched; another subagent's server work runs
+concurrently; `git diff` scanned for U+FFFD/Thai mojibake; edit/write
+tools only, UTF-8.
+
 ## Custom model dropdown
 
 Custom screenshot-style model dropdown for the chat model picker (task 3, subagent, no subagents dispatched). Branch `feat/chat-model-dropdown`, commit `fe1a6ec` `feat: custom chat model dropdown with search and recents`.
