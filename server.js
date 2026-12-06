@@ -963,7 +963,7 @@ app.get("/api/jobs/:id/model", (req, res) => {
   return res.sendFile(stlPath);
 });
 
-// Chat sessions: ?????????????? persist ??????????????? (data/chats/<id>.json)
+// Chat sessions: หลายห้องแชทที่ persist ฝั่งเซิร์ฟเวอร์ (data/chats/<id>.json)
 app.get("/api/chats", (req, res) => {
   // owner query param present (even empty string) => filtered view.
   // absent => return all (back-compat).

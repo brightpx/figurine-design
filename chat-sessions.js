@@ -51,7 +51,7 @@ function normalizeTitle(title) {
 }
 
 function normalizeOwner(value) {
-  return String(value || "").trim().slice(0, OWNER_MAX);
+  return Array.from(String(value || "").trim()).slice(0, OWNER_MAX).join("").trim();
 }
 
 function normalizeRecord(id, raw) {

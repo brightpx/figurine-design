@@ -51,9 +51,9 @@ async function main() {
     assert.equal(list[0].owner, "", "owner defaults to empty string when not provided");
 
     // POST accepts an explicit title.
-    const s2 = await (await request("POST", "/api/chats", { title: "เธเธญเธเธเธฑเธ" })).json();
+    const s2 = await (await request("POST", "/api/chats", { title: "ของฉัน" })).json();
     assert.notEqual(s2.id, s1.id);
-    assert.equal(s2.title, "เธเธญเธเธเธฑเธ");
+    assert.equal(s2.title, "ของฉัน");
     assert.equal(s2.owner, "");
 
     // POST accepts an owner (self-selected profile) and normalizes it.
@@ -95,8 +95,8 @@ async function main() {
     // PUT replaces messages and keeps the existing title when omitted.
     await sleep(15);
     const messages = [
-      { role: "user", text: "เธชเธงเธฑเธชเธ”เธต", jobId: null },
-      { role: "assistant", text: "เธซเธงเธฑเธ”เธ”เธต", jobId: null },
+      { role: "user", text: "สวัสดี", jobId: null },
+      { role: "assistant", text: "หวัดดี", jobId: null },
     ];
     const putRes = await request("PUT", "/api/chats/" + s1.id, { messages });
     assert.equal(putRes.status, 200);
@@ -112,8 +112,8 @@ async function main() {
 
     // PUT with a title updates it.
     const retitled = await (await request("PUT", "/api/chats/" + s1.id,
-      { messages, title: "เธเธทเนเธญเนเธซเธกเน" })).json();
-    assert.equal(retitled.title, "เธเธทเนเธญเนเธซเธกเน");
+      { messages, title: "ชื่อใหม่" })).json();
+    assert.equal(retitled.title, "ชื่อใหม่");
 
     // PUT must IGNORE owner changes (owner is immutable after creation).
     const ownerBefore = (await (await request("GET", "/api/chats/" + a1.id)).json()).owner;
@@ -126,7 +126,7 @@ async function main() {
 
     // A later PUT without title must not reset it.
     const kept = await (await request("PUT", "/api/chats/" + s1.id, { messages })).json();
-    assert.equal(kept.title, "เธเธทเนเธญเนเธซเธกเน");
+    assert.equal(kept.title, "ชื่อใหม่");
 
     // List order follows updatedAt desc.
     await sleep(15);
