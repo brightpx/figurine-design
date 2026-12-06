@@ -749,6 +749,15 @@ async function main() {
   assert.equal(JSON.stringify(clearBox.ui.getMessages()), "[]", "new session starts empty");
   assert.equal(clearBox.els.chatMessages.children.length, 0, "new session renders an empty list");
 
+  // Part A: PC load-phase progress label — no comfy progress + elapsed >=10s
+  // falls back to model-loading text instead of the generic elapsed line.
+  const pcHtml = fs.readFileSync("public/index.html", "utf8");
+  const pcRefresh = pcHtml.slice(pcHtml.indexOf("async function refreshJobProgress"), pcHtml.indexOf("function showInPanel"));
+  assert.ok(pcRefresh.includes("กำลังโหลดโมเดล"), "PC refreshJobProgress must add model-loading text");
+  assert.ok(pcRefresh.includes("elapsedSec(panel) >= 10"), "PC fallback requires elapsed >= 10s");
+  assert.ok(pcRefresh.includes("setProgress(panel, \"working\""), "PC fallback uses setProgress working");
+  assert.ok(pcRefresh.includes("null"), "PC fallback keeps the bar indeterminate");
+
   console.log("figurine-chat-ui tests PASS");
 }
 

@@ -1576,5 +1576,38 @@ function boot(options) {
       "PUT not a stale/empty snapshot");
   }
 
+  // Part A: load-phase progress label. When ComfyUI has no step progress yet
+  // (long pre-sampling: queue + ComfyUI boot + DiT load) and elapsed >= 10s,
+  // the bubble must say the model is loading instead of just "กำลังสร้าง".
+  {
+    const startedAt = new Date(Date.now() - 90_000).toISOString();
+    const legacy = [
+      { id: "u1", role: "user", type: "text", text: "edit", presetId: "krea2-noct-edit", resolution: 1024 },
+      { id: "a1", role: "assistant", type: "image", status: "running", jobId: "j1", sourceMessageId: "u1" },
+    ];
+    const box = boot({
+      profile: "Alice",
+      legacy,
+      presets: [{ id: "krea2-noct-edit", name: "Krea2 Noct Edit", category: "edit-images", mediaType: "image", unsupported: false }],
+      fetchExtra: (url) => {
+        if (url === "/api/jobs/j1") return ok({ id: "j1", status: "running", startedAt });
+        if (url.includes("/api/comfy/progress")) return ok({}); // no comfy progress
+        return ok({});
+      },
+    });
+    await flush(10);
+    const progressTexts = [];
+    (function walk(node) {
+      if (!node) return;
+      if (String(node.className || "").split(/\s+/).includes("chatProgressLabel")) progressTexts.push(String(node.textContent || ""));
+      (node.children || []).forEach(walk);
+    })(box.els.chatMessages);
+    assert.ok(progressTexts.some((t) => t.includes("กำลังโหลดโมเดล")),
+      "no comfy progress + elapsed >=10s must show model-loading text: " + progressTexts.join(" | "));
+    assert.ok(progressTexts.some((t) => /กำลังโหลดโมเดล\.\.\. รอมาแล้ว \d+ วิ/.test(t)),
+      "model-loading text must include elapsed seconds: " + progressTexts.join(" | "));
+    assert.ok(!progressTexts.some((t) => t.includes("NaN")), "elapsed must never render NaN");
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });

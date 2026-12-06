@@ -913,14 +913,22 @@ async function refreshJobProgress(panel, job) {
   const preset = presets.find((p) => p.id === (job.preset || panel.dataset.presetId));
   const kind = mediaKind(preset);
   if (kind === "3d" || kind === "none") return; // runner gives no step counter
+  let hasProgress = false;
   try {
     const g = await (await fetch('/api/comfy/progress')).json();
-    if (!g || !(Number(g.max) > 0) || g.pct == null) return;
-    const label = kind === "video" ? "วิดีโอ" : "รูปภาพ";
-    setProgress(panel, "working",
-      `กำลัง gen ${label}... ขั้นที่ ${Math.round(g.value)}/${g.max} (${g.pct}%) · รอมาแล้ว ${elapsedSec(panel)} วิ`,
-      g.pct);
+    if (g && Number(g.max) > 0 && g.pct != null) {
+      hasProgress = true;
+      const label = kind === "video" ? "วิดีโอ" : "รูปภาพ";
+      setProgress(panel, "working",
+        `กำลัง gen ${label}... ขั้นที่ ${Math.round(g.value)}/${g.max} (${g.pct}%) · รอมาแล้ว ${elapsedSec(panel)} วิ`,
+        g.pct);
+    }
   } catch { /* keep the elapsed-time display */ }
+  // No step progress yet (queue + ComfyUI boot + model load into XPU):
+  // after 10s say we're loading the model; bar stays indeterminate.
+  if (!hasProgress && elapsedSec(panel) >= 10) {
+    setProgress(panel, "working", `กำลังโหลดโมเดล... รอมาแล้ว ${elapsedSec(panel)} วิ`, null);
+  }
 }
 
 function showInPanel(job, panel) {

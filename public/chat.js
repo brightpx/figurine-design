@@ -1618,6 +1618,15 @@
     } catch (_) { /* keep the elapsed-time display */ }
     // Re-check after the await; never patch a bubble in another session.
     if (activeSessionId !== sessionId) return;
+    // No step progress yet (queue + ComfyUI boot + model load into XPU):
+    // after 10s say we're loading the model; bar stays indeterminate.
+    if (pct == null && elapsedText(message) >= 10) {
+      updateMessage(messageId, {
+        progressPct: null,
+        progressText: `กำลังโหลดโมเดล... รอมาแล้ว ${elapsedText(message)} วิ`,
+      });
+      return;
+    }
     updateMessage(messageId, {
       progressPct: pct,
       progressText: `กำลัง gen รูปภาพ... ${detail}`,
