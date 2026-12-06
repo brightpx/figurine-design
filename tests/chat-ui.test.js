@@ -758,6 +758,41 @@ async function main() {
   assert.ok(pcRefresh.includes("setProgress(panel, \"working\""), "PC fallback uses setProgress working");
   assert.ok(pcRefresh.includes("null"), "PC fallback keeps the bar indeterminate");
 
+  // --- Cross-session queue visibility ---------------------------------------
+  // Global queue pill markup inside .chatTopRow, after the model picker wrap.
+  {
+    const topRowStart = html.indexOf('class="chatTopRow"');
+    const topRowEnd = html.indexOf("</header>", topRowStart);
+    const topRow = html.slice(topRowStart, topRowEnd);
+    assert.ok(/<span[^>]*id="chatQueuePill"[^>]*class="chatQueuePill"[^>]*>/.test(topRow) ||
+      /<span[^>]*class="chatQueuePill"[^>]*id="chatQueuePill"[^>]*>/.test(topRow),
+      "#chatQueuePill span with class chatQueuePill inside .chatTopRow");
+    assert.ok(/<span[^>]*id="chatQueuePill"[^>]*\bhidden\b[^>]*>/.test(topRow) ||
+      /<span[^>]*\bhidden\b[^>]*id="chatQueuePill"[^>]*>/.test(topRow),
+      "#chatQueuePill starts hidden");
+    const pickerWrapEnd = topRow.indexOf("</div>", topRow.indexOf("chatModelPickerWrap"));
+    assert.ok(topRow.indexOf('id="chatQueuePill"') > pickerWrapEnd,
+      "#chatQueuePill comes after the model picker wrap");
+    // exact required form
+    assert.ok(topRow.includes('<span id="chatQueuePill" class="chatQueuePill" hidden>'),
+      'exact <span id="chatQueuePill" class="chatQueuePill" hidden> form');
+  }
+  // CSS classes for pill + badge present.
+  assert.ok(/\.chatQueuePill\s*\{/.test(css), ".chatQueuePill CSS class present");
+  assert.ok(/\.chatQueuePill\[hidden\][^}]*display:\s*none/.test(css) || !/\.chatQueuePill\s*\{[^}]*display:\s*inline/.test(css),
+    ".chatQueuePill hidden respected");
+  assert.ok(/\.chatSessionQueueBadge\s*\{/.test(css), ".chatSessionQueueBadge CSS class present");
+  // sidebar badge render path uses createElement + textContent (no innerHTML with job data)
+  assert.ok(js.includes("chatSessionQueueBadge"), "renderSessionList renders chatSessionQueueBadge");
+  assert.ok(js.includes("ต่อคิว · ลำดับที่") || js.includes("ต่อคิว"), "queued badge text");
+  assert.ok(js.includes("กำลังสร้าง"), "running badge text");
+  // global pill wiring
+  assert.ok(js.includes("chatQueuePill"), "client wires #chatQueuePill");
+  assert.ok(js.includes("/api/jobs/queue"), "client polls /api/jobs/queue");
+  assert.ok(/3000/.test(js), "queue poll interval is 3000ms");
+  assert.ok(js.includes("chatSessionRenameInput"), "list refresh checks for open rename input");
+  assert.ok(!/innerHTML\s*=\s*[^;]*(title|text|job)/i.test(js), "no innerHTML with user/job data");
+
   console.log("figurine-chat-ui tests PASS");
 }
 

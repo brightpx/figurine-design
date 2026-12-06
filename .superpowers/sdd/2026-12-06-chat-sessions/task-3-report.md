@@ -848,3 +848,84 @@ Fix round after review verdict "Request changes" (commit `8ffb1c3` `fix: unclip 
 2. **Important — panel horizontal fit on narrow screens.** Added `positionModelPanel()` on panel open (+ `window resize` while open via `onModelPanelResize`). On open it clears inline `panel.style.left`/`width`, measures `wrap.getBoundingClientRect()`, sets `panel.style.width = min(380, innerWidth - 16)`px and `panel.style.left` (relative to the positioned `.chatModelPickerWrap`) so viewport-left is clamped within `[8, innerWidth - 8 - width]`; close resets inline `left`/`width`; recomputed each open + resize (rotation). **CSS fallback** retained (`left:0; width:min(380px, calc(100vw - 16px))`; my `min(92vw,380px)` pin updated to this). **VM-safe**: `getBoundingClientRect` feature-checked (`typeof==='function'`, try/catch), `innerWidth`/`clientWidth` checked, zero/absent rect or unmeasurable viewport -> no-op (CSS fallback); `panel.style` checked; no crash in fake-DOM (existing D1-D6 still green). Static pins added (`getBoundingClientRect`, `innerWidth`, `panel.style.left`, `panel.style.width`, `resize`, positioning routine). **Real-browser verified** (390px iframe + desktop): panel `left>=8`, `right<=innerWidth`, `width=min(380,iw-16)`, no horizontal scrollbar, not clipped, items reachable.
 3. **Important — failed delete loses pending edit.** In `deleteSession`, the dirty flag was cleared before `DELETE` and not restored on non-404 failure, so a later hide/switch `flushSave()` skipped the PUT. Now `wasDirty` is captured BEFORE clearing `saveTimer`/`saveDirty` and draining `saveChain`; on non-404 DELETE failure, `activeSessionId` is restored AND `saveDirty=true` restored (when `wasDirty`). **Flag restore only — no `scheduleSave()` re-arm**: `saveTimer` was cleared + `saveChain` drained, restored dirty lets the next `flushSave()` (hide/unload/switch) retry **exactly once**; no second scheduled PUT to double-fire (a re-armed `scheduleSave()` would also work since it re-snapshots + clears its own timer, but flag-only minimizes double-PUT surface; noted in code comment). Successful DELETE + 404 paths unchanged; `saveGeneration` untouched. **VM scenario added**: pending edit (dirty, no debounce fired) -> delete active session -> `DELETE` returns non-404 (500) -> session still active -> `visibilitychange` hidden hide-flush + retry-run -> **exactly one PUT** (`puts.length===1`) observed with edited content (`m1` text), not a stale/empty snapshot.
 - **Verification**: `node tests/chat-flow.test.js && node tests/chat-ui.test.js && node tests/chat-sessions-api.test.js && npm test` all green; `npm test` exits 0; `git diff --check` clean; no U+FFFD/control-char mojibake; source edited with edit tool only.
+
+## Cross-session queue visibility
+
+User problem: jobs sent consecutively in 2 chat sessions show nothing queued, and identical session names (all `แชทใหม่`) make it impossible to tell which session's job comes first. Branch `main`. Commit `feat: show queue state across chat sessions`. No new deps; no subagents; PC page unchanged; no preset-catalog/comfy touched; no jobs.js exports added.
+
+### Server (`server.js`; `jobs.js` unchanged — `jobs.getJob` per id used, no list export added)
+
+1. **Remaining semantics.** `withQueuedHint` refactored to shared `queueHintFor(job, stats)`; `remaining = position === null ? 0 : (position - 1) + stats.running` (jobs ahead incl. the running one; was `stats.queued - position`, which read wrong — position 1 behind a running job showed `เหลือ 0`). Comment updated. Queue shape `{position, remaining, queued, running}`; `position` still 1-based among QUEUED sorted by `createdAt`, `null` when not queued; `position===null -> remaining 0`. Bubble label format in `public/chat-context.js` `queueLabel` unchanged (`อยู่ในคิว · ลำดับที่ N (เหลือ M คิว)`); only `M` semantics change.
+2. **Enriched `GET /api/chats`.** Both `owner`-filtered and unfiltered lists map summaries through `summaryWithActiveJobs`. Additive `activeJobs` array only; summaries otherwise byte-compatible. `activeJobs` = `{jobId, status, preset, queue}` for messages in the session (job↔session mapping via message `jobId`s; `chatSessions.get(summary.id)` + `jobs.getJob(jobId)` per message; jobs carry no `sessionId`) whose **job** status is `queued` or `running`, sorted by job `createdAt` ascending; `queue` from the same `withQueuedHint` logic; `preset` = `job.preset ?? null`; empty array when none. Other-owner sessions unaffected. `PUT /api/chats/:id`, `GET /api/chats/:id`, rename, claim-owner etc. untouched.
+
+### Client (`public/chat.js`, `public/chat.html`, `public/chat.css`)
+
+3. **Global queue pill.** `<span id="chatQueuePill" class="chatQueuePill" hidden>` in `.chatTopRow` after `.chatModelPickerWrap`. `QUEUE_POLL_MS = 3000`. `scheduleQueuePoll`/`queuePollTick` poll `GET /api/jobs/queue` every 3000ms **while `doc.visibilityState !== "hidden"`**; `pauseQueuePolling()` clears the timer on `visibilitychange`→hidden; `resumeQueuePolling()` on visible; folded into the **existing** `visibilitychange` listener (single listener — not a second registration, which would clobber it); `startQueuePolling()` in `init` before composer early-return. `updateQueuePill`: running+queued>0 → `กำลังรัน ${running} · ต่อคิว ${queued}`, each part only when >0 (only queued → `ต่อคิว N`; only running → `กำลังรัน N`); `pill.hidden=true` + cleared when idle; transient fetch errors leave pill unchanged; `textContent`, no HTML injection.
+4. **Sidebar refresh + badges.** Same tick: when `running+queued > 0`, `refreshQueueSummaries()` re-fetches `GET /api/chats?owner=<profile>`, merges into `sessionList` **server order/titles/counts/activeJobs** (`summaryFromRecord`, `Object.assign(prev, summary)` keeps previously known `activeJobs` when a record omits it; strict `(owner||'')===profileName`; stale-profile discarded; then `renderSessionList()`). **Skipped while a rename input is open** — `doc.querySelector(".chatSessionRenameInput")`, checked before and after `await`. **Never touches active `messages`.** `renderSessionList` appends `<span class="chatSessionQueueBadge">` (createElement + textContent) when `activeJobs` non-empty: earliest queued (list sorted createdAt asc) → `ต่อคิว · ลำดับที่ {position}` (fallback `ต่อคิว` when `queue.position` null/<1); else if any `running` → `กำลังสร้าง`. `summaryFromRecord`/`loadSessions` carry `activeJobs` through. Solves identical-`แชทใหม่` ambiguity.
+5. **Meta time.** `metaText` → `N ข้อความ · YYYY-MM-DD HH:MM`, **local time** from `updatedAt`; invalid/unparseable dates guarded (fall back to date-only `YYYY-MM-DD` if the raw prefix matches, else current string; never `NaN`).
+6. **Title dedupe on derivation.** `currentTitle()` derivation branch (stored title is `แชทใหม่` → derive first-user-text, 40-char): `uniquifyDerivedTitle` — if derived equals **another** session's `title` in `sessionList` (different id), append ` (2)`, ` (3)`, … until unique. Stored non-default titles returned unchanged. **Manual rename unchanged** (`renameSession` does not dedupe; duplicates allowed). Persisted via normal save snapshot (`saveSnapshot`→`currentTitle`→`performSave` PUT `{messages,title}`); verified.
+7. CSS: `.chatQueuePill` (+ `[hidden]{display:none}`) and `.chatSessionQueueBadge`. Chat HTML/CSS only.
+
+### TDD evidence (RED first, then GREEN)
+
+Tests written first and watched fail on unmodified production, then implemented.
+
+RED:
+```
+node tests/chat-sessions-api.test.js
+  AssertionError: deep-equal keys — actual missing 'activeJobs'  (then after key fix: activeJobs [] expected)
+node tests/job-queue-api.test.js
+  AssertionError: remaining actual 0 expected 2 (c, old stats.queued-position formula)
+node tests/chat-flow.test.js
+  AssertionError: poll fetches /api/jobs/queue on 3000ms ticks  (no poll; then pill/badge/meta/dedupe scenarios RED)
+node tests/chat-ui.test.js
+  AssertionError: #chatQueuePill span with class chatQueuePill inside .chatTopRow
+```
+
+GREEN (targeted):
+```
+node tests/job-queue-api.test.js            PASS
+node tests/chat-sessions-api.test.js        figurine-chat-sessions-api tests PASS
+node tests/chat-flow.test.js                figurine-chat-flow tests PASS
+node tests/chat-ui.test.js                  figurine-chat-ui tests PASS
+node tests/chat-context.test.js             (queue pins pass; only pre-existing standalone realvisxl-v5 failure, not in npm test)
+```
+
+Full: `npm test` -> **exit 0, every suite PASS** (Windows PowerShell 5.1; `cmd /c` for chains). `node --check` clean on `server.js` + `public/chat.js`; `git diff --check` clean; `git diff` scanned for U+FFFD / Thai mojibake (checked via `git diff --output` + UTF-8 read, since PowerShell 5.1 re-encodes piped UTF-8); source edited with edit/write tools only; UTF-8, LF preserved. Pre-existing standalone `tests/chat-context.test.js` `realvisxl-v5` failure untouched and not in `npm test`.
+
+### Tests added/updated
+
+- `tests/chat-sessions-api.test.js`: keys pin adds `activeJobs` + empty-array case; new section seeds **1 running + 2 queued** (j1 running, j2/j3 queued; finished + jobId-less + unknown-job messages excluded) → sorted `[j1,j2,j3]`, shape `{jobId,status,preset,queue}` + `queue{position,queued,remaining,running}`; running `position:null,remaining:0`; **remaining 1 then 2** for the two queued; checked on **unfiltered AND owner-filtered**; **other-owner** sessions unaffected + excluded; drained → empty `activeJobs`.
+- `tests/job-queue-api.test.js`: rewritten pin to new semantics + `c` (position 2 → remaining 2, was 0 under old formula) + `a` running `position:null,remaining:0`; comment.
+- `tests/chat-context.test.js`: queue pins updated to new `remaining` semantics (position 2/queued 2/running 1 → `remaining:2`, `เหลือ 2 คิว`); passthrough/label logic unchanged.
+- `tests/chat-flow.test.js` (VM, `chatQueuePill` added to harness ids): **CQ1** pill hidden→`กำลังรัน 2`→`ต่อคิว 3`→`กำลังรัน 2 · ต่อคิว 3`→hidden across 3000ms ticks; active tick re-fetches `GET /api/chats?owner=`, merges server title/counts/`activeJobs`, calls render, **active messages never replaced**; **CQ2** pause hidden / resume visible (with existing hide-flush listener intact); **CQ3** rename-input skip (`.chatSessionRenameInput`); **CQ4** badge `ต่อคิว · ลำดับที่ 1` + `กำลังสร้าง` + none; **CQ4b** null-position `ต่อคิว`; **CQ5** meta `N ข้อความ · YYYY-MM-DD HH:MM` local + invalid-date guard + no NaN; **CQ6** dedupe → `วาดแมว (3)` persisted on save snapshot; **CQ7** manual rename duplicate allowed.
+- `tests/chat-ui.test.js`: `#chatQueuePill` exact `<span id="chatQueuePill" class="chatQueuePill" hidden>` inside `.chatTopRow` after picker wrap; `.chatQueuePill` + `[hidden]` + `.chatSessionQueueBadge` CSS; `chatSessionQueueBadge`/`ต่อคิว · ลำดับที่`/`กำลังสร้าง`/`chatQueuePill`/`/api/jobs/queue`/`3000`/`chatSessionRenameInput` wiring pins.
+
+### Files changed
+
+- `server.js` — `queueHintFor`, `withQueuedHint`, `ACTIVE_JOB_STATUSES`, `activeJobsForSession`, `summaryWithActiveJobs`, `GET /api/chats` both branches.
+- `public/chat.js` — `uniquifyDerivedTitle`, `currentTitle`, `summaryFromRecord`, `loadSessions`, `metaText`, `sessionQueueBadge`, `renderSessionList`, `QUEUE_POLL_MS`+`queuePollTimer`, `isDocHidden`, `updateQueuePill`, `renameInputOpen`, `refreshQueueSummaries`, `pollQueueOnce`, `scheduleQueuePoll`, `queuePollTick`, `pauseQueuePolling`, `resumeQueuePolling`, `startQueuePolling`, combined `visibilitychange`.
+- `public/chat.html` — pill span.
+- `public/chat.css` — `.chatQueuePill`, `.chatQueuePill[hidden]`, `.chatSessionQueueBadge`.
+- tests: `tests/chat-sessions-api.test.js`, `tests/job-queue-api.test.js`, `tests/chat-context.test.js`, `tests/chat-flow.test.js`, `tests/chat-ui.test.js`.
+- this report.
+
+### Self-review
+
+- **Additive server field**: `Object.assign({}, summary, {activeJobs})`; `chatSessions.list` output + `PUT`/`GET` records untouched; pinned key test updated only by adding `activeJobs`. `queue` reuses `withQueuedHint` (no divergent hint logic). `queueStats()` re-read per call; local scale.
+- **No active-message mutation** from the queue poll; only `sessionList` summaries merged; active `messages` untouched; PUTs not triggered by refresh. **Rename-safe**: `.chatSessionRenameInput` checked before + after await; skip merge; pill unaffected. **Owner-safe**: strict `profileName` filter; stale-profile dropped. **activeJobs not clobbered**: `summaryFromRecord` emits `activeJobs` only when server provides it; merge retains prior.
+- **Timer hygiene**: `queuePollTimer` cleared before reschedule + on pause; `!== null`; hidden checked at schedule + tick + resume; single `visibilitychange` listener preserved (existing flush-on-hide + my pause/resume); `finally` always reschedules (transient errors don't kill the loop); `clearTimeout` guarded.
+- **Rendering**: `textContent`/`createElement`, no `innerHTML`; badge spans; hidden pill. **Title dedupe** checks `sessionList` excluding self id; derivation-only; manual rename path untouched; `(N)` suffix loop; persisted through existing snapshot.
+- **metaText** local-time `YYYY-MM-DD HH:MM`, `padStart`, invalid→date-only/raw fallback, no NaN.
+- Encoding: UTF-8, no BOM, LF; `git diff --check`; no mojibake in diff; no Thai text mangled; PC page + preset/catalog/comfy untouched.
+
+### Concerns
+
+1. `remaining` change shifts existing bubble labels (intended): a queued job behind a running job now shows `เหลือ 1 คิว`, and `เหลือ N คิว` counts jobs ahead incl. running. Bubble `position`/`queued`/`running` unchanged; label format unchanged.
+2. `refreshQueueSummaries` **replaces** `sessionList` with the server list (merged per-id). If a local unsaved session isn't on the server yet it could drop from `sessionList` — but `sessionList` is server-backed (created/upserted only after server confirms), and the rename-skip guards in-progress rename. Other pending saves keyed by id keep working (`sessionExists`).
+3. `activeJobs` recomputation calls `jobs.queueStats()` per job per session (disk scan); acceptable at local scale per brief, but O(sessions×jobs×jobs) in pathological cases.
+4. Queue-poll and per-job polling are independent; a tick can fire during rename/open; guards recheck. No cross-session contamination introduced.
+5. `preset` for 3D jobs is `null`.
+6. On VM harness `document.querySelector`/`visibilityState` may be absent; all accesses feature-checked; `byId("chatQueuePill")` null-safe; production unaffected.
+7. Standalone `chat-context.test.js` keeps its pre-existing `realvisxl-v5` failure (not in `npm test`, not chased). `npm test` doesn't include chat-flow/chat-ui/chat-context; targeted suites run separately.
+8. **Environmental test flakiness**, not code: `glb-import` (Python trimesh `_ArrayMemoryError`, `numpy._core._exceptions._ArrayMemoryError` allocating 30/60 MiB, ~1GB RAM pressure) and once `figurine-mesh` (`mesh probe failed: 3221226091` = `0xC0000005` ACCESS_VIOLATION of the spawned probe) failed inside a long `npm test` chain; both pass standalone and on a clean re-run of full `npm test`. My diff touches no `worker/`, no Python, no GLB/mesh paths, no `jobs.js`, `runner.js`, `comfy.js`, `preset-catalog*`. Verified by `git diff --name-only`.

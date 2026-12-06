@@ -63,20 +63,22 @@ assert.deepEqual(reconciled, msgs, "missing jobs leave messages untouched");
 assert.equal(C.reconcileJobs(msgs, { j1: { status: "failed" } })[1].status, "failed");
 
 const queued = C.reconcileJobs([{ id: "a", jobId: "j1", status: "queued" }], {
-  j1: { id: "j1", status: "queued", queue: { position: 2, remaining: 1, queued: 2, running: 1 } },
+  // position 2 of queued=2 with 1 running ahead -> remaining = (2-1) + 1 = 2 (jobs ahead incl. running)
+  j1: { id: "j1", status: "queued", queue: { position: 2, remaining: 2, queued: 2, running: 1 } },
 });
-assert.deepEqual(queued[0].queue, { position: 2, remaining: 1, queued: 2, running: 1 }, "reconcileJobs must copy queue");
-assert.match(C.queueLabel(queued[0]), /ลำดับที่ 2.*เหลือ 1 คิว/);
+assert.deepEqual(queued[0].queue, { position: 2, remaining: 2, queued: 2, running: 1 }, "reconcileJobs must copy queue");
+assert.match(C.queueLabel(queued[0]), /ลำดับที่ 2.*เหลือ 2 คิว/);
 assert.equal(C.queueLabel({ queue: { position: null, remaining: 0, queued: 0, running: 1 }, status: "running" }), "");
 // restore across reload: a queued message keeps its queue; a finished job clears the label.
 const restored = C.reconcileJobs(
-  [{ id: "a", jobId: "j1", status: "queued", queue: { position: 2, remaining: 1, queued: 2, running: 1 } }],
-  { j1: { id: "j1", status: "queued", queue: { position: 2, remaining: 1, queued: 2, running: 1 } } },
+  [{ id: "a", jobId: "j1", status: "queued", queue: { position: 2, remaining: 2, queued: 2, running: 1 } }],
+  { j1: { id: "j1", status: "queued", queue: { position: 2, remaining: 2, queued: 2, running: 1 } } },
 );
-assert.deepEqual(restored[0].queue, { position: 2, remaining: 1, queued: 2, running: 1 }, "queued message must keep queue through reconcileJobs");
-assert.match(C.queueLabel(restored[0]), /ลำดับที่ 2.*เหลือ 1 คิว/);
+assert.deepEqual(restored[0].queue, { position: 2, remaining: 2, queued: 2, running: 1 }, "queued message must keep queue through reconcileJobs");
+assert.match(C.queueLabel(restored[0]), /ลำดับที่ 2.*เหลือ 2 คิว/);
 const finished = C.reconcileJobs(
-  [{ id: "a", jobId: "j1", status: "queued", queue: { position: 1, remaining: 0, queued: 1, running: 1 } }],
+  // position 1 + 1 running -> remaining = (1-1)+1 = 1 under new semantics; irrelevant once done.
+  [{ id: "a", jobId: "j1", status: "queued", queue: { position: 1, remaining: 1, queued: 1, running: 1 } }],
   { j1: { id: "j1", status: "done" } },
 );
 assert.equal(finished[0].status, "done");

@@ -269,6 +269,8 @@ const ELEMENT_IDS = [
   "chatSettings", "chatSettingsToggle", "chatProfileName",
   // Custom model dropdown panel.
   "chatModelButton", "chatModelPanel", "chatModelSearch", "chatModelList",
+  // Global cross-session queue pill.
+  "chatQueuePill",
 ];
 
 function makeEls() {
@@ -1607,6 +1609,311 @@ function boot(options) {
     assert.ok(progressTexts.some((t) => /กำลังโหลดโมเดล\.\.\. รอมาแล้ว \d+ วิ/.test(t)),
       "model-loading text must include elapsed seconds: " + progressTexts.join(" | "));
     assert.ok(!progressTexts.some((t) => t.includes("NaN")), "elapsed must never render NaN");
+  }
+
+  // --- Cross-session queue visibility ---------------------------------------
+  // Helper: collect rendered session rows from the sidebar host.
+  function collectRows(host) {
+    const out = [];
+    (function walk(node) {
+      if (!node) return;
+      if (String(node.className || "").split(/\s+/).includes("chatSessionRow")) out.push(node);
+      (node.children || []).forEach(walk);
+    })(host);
+    return out;
+  }
+  function rowText(node) {
+    let text = String(node.textContent || "");
+    (node.children || []).forEach((c) => { text += " " + rowText(c); });
+    return text;
+  }
+  function findByClass(node, cls) {
+    let hit = null;
+    (function walk(n) {
+      if (!n || hit) return;
+      if (String(n.className || "").split(/\s+/).includes(cls)) { hit = n; return; }
+      (n.children || []).forEach(walk);
+    })(node);
+    return hit;
+  }
+
+  // CQ1: global queue pill follows poll ticks on GET /api/jobs/queue; 3000ms cadence;
+  // sidebar summaries re-fetch + merge on active ticks; hidden when idle; pauses when hidden.
+  {
+    let queueStats = { queued: 0, running: 0, ids: [] };
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: "แชทใหม่", messages: [] }, { id: "s2", title: "อื่น", messages: [] }],
+      chatInterceptor: (url) => {
+        if (url === "/api/jobs/queue") return ok(queueStats);
+        return null;
+      },
+    });
+    await flush(10);
+    const pill = box.els.chatQueuePill;
+    assert.ok(pill, "pill element exists");
+    const queueCallsBefore = () => box.calls.filter((c) => c.url === "/api/jobs/queue").length;
+
+    // advance one poll tick with nothing running -> hidden
+    box.timers.run(3000);
+    await flush(8);
+    assert.ok(queueCallsBefore() >= 1, "poll fetches /api/jobs/queue on 3000ms ticks");
+    assert.equal(pill.hidden, true, "pill hidden when running+queued == 0");
+
+    // running only -> "กำลังรัน N"; queued only -> "ต่อคิว N"; both -> combined
+    queueStats = { queued: 0, running: 2, ids: [] };
+    box.timers.run(3000);
+    await flush(8);
+    assert.equal(pill.hidden, false, "pill shown when running > 0");
+    assert.equal(pill.textContent, "กำลังรัน 2", "running-only pill text");
+
+    queueStats = { queued: 3, running: 0, ids: [] };
+    box.timers.run(3000);
+    await flush(8);
+    assert.equal(pill.textContent, "ต่อคิว 3", "queued-only pill text");
+
+    queueStats = { queued: 3, running: 2, ids: [] };
+    box.timers.run(3000);
+    await flush(8);
+    assert.equal(pill.textContent, "กำลังรัน 2 · ต่อคิว 3", "combined pill text");
+
+    // on active ticks, summaries are re-fetched + merged; renderSessionList called;
+    // active `messages` are never replaced from summaries
+    const listCallsBefore = box.chatApi.calls.filter((c) => c.method === "GET" && c.url.startsWith("/api/chats?owner=")).length;
+    const messagesBefore = JSON.stringify(box.sandbox.window.ChatUI.getMessages());
+    // server renames s2 between ticks; activeJobs arrive on s1
+    const s2 = box.chatApi.store.get("s2");
+    s2.title = "เปลี่ยนชื่อแล้ว";
+    s2.updatedAt = new Date().toISOString();
+    const s1 = box.chatApi.store.get("s1");
+    s1.messageCount = 4;
+    box.timers.run(3000);
+    await flush(8);
+    const listCallsAfter = box.chatApi.calls.filter((c) => c.method === "GET" && c.url.startsWith("/api/chats?owner=")).length;
+    assert.ok(listCallsAfter > listCallsBefore, "active queue tick re-fetches GET /api/chats?owner=<profile>");
+    assert.ok(collectRows(box.els.chatSessionList).some((r) => rowText(r).includes("เปลี่ยนชื่อแล้ว")), "server titles merged into sessionList");
+    assert.equal(JSON.stringify(box.sandbox.window.ChatUI.getMessages()), messagesBefore, "active messages never replaced by summary refresh");
+    assert.ok(!box.chatApi.calls.some((c) => c.method === "PUT" && /\/api\/chats\//.test(c.url) && c.url.includes("activeJobs")),
+      "no PUT triggered by queue refresh");
+
+    // back to idle -> pill hidden again
+    queueStats = { queued: 0, running: 0, ids: [] };
+    box.timers.run(3000);
+    await flush(8);
+    assert.equal(pill.hidden, true, "pill hidden when queue drains");
+  }
+
+  // CQ2: pause on hidden, resume on visible.
+  {
+    let queueStats = { queued: 1, running: 1, ids: [] };
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: "แชทใหม่", messages: [] }],
+      chatInterceptor: (url) => {
+        if (url === "/api/jobs/queue") return ok(queueStats);
+        return null;
+      },
+    });
+    await flush(10);
+    box.timers.run(3000);
+    await flush(8);
+    assert.equal(box.els.chatQueuePill.hidden, false, "pill shown while active");
+
+    const countBefore = box.calls.filter((c) => c.url === "/api/jobs/queue").length;
+    box.sandbox.document.visibilityState = "hidden";
+    box.docListeners.visibilitychange();
+    box.timers.run(30000);
+    await flush(8);
+    assert.equal(box.calls.filter((c) => c.url === "/api/jobs/queue").length, countBefore, "no polling while document hidden");
+
+    box.sandbox.document.visibilityState = "visible";
+    box.docListeners.visibilitychange();
+    box.timers.run(3000);
+    await flush(8);
+    assert.ok(box.calls.filter((c) => c.url === "/api/jobs/queue").length > countBefore, "polling resumes on visible");
+  }
+
+  // CQ3: sidebar list refresh is SKIPPED while a rename input is open.
+  {
+    let queueStats = { queued: 1, running: 0, ids: [] };
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: "แชทใหม่", messages: [] }],
+      chatInterceptor: (url) => {
+        if (url === "/api/jobs/queue") return ok(queueStats);
+        return null;
+      },
+    });
+    await flush(10);
+    // simulate an open rename input in the DOM
+    box.sandbox.document.querySelector = (sel) => (sel === ".chatSessionRenameInput" ? { className: "chatSessionRenameInput" } : null);
+    const listCallsBefore = box.chatApi.calls.filter((c) => c.method === "GET" && c.url.startsWith("/api/chats?owner=")).length;
+    box.timers.run(3000);
+    await flush(8);
+    const listCallsAfter = box.chatApi.calls.filter((c) => c.method === "GET" && c.url.startsWith("/api/chats?owner=")).length;
+    assert.equal(listCallsAfter, listCallsBefore, "list refresh skipped while .chatSessionRenameInput open");
+    // pill still updates from the queue poll itself
+    assert.equal(box.els.chatQueuePill.hidden, false, "pill still updates while rename open");
+  }
+
+  // CQ4: sidebar queue badge — earliest queued -> ต่อคิว · ลำดับที่ N (fallback ต่อคิว),
+  // else running -> กำลังสร้าง; none when activeJobs empty.
+  {
+    const activeJobsQueued = [
+      { jobId: "j-run", status: "running", preset: null, queue: { position: null, remaining: 0, queued: 2, running: 1 } },
+      { jobId: "j-q1", status: "queued", preset: "krea2-turbo", queue: { position: 1, remaining: 1, queued: 2, running: 1 } },
+      { jobId: "j-q2", status: "queued", preset: "krea2-turbo", queue: { position: 2, remaining: 2, queued: 2, running: 1 } },
+    ];
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "s-q", title: "มีคิว", messages: [] },
+        { id: "s-r", title: "กำลังสร้างอยู่", messages: [] },
+        { id: "s-n", title: "ว่าง", messages: [] },
+      ],
+    });
+    await flush(10);
+    const api = box.sandbox.window.ChatUI;
+    // drive the summary merge through a real queue-active tick with stubbed server summaries
+    const summaryFor = (id, title, activeJobs) => ({
+      id, title, owner: "", createdAt: "2026-12-06T00:00:00.000Z",
+      updatedAt: "2026-12-06T00:00:00.000Z", messageCount: 0, activeJobs,
+    });
+    const summaries = [
+      summaryFor("s-q", "มีคิว", activeJobsQueued),
+      summaryFor("s-r", "กำลังสร้างอยู่", [{ jobId: "j-run", status: "running", preset: null, queue: { position: null, remaining: 0, queued: 0, running: 1 } }]),
+      summaryFor("s-n", "ว่าง", []),
+    ];
+    // fetch stub replaced at sandbox level: answer queue + chats summaries
+    const baseFetch = box.sandbox.fetch;
+    box.sandbox.fetch = (url, opts) => {
+      const u = String(url);
+      if (u === "/api/jobs/queue") return ok({ queued: 2, running: 1, ids: [] });
+      if (u.startsWith("/api/chats?owner=") && String((opts && opts.method) || "GET").toUpperCase() === "GET") return ok(summaries);
+      return baseFetch(url, opts);
+    };
+    box.timers.run(3000);
+    await flush(10);
+
+    const rows = collectRows(box.els.chatSessionList);
+    assert.ok(rows.length >= 3, "rows rendered");
+    const rowFor = (id) => rows.find((r) => {
+      const item = findByClass(r, "chatSessionItem");
+      return item && item.getAttribute("data-session-id") === id;
+    });
+    const badgeQ = findByClass(rowFor("s-q"), "chatSessionQueueBadge");
+    assert.ok(badgeQ, "queued session renders chatSessionQueueBadge");
+    assert.equal(String(badgeQ.textContent), "ต่อคิว · ลำดับที่ 1", "earliest queued job badge with position");
+    const badgeR = findByClass(rowFor("s-r"), "chatSessionQueueBadge");
+    assert.ok(badgeR, "running session renders chatSessionQueueBadge");
+    assert.equal(String(badgeR.textContent), "กำลังสร้าง", "running variant badge");
+    assert.ok(!findByClass(rowFor("s-n"), "chatSessionQueueBadge"), "no badge when activeJobs empty");
+  }
+
+  // CQ4b: badge falls back to plain ต่อคิว when the queued job has null position.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: "แชทใหม่", messages: [] }],
+    });
+    await flush(10);
+    const summaries = [{
+      id: "s1", title: "แชทใหม่", owner: "", createdAt: "2026-12-06T00:00:00.000Z",
+      updatedAt: "2026-12-06T00:00:00.000Z", messageCount: 0,
+      activeJobs: [{ jobId: "j1", status: "queued", preset: null, queue: { position: null, remaining: 0, queued: 1, running: 0 } }],
+    }];
+    const baseFetch = box.sandbox.fetch;
+    box.sandbox.fetch = (url, opts) => {
+      const u = String(url);
+      if (u === "/api/jobs/queue") return ok({ queued: 1, running: 0, ids: [] });
+      if (u.startsWith("/api/chats?owner=") && String((opts && opts.method) || "GET").toUpperCase() === "GET") return ok(summaries);
+      return baseFetch(url, opts);
+    };
+    box.timers.run(3000);
+    await flush(10);
+    const badge = findByClass(box.els.chatSessionList, "chatSessionQueueBadge");
+    assert.ok(badge, "badge rendered");
+    assert.equal(String(badge.textContent), "ต่อคิว", "null position falls back to plain ต่อคิว");
+  }
+
+  // CQ5: meta time — `N ข้อความ · YYYY-MM-DD HH:MM` local time; invalid dates guarded.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "s1", title: "แชทใหม่", messages: [], updatedAt: "2026-12-06T01:39:04.000Z", createdAt: "2026-12-06T01:39:04.000Z" },
+        { id: "s2", title: "เสีย", messages: [], updatedAt: "not-a-date", createdAt: "2026-12-06T01:39:04.000Z" },
+      ],
+    });
+    await flush(10);
+    const rows = collectRows(box.els.chatSessionList);
+    const meta1 = findByClass(rows.find((r) => findByClass(r, "chatSessionItem").getAttribute("data-session-id") === "s1"), "chatSessionMeta");
+    assert.ok(meta1, "meta rendered");
+    assert.match(String(meta1.textContent), /^0 ข้อความ · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+      "meta contains local date + time: " + meta1.textContent);
+    const meta2 = findByClass(rows.find((r) => findByClass(r, "chatSessionItem").getAttribute("data-session-id") === "s2"), "chatSessionMeta");
+    assert.ok(meta2 && String(meta2.textContent).includes("0 ข้อความ"), "invalid date still renders count");
+    assert.ok(!/NaN/.test(String(meta2.textContent)), "invalid date must not render NaN");
+    // local-time correctness: compare against local Date formatting
+    const d = new Date("2026-12-06T01:39:04.000Z");
+    const pad = (n) => String(n).padStart(2, "0");
+    const expected = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    assert.ok(String(meta1.textContent).endsWith(expected), "local time formatting: " + meta1.textContent + " vs " + expected);
+  }
+
+  // CQ6: title dedupe on derivation — derived title colliding with another session gets (2)/(3)...
+  {
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "s1", title: "วาดแมว", messages: [] },          // other session already named like our derivation
+        { id: "s2", title: "วาดแมว (2)", messages: [] },      // ...and its (2) variant
+        { id: "s3", title: "แชทใหม่", messages: [] },          // active session, default title
+      ],
+    });
+    await flush(10);
+    // open s3 (active default-titled), then add a user message -> derivation branch
+    await box.sandbox.window.ChatUI.openSession("s3");
+    await flush(8);
+    box.sandbox.window.ChatUI.append({ id: "u1", role: "user", type: "text", text: "วาดแมว" });
+    await flush(4);
+    // persisted via the normal save snapshot (currentTitle); run debounce
+    box.timers.run(400);
+    await flush(12);
+    const puts = box.chatApi.calls.filter((c) => c.method === "PUT" && c.url === "/api/chats/s3" && "messages" in bodyOf(c.options));
+    assert.ok(puts.length >= 1, "save snapshot PUT sent");
+    const lastPut = puts[puts.length - 1];
+    assert.equal(bodyOf(lastPut.options).title, "วาดแมว (3)",
+      "colliding derived title deduped to (3): " + bodyOf(lastPut.options).title);
+    // persisted server-side through the normal snapshot
+    assert.equal(box.chatApi.store.get("s3").title, "วาดแมว (3)", "deduped title persisted");
+  }
+
+  // CQ7: manual rename path unchanged — duplicate titles allowed intentionally.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "s1", title: "เดียวกัน", messages: [] },
+        { id: "s2", title: "แชทใหม่", messages: [] },
+      ],
+    });
+    await flush(10);
+    // drive manual rename through the sidebar rename UI on s2's row
+    const isClass = (c, cls) => String(c.className || "").split(/\s+/).includes(cls);
+    const row = (box.els.chatSessionList.children || []).find((r) =>
+      isClass(r, "chatSessionRow") && (r.children || []).some((c) => c.getAttribute && c.getAttribute("data-session-id") === "s2"));
+    assert.ok(row, "s2 row rendered");
+    const renameBtn = (row.children || []).find((c) => isClass(c, "chatSessionRename"));
+    renameBtn.listeners.click({ stopPropagation() {} });
+    const input = box.els.chatSessionList.querySelector(".chatSessionRenameInput");
+    assert.ok(input, "rename input opened");
+    input.value = "เดียวกัน";
+    input.listeners.keydown({ key: "Enter", preventDefault() {}, stopPropagation() {} });
+    await flush(8);
+    const renamePuts = box.chatApi.calls.filter((c) => c.method === "PUT" && c.url === "/api/chats/s2" && !("messages" in bodyOf(c.options)));
+    assert.ok(renamePuts.some((c) => bodyOf(c.options).title === "เดียวกัน"), "manual rename not deduped");
+    assert.equal(box.chatApi.store.get("s2").title, "เดียวกัน", "manual duplicate title persisted");
   }
 
   console.log("figurine-chat-flow tests PASS");

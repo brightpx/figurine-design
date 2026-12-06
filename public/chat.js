@@ -64,6 +64,11 @@
   // bubble order, so rapid consecutive sends cannot overtake each other.
   // Generation itself still runs server-side, one job at a time.
   let creationChain = Promise.resolve();
+  // Cross-session queue visibility: global queue pill + sidebar refresh.
+  // Poll GET /api/jobs/queue every QUEUE_POLL_MS while the document is visible;
+  // pause when hidden, resume when visible.
+  const QUEUE_POLL_MS = 3000;
+  let queuePollTimer = null;
 
   function byId(id) {
     return doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null;
@@ -177,11 +182,141 @@
       ? summary.title
       : (activeTitle || "");
     if (stored && stored !== DEFAULT_TITLE) return stored;
-    return titleFromMessages(messages);
+    // Derivation branch (stored title is default): derive from the first user
+    // text, then dedupe against OTHER sessions' titles in sessionList.
+    // Manual rename (renameSession) never dedupes — duplicates allowed there.
+    return uniquifyDerivedTitle(titleFromMessages(messages), activeSessionId);
+  }
+
+  // If `base` equals another session's title (different id), append " (2)",
+  // " (3)", ... until unique. Only called for the derived-title branch.
+  function uniquifyDerivedTitle(base, selfId) {
+    const title = String(base || "").trim() || DEFAULT_TITLE;
+    const taken = new Set();
+    for (const session of sessionList) {
+      if (!session || session.id === selfId) continue;
+      taken.add(String(session.title || DEFAULT_TITLE));
+    }
+    if (!taken.has(title)) return title;
+    let n = 2;
+    while (taken.has(title + " (" + n + ")")) n++;
+    return title + " (" + n + ")";
   }
 
   function findSummary(id) {
     return sessionList.find((session) => session && session.id === id) || null;
+  }
+
+  // ---- Cross-session queue visibility ---------------------------------------
+  function isDocHidden() {
+    return !!(doc && doc.visibilityState === "hidden");
+  }
+
+  // Global queue pill in .chatTopRow. `กำลังรัน N · ต่อคิว M`; each part only
+  // when > 0; hidden when running + queued == 0.
+  function updateQueuePill(stats) {
+    const pill = byId("chatQueuePill");
+    if (!pill) return;
+    const running = Number(stats && stats.running) || 0;
+    const queued = Number(stats && stats.queued) || 0;
+    if (running + queued <= 0) {
+      pill.hidden = true;
+      pill.textContent = "";
+      return;
+    }
+    const parts = [];
+    if (running > 0) parts.push("กำลังรัน " + running);
+    if (queued > 0) parts.push("ต่อคิว " + queued);
+    pill.textContent = parts.join(" · ");
+    pill.hidden = false;
+  }
+
+  // Inline rename input open anywhere in the DOM -> skip the sidebar refresh.
+  function renameInputOpen() {
+    if (!doc || typeof doc.querySelector !== "function") return false;
+    try { return !!doc.querySelector(".chatSessionRenameInput"); } catch (_) { return false; }
+  }
+
+  // On active ticks, re-fetch summaries (GET /api/chats?owner=<profile>) and
+  // merge into sessionList (server order/titles/counts/activeJobs), then
+  // renderSessionList(). Summaries only — active `messages` are never touched.
+  async function refreshQueueSummaries() {
+    if (renameInputOpen()) return;
+    const requestedProfile = profileName;
+    let list;
+    try {
+      list = await requestJson("/api/chats?owner=" + encodeURIComponent(requestedProfile));
+    } catch (_) {
+      return; // best effort; next tick retries
+    }
+    if (requestedProfile !== profileName) return;
+    if (!Array.isArray(list)) return;
+    if (renameInputOpen()) return; // rename opened while awaiting
+    const prevById = new Map();
+    for (const session of sessionList) {
+      if (session && session.id) prevById.set(session.id, session);
+    }
+    const merged = [];
+    for (const session of list) {
+      if (!session || !session.id) continue;
+      if ((session.owner || "") !== profileName) continue; // strict owner filter
+      const id = String(session.id);
+      const prev = prevById.get(id) || {};
+      merged.push(Object.assign({}, prev, summaryFromRecord(session)));
+    }
+    // Server order preserved.
+    sessionList = merged;
+    renderSessionList();
+  }
+
+  async function pollQueueOnce() {
+    let stats = null;
+    try {
+      stats = await requestJson("/api/jobs/queue");
+    } catch (_) {
+      return; // transient; leave pill unchanged
+    }
+    if (!stats || typeof stats !== "object") return;
+    const running = Number(stats.running) || 0;
+    const queued = Number(stats.queued) || 0;
+    updateQueuePill({ running, queued });
+    if (running + queued > 0) await refreshQueueSummaries();
+  }
+
+  function scheduleQueuePoll(delayMs) {
+    if (queuePollTimer !== null) {
+      try { clearTimeout(queuePollTimer); } catch (_) { /* best effort */ }
+      queuePollTimer = null;
+    }
+    if (isDocHidden()) return; // paused while hidden
+    const delay = typeof delayMs === "number" && delayMs >= 0 ? delayMs : QUEUE_POLL_MS;
+    queuePollTimer = setTimeout(() => { void queuePollTick(); }, delay);
+  }
+
+  async function queuePollTick() {
+    queuePollTimer = null;
+    if (isDocHidden()) return;
+    try {
+      await pollQueueOnce();
+    } finally {
+      scheduleQueuePoll(QUEUE_POLL_MS);
+    }
+  }
+
+  function pauseQueuePolling() {
+    if (queuePollTimer !== null) {
+      try { clearTimeout(queuePollTimer); } catch (_) { /* best effort */ }
+      queuePollTimer = null;
+    }
+  }
+
+  function resumeQueuePolling() {
+    if (isDocHidden()) return;
+    scheduleQueuePoll(QUEUE_POLL_MS);
+  }
+
+  function startQueuePolling() {
+    scheduleQueuePoll(QUEUE_POLL_MS);
   }
 
   function sortSessions() {
@@ -194,7 +329,7 @@
     const count = Array.isArray(listOverride) ? listOverride.length
       : Array.isArray(record.messages) ? record.messages.length
         : Number(record.messageCount) || 0;
-    return {
+    const summary = {
       id: String(record.id),
       title: record.title || DEFAULT_TITLE,
       owner: record.owner || "",
@@ -202,6 +337,11 @@
       updatedAt: record.updatedAt,
       messageCount: count,
     };
+    // Cross-session queue visibility: carry server-provided activeJobs through.
+    // When the record doesn't carry the field, omit it so upsertSummary keeps
+    // any previously known value instead of clobbering it.
+    if (Array.isArray(record.activeJobs)) summary.activeJobs = record.activeJobs;
+    return summary;
   }
 
   function upsertSummary(record, listOverride) {
@@ -215,9 +355,43 @@
 
   function metaText(session) {
     const count = Number(session.messageCount) || 0;
+    const base = count + " ข้อความ";
     const raw = String(session.updatedAt || "");
-    const date = /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : "";
-    return count + " ข้อความ" + (date ? " · " + date : "");
+    // Local-time `YYYY-MM-DD HH:MM` from updatedAt; guard invalid dates
+    // gracefully (fall back to date-only or the current string, never NaN).
+    const t = Date.parse(raw);
+    if (Number.isNaN(t)) {
+      const dateOnly = /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : "";
+      return base + (dateOnly ? " · " + dateOnly : "");
+    }
+    const d = new Date(t);
+    const pad = (n) => String(n).padStart(2, "0");
+    const date = d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+    const time = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    return base + " · " + date + " " + time;
+  }
+
+  // Sidebar queue badge for a session summary. activeJobs is sorted by job
+  // createdAt ascending. Earliest queued job -> `ต่อคิว · ลำดับที่ N`
+  // (fallback plain `ต่อคิว` when position is null); else if a job is running
+  // -> `กำลังสร้าง`. null when no active jobs.
+  function sessionQueueBadge(session) {
+    const list = session && Array.isArray(session.activeJobs) ? session.activeJobs : [];
+    if (!list.length) return null;
+    const queued = list.filter((job) => job && job.status === "queued");
+    if (queued.length) {
+      const first = queued[0];
+      const queue = first.queue && typeof first.queue === "object" ? first.queue : {};
+      const position = Number(queue.position);
+      if (Number.isFinite(position) && position >= 1) {
+        return { kind: "queued", text: "ต่อคิว · ลำดับที่ " + position };
+      }
+      return { kind: "queued", text: "ต่อคิว" };
+    }
+    if (list.some((job) => job && job.status === "running")) {
+      return { kind: "running", text: "กำลังสร้าง" };
+    }
+    return null;
   }
 
   function renderSessionList() {
@@ -246,6 +420,14 @@
       meta.textContent = metaText(session);
       item.appendChild(title);
       item.appendChild(meta);
+      // Cross-session queue badge; built with createElement + textContent.
+      const badge = sessionQueueBadge(session);
+      if (badge) {
+        const badgeEl = doc.createElement("span");
+        badgeEl.className = "chatSessionQueueBadge";
+        badgeEl.textContent = badge.text;
+        item.appendChild(badgeEl);
+      }
       if (typeof item.addEventListener === "function") {
         item.addEventListener("click", () => {
           if (session.id === activeSessionId) { closeSidebar(); return; }
@@ -534,14 +716,18 @@
     // checks and target selection, not just what renderSessionList renders.
     sessionList = list
       .filter((session) => session && session.id && (session.owner || "") === profileName)
-      .map((session) => ({
-        id: String(session.id),
-        title: session.title || DEFAULT_TITLE,
-        owner: session.owner || "",
-        createdAt: session.createdAt,
-        updatedAt: session.updatedAt,
-        messageCount: Number(session.messageCount) || 0,
-      }));
+      .map((session) => {
+        const summary = {
+          id: String(session.id),
+          title: session.title || DEFAULT_TITLE,
+          owner: session.owner || "",
+          createdAt: session.createdAt,
+          updatedAt: session.updatedAt,
+          messageCount: Number(session.messageCount) || 0,
+        };
+        if (Array.isArray(session.activeJobs)) summary.activeJobs = session.activeJobs;
+        return summary;
+      });
     renderSessionList();
     if (!sessionList.length) {
       const legacy = readLegacyHistory();
@@ -2374,9 +2560,15 @@
     }
     if (doc && typeof doc.addEventListener === "function") {
       doc.addEventListener("visibilitychange", () => {
-        if (doc.visibilityState === "hidden") flushOnHide();
+        if (doc.visibilityState === "hidden") {
+          flushOnHide();
+          pauseQueuePolling(); // pause queue polling while hidden
+        } else {
+          resumeQueuePolling(); // resume queue polling when visible again
+        }
       });
     }
+    startQueuePolling();
     const composer = byId("chatComposer");
     const input = byId("chatPrompt");
     const attach = byId("chatAttach");

@@ -43,18 +43,72 @@ function isValidId(id) {
 // queued jobs are picked up by the serial runner within ~2s
 const QUEUED_HINT = "ยังอยู่ในคิว — runner จะเริ่มทำอัตโนมัติในไม่กี่วินาที";
 
-function withQueuedHint(job) {
-  if (!job) return job;
-  const stats = jobs.queueStats();
+// queue hint for a job against a queueStats() snapshot.
+// position: 1-based position among QUEUED jobs sorted by createdAt; null when not queued.
+// remaining: number of jobs ahead of it in the queue —
+// `position === null ? 0 : (position - 1) + stats.running`:
+// (position - 1) queued jobs ahead PLUS any currently running job(s)
+// (the serial dispatcher runs one job at a time); 0 when not queued.
+// I.e. jobs ahead incl. the running one.
+function queueHintFor(job, stats) {
   const position = stats.positionById[job.id] ?? null;
-  job.queue = {
+  return {
     position,
-    remaining: position === null ? 0 : stats.queued - position,
+    remaining: position === null ? 0 : (position - 1) + stats.running,
     queued: stats.queued,
     running: stats.running,
   };
+}
+
+function withQueuedHint(job) {
+  if (!job) return job;
+  const stats = jobs.queueStats();
+  job.queue = queueHintFor(job, stats);
   if (job.status === "queued") job.hint = QUEUED_HINT;
   return job;
+}
+
+// Cross-session queue visibility: jobs carry no sessionId; a job is tied to a
+// session through session messages' jobIds. A session's activeJobs lists
+// {jobId, status, preset, queue} for referenced jobs whose status is
+// "queued" or "running", sorted by job createdAt ascending; queue uses the
+// same hint logic as withQueuedHint. Empty array when none.
+const ACTIVE_JOB_STATUSES = new Set(["queued", "running"]);
+
+function activeJobsForSession(session) {
+  const out = [];
+  if (!session || !Array.isArray(session.messages)) return out;
+  for (const message of session.messages) {
+    if (!message || typeof message !== "object") continue;
+    const jobId = typeof message.jobId === "string" && message.jobId ? message.jobId : null;
+    if (!jobId) continue;
+    const job = jobs.getJob(jobId);
+    if (!job || !ACTIVE_JOB_STATUSES.has(job.status)) continue;
+    const hinted = withQueuedHint(job);
+    out.push({
+      jobId: job.id,
+      status: job.status,
+      preset: job.preset ?? null,
+      queue: hinted.queue,
+      createdAt: typeof job.createdAt === "string" ? job.createdAt : "",
+    });
+  }
+  // ISO timestamps sort lexicographically; stable sort keeps message order on ties.
+  out.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  return out.map((entry) => ({
+    jobId: entry.jobId,
+    status: entry.status,
+    preset: entry.preset,
+    queue: entry.queue,
+  }));
+}
+
+// Additive field only: summaries stay otherwise byte-compatible. Full session
+// records are loaded (chatSessions.get) + jobs.getJob per message jobId;
+// local scale, fine.
+function summaryWithActiveJobs(summary) {
+  const session = chatSessions.get(summary.id);
+  return Object.assign({}, summary, { activeJobs: activeJobsForSession(session) });
 }
 
 const upload = multer({
@@ -985,9 +1039,9 @@ app.get("/api/chats", (req, res) => {
   // owner query param present (even empty string) => filtered view.
   // absent => return all (back-compat).
   if (Object.prototype.hasOwnProperty.call(req.query || {}, "owner")) {
-    return res.json(chatSessions.list(String(req.query.owner ?? "")));
+    return res.json(chatSessions.list(String(req.query.owner ?? "")).map(summaryWithActiveJobs));
   }
-  return res.json(chatSessions.list());
+  return res.json(chatSessions.list().map(summaryWithActiveJobs));
 });
 
 app.get("/api/chats/:id", (req, res) => {

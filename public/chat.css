@@ -106,6 +106,23 @@ body {
   border: 1px solid var(--accent); border-radius: 8px;
   background: #fff; color: var(--ink); font: inherit; font-size: 0.84rem; outline: none;
 }
+/* Cross-session queue visibility: global queue pill in .chatTopRow. */
+.chatQueuePill {
+  display: inline-flex; align-items: center; white-space: nowrap;
+  padding: 0.2rem 0.6rem; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--soft, rgba(10, 132, 255, 0.1));
+  color: var(--accent, #0a84ff); font-size: 0.72rem; font-weight: 600; line-height: 1.4;
+  flex: none; max-width: 45vw; overflow: hidden; text-overflow: ellipsis;
+}
+.chatQueuePill[hidden] { display: none; }
+/* Per-session queue badge inside a sidebar row. */
+.chatSessionQueueBadge {
+  align-self: flex-start; display: inline-flex; align-items: center;
+  padding: 0.1rem 0.5rem; margin-top: 0.15rem; border-radius: 999px;
+  border: 1px solid var(--line); background: rgba(10, 132, 255, 0.1);
+  color: var(--accent, #0a84ff); font-size: 0.64rem; font-weight: 600; line-height: 1.4;
+  white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
 .chatSidebarEmpty { margin: 0.6rem 0.65rem; font-size: 0.76rem; color: var(--muted); }
 .chatSidebarToggle {
   display: none; width: 44px; height: 44px; min-width: 44px; padding: 0;

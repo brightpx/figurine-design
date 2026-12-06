@@ -13,6 +13,7 @@ process.env.DATA_DIR = path.join(tmp, "data");
 fs.rmSync(tmp, { recursive: true, force: true });
 
 const server = require("../server");
+const jobs = require("../jobs");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_TITLE = "แชทใหม่";
@@ -45,10 +46,11 @@ async function main() {
     let list = await (await request("GET", "/api/chats")).json();
     assert.equal(list.length, 1);
     assert.deepEqual(Object.keys(list[0]).sort(),
-      ["createdAt", "id", "messageCount", "owner", "title", "updatedAt"]);
+      ["activeJobs", "createdAt", "id", "messageCount", "owner", "title", "updatedAt"]);
     assert.equal(list[0].id, s1.id);
     assert.equal(list[0].messageCount, 0);
     assert.equal(list[0].owner, "", "owner defaults to empty string when not provided");
+    assert.deepEqual(list[0].activeJobs, [], "sessions without active jobs get an empty activeJobs array");
 
     // POST accepts an explicit title.
     const s2 = await (await request("POST", "/api/chats", { title: "ของฉัน" })).json();
@@ -332,6 +334,84 @@ async function main() {
     assert.equal(replacedRes.status, 200);
     assert.deepEqual((await replacedRes.json()).messages, replacement, "non-empty PUT replaces messages");
     assert.deepEqual((await (await request("GET", "/api/chats/" + eg.id)).json()).messages, replacement);
+
+    // --- Cross-session queue visibility: activeJobs on summaries ------------
+    // Jobs carry no sessionId; the mapping goes through session messages' jobIds.
+    const qOwner = "QueueOwner";
+    const qs = await (await request("POST", "/api/chats", { title: "Queued session", owner: qOwner })).json();
+    const mkJob = (name) => jobs.createJob({ fullBodyPath: name + ".png", kind: "image", preset: "krea2-turbo" });
+    const j1 = mkJob("q1");
+    await sleep(5);
+    const j2 = mkJob("q2");
+    await sleep(5);
+    const j3 = mkJob("q3");
+    // finished jobs referenced by messages must NOT appear in activeJobs
+    const jDone = mkJob("qdone");
+    jobs.setStatus(jDone.id, "done", "finished");
+    // 1 running + 2 queued
+    jobs.setStatus(j1.id, "running", "start");
+    const putJobs = await request("PUT", "/api/chats/" + qs.id, {
+      messages: [
+        { role: "assistant", text: "one", jobId: j1.id, status: "running" },
+        { role: "assistant", text: "two", jobId: j2.id, status: "queued" },
+        { role: "assistant", text: "three", jobId: j3.id, status: "queued" },
+        { role: "assistant", text: "four", jobId: jDone.id, status: "done" },
+        { role: "assistant", text: "no job", jobId: null },
+        { role: "user", text: "hi" },
+      ],
+    });
+    assert.equal(putJobs.status, 200);
+
+    const checkActiveJobs = async (url, label) => {
+      const res = await request("GET", url);
+      assert.equal(res.status, 200, label + ": 200");
+      const list = await res.json();
+      const session = list.find((s) => s.id === qs.id);
+      assert.ok(session, label + ": session listed");
+      const active = session.activeJobs;
+      assert.ok(Array.isArray(active), label + ": activeJobs is an array");
+      assert.equal(active.length, 3, label + ": 1 running + 2 queued, finished/unknown jobs excluded");
+      // sorted by job createdAt ascending
+      assert.deepEqual(active.map((a) => a.jobId), [j1.id, j2.id, j3.id], label + ": sorted by job createdAt ascending");
+      // entry shape
+      for (const entry of active) {
+        assert.deepEqual(Object.keys(entry).sort(), ["jobId", "preset", "queue", "status"], label + ": entry keys");
+        assert.equal(entry.preset, "krea2-turbo", label + ": preset carried");
+        assert.deepEqual(Object.keys(entry.queue).sort(), ["position", "queued", "remaining", "running"], label + ": queue keys");
+      }
+      const [running, q1, q2] = active;
+      assert.equal(running.status, "running", label + ": running status");
+      assert.equal(running.queue.position, null, label + ": running job has null position");
+      assert.equal(running.queue.remaining, 0, label + ": running job remaining 0");
+      assert.equal(q1.status, "queued", label + ": first queued status");
+      assert.equal(q1.queue.position, 1, label + ": first queued position 1");
+      // seed 1 running + 2 queued -> queued jobs' remaining = jobs ahead incl. running: 1 then 2
+      assert.equal(q1.queue.remaining, 1, label + ": first queued remaining = 1 (running job ahead)");
+      assert.equal(q1.queue.queued, 2, label + ": queued count");
+      assert.equal(q1.queue.running, 1, label + ": running count");
+      assert.equal(q2.queue.position, 2, label + ": second queued position 2");
+      assert.equal(q2.queue.remaining, 2, label + ": second queued remaining = 2 (1 queued + 1 running ahead)");
+      // other sessions unaffected
+      for (const other of list) {
+        if (other.id === qs.id) continue;
+        assert.deepEqual(other.activeJobs, [], label + ": other session " + other.id + " has empty activeJobs");
+      }
+    };
+    // unfiltered list
+    await checkActiveJobs("/api/chats", "unfiltered");
+    // filtered by owner
+    await checkActiveJobs("/api/chats?owner=" + encodeURIComponent(qOwner), "owner-filtered");
+    // other-owner filter excludes this session entirely; its own sessions stay clean
+    const otherOwnerList = await (await request("GET", "/api/chats?owner=" + encodeURIComponent("Someone Else"))).json();
+    assert.ok(!otherOwnerList.some((s) => s.id === qs.id), "other-owner filtered list excludes the queued session");
+    for (const other of otherOwnerList) assert.deepEqual(other.activeJobs, [], "other-owner sessions unaffected");
+
+    // completing all jobs returns to empty activeJobs
+    jobs.setStatus(j1.id, "done", "x");
+    jobs.setStatus(j2.id, "done", "x");
+    jobs.setStatus(j3.id, "done", "x");
+    const drained = await (await request("GET", "/api/chats?owner=" + encodeURIComponent(qOwner))).json();
+    assert.deepEqual(drained.find((s) => s.id === qs.id).activeJobs, [], "empty activeJobs when no queued/running jobs");
 
     console.log("figurine-chat-sessions-api tests PASS");
   } finally {

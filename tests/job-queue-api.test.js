@@ -28,7 +28,15 @@ const q = await (await fetch(base + "/api/jobs/queue")).json();
 assert.equal(q.queued, 2);
 assert.equal(q.running, 1);
 const detail = await (await fetch(base + "/api/jobs/" + b.id)).json();
+// remaining = jobs ahead of it: (position - 1) queued + currently running.
+// b is 1st queued behind 1 running job -> remaining 1; position null -> remaining 0.
 assert.deepEqual(detail.queue, { position: 1, remaining: 1, queued: 2, running: 1 });
+const detailC = await (await fetch(base + "/api/jobs/" + c.id)).json();
+// c is 2nd queued behind 1 running + 1 queued -> remaining 2 (was queued-position=0 before).
+assert.deepEqual(detailC.queue, { position: 2, remaining: 2, queued: 2, running: 1 });
+const detailA = await (await fetch(base + "/api/jobs/" + a.id)).json();
+// running jobs are not in the queued ordering; position null -> remaining 0.
+assert.deepEqual(detailA.queue, { position: null, remaining: 0, queued: 2, running: 1 });
 } finally {
 await new Promise((r) => listener.close(r));
 }
