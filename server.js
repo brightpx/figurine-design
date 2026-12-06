@@ -1002,10 +1002,29 @@ app.post("/api/chats", (req, res) => {
   const owner = req.body ? req.body.owner : undefined;
   return res.status(201).json(chatSessions.create(title, owner));
 });
+
+// Carry history on profile rename: move sessions owned by `from` to `to`.
+// Registered before any /api/chats/:id route to keep it unambiguous.
+app.post("/api/chats/claim-owner", (req, res) => {
+  const body = req.body || {};
+  const moved = chatSessions.reassignOwner(body.from, body.to);
+  return res.json({
+    moved,
+    from: chatSessions.normalizeOwner(body.from),
+    to: chatSessions.normalizeOwner(body.to),
+  });
+});
+
 app.put("/api/chats/:id", (req, res) => {
   const id = req.params.id;
   if (!isValidId(id)) return res.status(400).json({ error: "invalid id" });
   const body = req.body || {};
+  // Title-only rename: no messages required; messages/owner untouched.
+  if (body.messages === undefined && typeof body.title === "string") {
+    const session = chatSessions.rename(id, body.title);
+    if (!session) return res.status(404).json({ error: "chat not found" });
+    return res.json(session);
+  }
   if (!Array.isArray(body.messages)) {
     return res.status(400).json({ error: "messages must be an array" });
   }

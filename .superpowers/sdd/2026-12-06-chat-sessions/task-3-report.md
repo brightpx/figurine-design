@@ -382,3 +382,200 @@ npm test                       -> all suites PASS (exit 0)
 i.e. `node tests/chat-flow.test.js && node tests/chat-ui.test.js && npm test`.
 No server changes; no new dependencies; no subagents. Files changed:
 `public/chat.js`, `tests/chat-flow.test.js`, this report.
+
+## Profile carry-over + session rename
+
+Two human-approved fixes on top of the chat-session work. No new dependencies;
+no preset/catalog/comfy files touched. Strict owner filter (`GET
+/api/chats?owner=`) unchanged; this adds carry-over on rename, not relaxed
+filtering.
+
+### Feature 1 — carry history on profile rename (auto-move only when target empty)
+
+Server (`chat-sessions.js`, `server.js`):
+- `reassignOwner(from, to)` store method: normalizes both names with existing
+  `normalizeOwner`; returns `0` when equal after normalization; for every stored
+  session with `owner === fromNorm` sets `owner = toNorm`, persists via the
+  existing atomic `persist`, does NOT change `updatedAt`; returns moved count.
+- `POST /api/chats/claim-owner` body `{from, to}` → `{moved, from, to}`
+  (normalized echo). Registered before `/api/chats/:id`; existing route
+  conventions (JSON, `chatSessions`, 200). There is no `POST /api/chats/:id`,
+  so no conflict.
+
+Client (`public/chat.js` `applyProfile`):
+- Capture old profile name (`oldProfile`, before switching) and old session
+  count (`oldSessionCount`, after `flushSave()`, before `profileName` changes
+  and `sessionList` is cleared; counts only old-profile sessions).
+- After switching, only if `requested !== oldProfile && oldSessionCount > 0`:
+  `GET /api/chats?owner=<new>`; only if that list is empty, `POST
+  /api/chats/claim-owner {from: oldProfile, to: requested}`; then proceed with
+  the normal `loadSessions()`. Non-empty target → plain switch, never claim.
+  old==new → no-op. If new-profile check itself fails, no claim; then load
+  normally.
+- `profileSeq` re-checked after EVERY await (`flushSave`, the new-list GET,
+  the claim POST, `loadSessions`): a superseded profile change returns before
+  claiming and before committing. `requestedProfile` re-checks inside
+  `loadSessions` unchanged.
+- `moved > 0` → short `showNotice`. On claim failure, proceed with the
+  switch anyway (no stranding).
+
+### Feature 2 — rename a session from the sidebar
+
+Server (`chat-sessions.js`, `server.js`):
+- `rename(id, title)`: unknown id → `null`; title via existing `normalizeTitle`;
+  bumps `updatedAt` (consistent with PUT); `messages` and `owner` unchanged;
+  atomic `persist`.
+- `PUT /api/chats/:id`: if `body.messages === undefined` &&
+  `typeof body.title === "string"` → title-only rename via `rename` (404 unknown
+  id). If `messages` is present it must be an array (existing 400 otherwise) and
+  the route behaves exactly as today. Title-only does not require `messages`.
+
+Client (`public/chat.js`, `public/chat.css`):
+- Each sidebar row gets a rename button `class="chatSessionRename"`, text `✎`,
+  `aria-label="เปลี่ยนชื่อแชท"` (title set too), appended next to the existing
+  `.chatSessionDelete`, built with `createElement` + `textContent` (no
+  `innerHTML` with user text).
+- Clicking it `stopPropagation()`s; replaces the `.chatSessionTitle` span with
+  an inline `<input class="chatSessionRenameInput">` prefilled with the current
+  title; focuses it; clicks/keys inside the input don't open the row.
+- Enter or blur commits; Escape cancels and restores. `done` flag prevents
+  double-fire (Enter+blur / Escape+blur). Empty/whitespace or unchanged value
+  cancels with NO request. Cancel re-renders.
+- Commit `PUT /api/chats/<id>` with `{title}` only (no `messages`). On success:
+  update the `sessionList` entry (title + `updatedAt`, messageCount/owner
+  untouched), `sortSessions()`, re-render (active `isActive`/`aria-current`
+  preserved), and if the renamed session is active set `activeTitle`. On
+  failure `showNotice("บันทึกแชทไม่สำเร็จ: ...")` (existing save-failure style)
+  and restore the old title.
+- `currentTitle()` now reads the updated `sessionList` entry
+  (`findSummary(activeSessionId).title`) first, falling back to `activeTitle`,
+  then derived title-from-first-user-message (`DEFAULT_TITLE` → derive, as
+  before). Verified `performSave`/`scheduleSave`/`flushSave` snapshot flow:
+  if the renamed session is active, subsequent message saves send the NEW
+  title; `performSave` success `upsertSummary` keeps it. (Answering "check how
+  performSave derives/sends title": it sends `title` from `saveSnapshot()` →
+  `currentTitle()`, now reading the updated entry.)
+- CSS `.chatSessionRename` mirrors `.chatSessionDelete` (icon button, 32px +
+  `min-width/min-height`, bordered, rounded) + `align-self`; minimal
+  `.chatSessionRenameInput`. Small.
+
+### TDD evidence
+
+Tests added FIRST, watched RED on unmodified production code, then GREEN.
+
+RED (before any production change):
+
+```
+node tests/chat-sessions-api.test.js
+AssertionError [ERR_ASSERTION]: 404 !== 200   (POST /api/chats/claim-owner -> 404; route missing)
+    at main (.../tests/chat-sessions-api.test.js:206:12)
+
+node tests/chat-flow.test.js
+AssertionError [ERR_ASSERTION]: renaming a profile to an empty target must POST /api/chats/claim-owner
+    at .../tests/chat-flow.test.js:971:12
+
+node tests/chat-ui.test.js
+AssertionError [ERR_ASSERTION]: sidebar render must add a rename button (chatSessionRename)
+    at Object.<anonymous> (.../tests/chat-ui.test.js:149:8)
+```
+
+(Server test then required adding `reassignOwner`/`rename` + routes; client
+tests required `applyProfile` change + rename UI + CSS; chat-ui light pins
+required `chatSessionRename`/`chatSessionRenameInput` in `chat.js` render path
+and `chat.css`. The VM harness `createChatApi` in `tests/chat-flow.test.js`
+was extended to mirror the real server contract: `POST /api/chats/claim-owner`
+owner move + title-only PUT preserving messages/owner.)
+
+GREEN (Windows PowerShell 5.1 has no `&&`; ran via `cmd /c`, exit 0):
+
+```
+cmd /c "node tests/chat-sessions-api.test.js && node tests/chat-flow.test.js && node tests/chat-ui.test.js && npm test"
+figurine-chat-sessions-api tests PASS
+figurine-chat-flow tests PASS
+figurine-chat-ui tests PASS
+... (npm test) every suite PASS (exit 0), incl. figurine-krea2-noct
+```
+
+Single-file equivalents on Windows: `cmd /c "node tests/chat-sessions-api.test.js
+&& node tests/chat-flow.test.js && node tests/chat-ui.test.js && npm test"`.
+(The task's literal `&&` chain works in a POSIX shell / PowerShell 7; on this
+box's PowerShell 5.1 `cmd /c` is used.)
+
+`node --check` clean on `chat-sessions.js`, `server.js`, `public/chat.js`;
+`git diff --check` clean.
+
+### Tests added
+
+`tests/chat-sessions-api.test.js`:
+- claim-owner moves only matching-owner sessions; others byte-identical incl.
+  `updatedAt`; moved record otherwise identical incl. `updatedAt`; normalized
+  whitespace-padded `from`/`to`; `from===to` (after normalization) → `moved: 0`
+  and no changes; normalized echo `{moved, from, to}`; `GET ?owner=` emptied/
+  filled accordingly.
+- title-only PUT: updates title + bumps `updatedAt`, preserves `messages`,
+  `owner`, `createdAt`; title trimmed; persisted; unknown id → 404; non-array
+  `messages` (alone or with title) → 400; (existing messages-replace + title
+  behavior, owner-immutable, invalid-id/unknown-id, 10mb tests still green).
+
+`tests/chat-flow.test.js` (VM stubs; harness extended):
+- (a) Scenario O — profile change to an EMPTY target with old sessions →
+  claim POST `/api/chats/claim-owner` `{from,to}` observed; sessions move;
+  moved sessions listed + rendered under new profile; `getProfile()` new.
+- (b) Scenario P — profile change to a NON-EMPTY target → NO claim POST;
+  old profile untouched; existing target session opens.
+- (c) Scenario Q — rename: `.chatSessionRename` click → `.chatSessionRenameInput`
+  prefilled; Enter → title-only PUT `/api/chats/<id>` (body has `title`, NO
+  `messages`); exactly one PUT; sidebar shows new title (old gone); active
+  highlight preserved; a subsequent message save sends the NEW title.
+- Scenario R — Escape cancels with no PUT; title unchanged; input removed.
+- (Existing scenarios A–N incl. profile race K / foreign-owner L still green;
+  new feature-1 code re-checks `profileSeq` so superseded changes don't claim.)
+
+`tests/chat-ui.test.js`: light pins — `chatSessionRename` in render path,
+`chatSessionRenameInput`, Thai aria-label `เปลี่ยนชื่อแชท`, `.chatSessionRename`
+and `.chatSessionRenameInput` in `chat.css`.
+
+### Self-review
+
+- `reassignOwner` changes ONLY `owner`; `updatedAt`/`title`/`messages`/
+  `createdAt`/`id` untouched; non-matching files not even rewritten; atomic
+  temp+rename persist; invalid/corrupt ids skipped; no chats dir → 0; equal
+  after `normalizeOwner` → 0.
+- `rename` reuses `normalizeTitle` + `isValidId` + atomic `persist`; returns
+  `clone`; unknown → `null`.
+- PUT routing order keeps existing behavior exactly; `messages===undefined`
+  required for title-only; present non-array `messages` still 400; owner still
+  immutable; `save` path unchanged.
+- Client uses `requestJson`; titles rendered via `textContent`; `stopPropagation`;
+  no `innerHTML`. Rename PUT separate from `saveChain`, doesn't touch messages;
+  `sessionExists`/`findSummary` safe.
+- No change to `performSave` signature; `currentTitle` ordering verified against
+  all existing scenarios (DEFAULT_TITLE→derive fallback preserved).
+- `git diff` inspected: UTF-8 Thai intact, no mojibake, no replacement-run
+  garbage, no U+FFFD, no CR added, LF preserved; `git diff --check` clean.
+  Only intended files
+  touched; no preset/catalog/comfy changes; no new dependencies; no subagents.
+
+### Concerns
+
+1. Real-browser nesting: `.chatSessionTitle` sits inside `<button
+   class="chatSessionItem">`; the rename flow swaps it for an `<input>` inside
+   that button. HTML validators dislike interactive content in `<button>`, but
+   with `stopPropagation` + `preventDefault` on input click/keys, event routing
+   is controlled. The fake-DOM VM tests (per project convention) assert the
+   contract; a quick manual browser check is advisable. (Mirrors the spec's
+   explicit "turns the row's title into an inline input".)
+2. The pending debounced message-save race: a `scheduleSave` snapshot taken
+   BEFORE a rename carries the old title; if it fires after the rename PUT it
+   could re-send old title. Subsequent saves (after rename commits) are
+   correct. Not covered by the required tests; rename itself doesn't schedule
+   a save. Consider flushing/cancelling a pending save around rename if a
+   real-world race is observed.
+3. Claim + `migrateLegacy` ordering: feature-1 claim runs before `loadSessions`
+   migration gating; after a claim the new profile is non-empty so legacy
+   `localStorage["figurineChat"]` migration is skipped. Pre-existing narrow
+   behavior; unchanged.
+4. On claim failure we proceed silently (no notice) per spec; `loadSessions`
+   will still show its own load notice if the subsequent list fetch fails.
+5. On Windows PowerShell 5.1 `&&` isn't supported; verification used `cmd /c`.
+   No effect on the deliverable.

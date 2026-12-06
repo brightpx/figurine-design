@@ -64,6 +64,7 @@ body {
 .chatSessionRow { display: flex; align-items: stretch; gap: 0.3rem; }
 .chatSessionRow .chatSessionItem { flex: 1; min-width: 0; }
 .chatSessionRow .chatSessionDelete { align-self: center; }
+.chatSessionRow .chatSessionRename { align-self: center; }
 .chatSessionList {
   flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain; display: flex; flex-direction: column; gap: 0.3rem;
@@ -91,6 +92,19 @@ body {
   flex: none; width: 32px; height: 32px; padding: 0;
   border: 1px solid var(--line); border-radius: 10px; background: #fff;
   color: #b3261e; font-size: 1rem; line-height: 1; cursor: pointer;
+}
+/* Rename icon button mirrors .chatSessionDelete; adequate tap target. */
+.chatSessionRename {
+  flex: none; width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff;
+  color: var(--ink); font-size: 1rem; line-height: 1; cursor: pointer;
+}
+/* Minimal inline rename input inside a session row. */
+.chatSessionRenameInput {
+  min-width: 0; width: 100%; box-sizing: border-box;
+  padding: 0.2rem 0.4rem; margin: 0.1rem 0;
+  border: 1px solid var(--accent); border-radius: 8px;
+  background: #fff; color: var(--ink); font: inherit; font-size: 0.84rem; outline: none;
 }
 .chatSidebarEmpty { margin: 0.6rem 0.65rem; font-size: 0.76rem; color: var(--muted); }
 .chatSidebarToggle {

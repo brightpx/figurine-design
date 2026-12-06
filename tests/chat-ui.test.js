@@ -145,6 +145,12 @@ assert.ok(/\.chatSidebarToggle[^}]*display:\s*none/.test(baseCss),
 assert.ok(/\.chatMain[^}]*flex-direction:\s*column/.test(baseCss),
   "chat column must stack header, messages and composer");
 assert.ok(/\.chatSessionItem/.test(css), "sidebar must style session rows");
+// Rename (Feature 2): rename button + inline input classes in render path and CSS.
+assert.ok(js.includes("chatSessionRename"), "sidebar render must add a rename button (chatSessionRename)");
+assert.ok(js.includes("chatSessionRenameInput"), "rename turns the title into an inline input (chatSessionRenameInput)");
+assert.ok(js.includes("เปลี่ยนชื่อแชท"), "rename button has a Thai aria-label");
+assert.ok(css.includes(".chatSessionRename"), "rename button must be styled like the delete button");
+assert.ok(css.includes(".chatSessionRenameInput"), "inline rename input must have minimal styling");
 assert.ok(/\.chatSidebar[^}]*translateX\(-100%\)/.test(mobileCss),
   "mobile sidebar must sit off-canvas with translateX(-100%)");
 assert.ok(/\.sidebar-open\s+\.chatSidebar[^}]*translateX\(0\)/.test(mobileCss),

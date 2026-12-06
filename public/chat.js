@@ -154,7 +154,12 @@
   }
 
   function currentTitle() {
-    if (activeTitle && activeTitle !== DEFAULT_TITLE) return activeTitle;
+    // Prefer the updated sessionList entry; fall back to activeTitle.
+    const summary = findSummary(activeSessionId);
+    const stored = summary && typeof summary.title === "string" && summary.title
+      ? summary.title
+      : (activeTitle || "");
+    if (stored && stored !== DEFAULT_TITLE) return stored;
     return titleFromMessages(messages);
   }
 
@@ -230,6 +235,19 @@
           void openSession(session.id);
         });
       }
+      // Feature 2: rename button next to delete; built with DOM + textContent.
+      const rename = doc.createElement("button");
+      rename.type = "button";
+      rename.className = "chatSessionRename";
+      rename.setAttribute("aria-label", "เปลี่ยนชื่อแชท");
+      rename.title = "เปลี่ยนชื่อแชท";
+      rename.textContent = "✎";
+      if (typeof rename.addEventListener === "function") {
+        rename.addEventListener("click", (event) => {
+          if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+          startSessionRename(session, title);
+        });
+      }
       const remove = doc.createElement("button");
       remove.type = "button";
       remove.className = "chatSessionDelete";
@@ -243,6 +261,7 @@
         });
       }
       row.appendChild(item);
+      row.appendChild(rename);
       row.appendChild(remove);
       nodes.push(row);
     }
@@ -256,6 +275,82 @@
     else {
       while (host.firstChild) host.removeChild(host.firstChild);
       for (const node of nodes) host.appendChild(node);
+    }
+  }
+
+  // Feature 2: inline rename of a session title from the sidebar.
+  function startSessionRename(session, titleEl) {
+    if (!session || !session.id || !titleEl) return;
+    const parent = titleEl.parentElement;
+    if (!parent) return;
+    const currentTitleText = String(session.title || DEFAULT_TITLE);
+    const input = doc.createElement("input");
+    input.className = "chatSessionRenameInput";
+    input.type = "text";
+    input.value = currentTitleText;
+    input.setAttribute("aria-label", "เปลี่ยนชื่อแชท");
+    // Insert input where the title was, then remove the title span.
+    if (typeof parent.insertBefore === "function") parent.insertBefore(input, titleEl);
+    else parent.appendChild(input);
+    if (typeof parent.removeChild === "function") parent.removeChild(titleEl);
+
+    let done = false;
+    function finish(commit) {
+      if (done) return;
+      done = true;
+      if (commit) void renameSession(session.id, input.value);
+      else renderSessionList(); // cancel restores the old title
+    }
+    if (typeof input.addEventListener === "function") {
+      // Keep clicks/keys inside the input from opening the session row.
+      input.addEventListener("click", (event) => {
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      });
+      input.addEventListener("keydown", (event) => {
+        if (!event) return;
+        if (event.key === "Enter") {
+          if (typeof event.preventDefault === "function") event.preventDefault();
+          if (typeof event.stopPropagation === "function") event.stopPropagation();
+          finish(true);
+        } else if (event.key === "Escape") {
+          if (typeof event.preventDefault === "function") event.preventDefault();
+          if (typeof event.stopPropagation === "function") event.stopPropagation();
+          finish(false);
+        }
+      });
+      // Enter or blur commits.
+      input.addEventListener("blur", () => finish(true));
+    }
+    if (typeof input.focus === "function") input.focus();
+  }
+
+  // Commit a title-only rename; restore old title on failure.
+  async function renameSession(id, rawTitle) {
+    const session = findSummary(id);
+    const oldTitle = session && typeof session.title === "string" ? session.title : DEFAULT_TITLE;
+    const next = String(rawTitle == null ? "" : rawTitle).trim();
+    // Empty/whitespace or unchanged value cancels without a request.
+    if (!next || next === oldTitle) { renderSessionList(); return false; }
+    try {
+      const saved = await requestJson("/api/chats/" + encodeURIComponent(id),
+        jsonOptions("PUT", { title: next }));
+      if (!saved || !saved.id) throw new Error("เซิร์ฟเวอร์ไม่ส่งผลการเปลี่ยนชื่อกลับมา");
+      // Update the sessionList entry (active highlight preserved); no message change.
+      const entry = findSummary(id);
+      if (entry) {
+        entry.title = saved.title || entry.title;
+        if (saved.updatedAt) entry.updatedAt = saved.updatedAt;
+      } else {
+        upsertSummary(saved);
+      }
+      sortSessions();
+      if (activeSessionId === id) activeTitle = saved.title || oldTitle; // subsequent saves keep new title
+      renderSessionList();
+      return true;
+    } catch (error) {
+      showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)); // existing save-failure style
+      renderSessionList(); // restore old title
+      return false;
     }
   }
 
@@ -569,6 +664,8 @@
     const input = byId("chatProfileName");
     const requested = normalizeProfile(input ? input.value : profileName);
     if (input) input.value = requested;
+    // Capture old profile name BEFORE switching (Feature 1).
+    const oldProfile = profileName;
     try { localStorage.setItem(PROFILE_KEY, requested); } catch (_) { /* storage disabled */ }
     // No early-return drop while switching; only the newest request may commit.
     const myProfile = ++profileSeq;
@@ -576,6 +673,8 @@
     ++openSeq;
     await flushSave();
     if (myProfile !== profileSeq) return false;
+    // Old session count, captured before switching and before clearing the list.
+    const oldSessionCount = sessionList.filter((session) => session && (session.owner || "") === oldProfile).length;
     profileName = requested;
     // Invalidate any open that started while the old profile was being flushed.
     ++openSeq;
@@ -585,6 +684,31 @@
     stopActivePolls();
     renderSessionList();
     render(messages);
+    // Feature 1: carry history on profile rename. Only if the new profile's
+    // list is EMPTY and the old profile had sessions. A superseded profile
+    // change must not claim. Re-check profileSeq after every await.
+    if (requested !== oldProfile && oldSessionCount > 0) {
+      let targetEmpty = false;
+      try {
+        const data = await requestJson("/api/chats?owner=" + encodeURIComponent(requested));
+        const list = Array.isArray(data) ? data : [];
+        targetEmpty = !list.some((session) => session && session.id && (session.owner || "") === requested);
+      } catch (_) { targetEmpty = false; }
+      if (myProfile !== profileSeq) return false;
+      if (targetEmpty) {
+        try {
+          const result = await requestJson("/api/chats/claim-owner",
+            jsonOptions("POST", { from: oldProfile, to: requested }));
+          if (myProfile !== profileSeq) return false;
+          if (result && Number(result.moved) > 0) {
+            showNotice("ย้ายประวัติแชทมาแล้ว " + result.moved + " รายการ");
+          }
+        } catch (_) {
+          // On claim failure proceed with the switch anyway (do not strand).
+          if (myProfile !== profileSeq) return false;
+        }
+      }
+    }
     await loadSessions();
     if (myProfile !== profileSeq) return false;
     // Keep localStorage, profileName and the input consistent.

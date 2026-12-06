@@ -188,6 +188,84 @@ async function main() {
     const s2now = await (await request("GET", "/api/chats/" + s2.id)).json();
     assert.deepEqual(onDisk, s2now, "disk record must match the API record");
 
+    // --- POST /api/chats/claim-owner: carry history on profile rename -------
+    // Sessions across owners; snapshot records before claiming.
+    const cOld1 = await (await request("POST", "/api/chats", { title: "Old A", owner: "Old" })).json();
+    await request("PUT", "/api/chats/" + cOld1.id,
+      { messages: [{ role: "user", text: "สวัสดี", jobId: null }], title: "Old A" });
+    const cOld2 = await (await request("POST", "/api/chats", { title: "Old B", owner: "Old" })).json();
+    const cNew = await (await request("POST", "/api/chats", { title: "New", owner: "New" })).json();
+    const cOther = await (await request("POST", "/api/chats", { title: "Other", owner: "Other" })).json();
+    const cOwnerless = await (await request("POST", "/api/chats", { title: "Legacy", owner: "" })).json();
+    const claimIds = [cOld1.id, cOld2.id, cNew.id, cOther.id, cOwnerless.id];
+    const beforeClaim = {};
+    for (const id of claimIds) beforeClaim[id] = await (await request("GET", "/api/chats/" + id)).json();
+
+    // whitespace-padded from/to are normalized; only matching-owner sessions move.
+    const claimRes = await request("POST", "/api/chats/claim-owner", { from: "  Old  ", to: "  New  " });
+    assert.equal(claimRes.status, 200);
+    assert.deepEqual(await claimRes.json(), { moved: 2, from: "Old", to: "New" },
+      "claim-owner echoes normalized from/to and the moved count");
+
+    // matching sessions: owner moves; everything else identical incl. updatedAt.
+    const afterOld1 = await (await request("GET", "/api/chats/" + cOld1.id)).json();
+    assert.equal(afterOld1.owner, "New");
+    assert.deepEqual(Object.assign({}, afterOld1, { owner: "Old" }), beforeClaim[cOld1.id],
+      "a moved session is otherwise byte-identical incl. updatedAt");
+    const afterOld2 = await (await request("GET", "/api/chats/" + cOld2.id)).json();
+    assert.equal(afterOld2.owner, "New");
+    assert.deepEqual(Object.assign({}, afterOld2, { owner: "Old" }), beforeClaim[cOld2.id],
+      "a second moved session is otherwise identical incl. updatedAt");
+
+    // non-matching sessions are untouched.
+    for (const id of [cNew.id, cOther.id, cOwnerless.id]) {
+      assert.deepEqual(await (await request("GET", "/api/chats/" + id)).json(), beforeClaim[id],
+        id + " must be untouched when its owner does not match");
+    }
+
+    // old profile emptied; new profile gained exactly the moved sessions.
+    assert.equal((await (await request("GET", "/api/chats?owner=Old")).json()).length, 0);
+    const newList = await (await request("GET", "/api/chats?owner=New")).json();
+    assert.deepEqual(newList.map((s) => s.id).sort(), [cNew.id, cOld1.id, cOld2.id].sort());
+
+    // from===to (after normalization) moves nothing.
+    const selfClaim = await request("POST", "/api/chats/claim-owner", { from: "New", to: "  New  " });
+    assert.equal(selfClaim.status, 200);
+    assert.deepEqual(await selfClaim.json(), { moved: 0, from: "New", to: "New" });
+    assert.deepEqual(await (await request("GET", "/api/chats/" + cOld1.id)).json(), afterOld1,
+      "from===to must not modify any session");
+
+    // --- PUT title-only rename ---------------------------------------------
+    const rn = await (await request("POST", "/api/chats", { title: "Before", owner: "Ren" })).json();
+    await request("PUT", "/api/chats/" + rn.id,
+      { messages: [{ role: "user", text: "keep me", jobId: null }] });
+    const beforeRename = await (await request("GET", "/api/chats/" + rn.id)).json();
+    await sleep(15);
+    const titleOnly = await request("PUT", "/api/chats/" + rn.id, { title: "  After  " });
+    assert.equal(titleOnly.status, 200);
+    const renamed = await titleOnly.json();
+    assert.equal(renamed.title, "After", "title-only PUT trims the title");
+    assert.deepEqual(renamed.messages, beforeRename.messages, "title-only PUT preserves messages");
+    assert.equal(renamed.owner, beforeRename.owner, "title-only PUT preserves owner");
+    assert.equal(renamed.createdAt, beforeRename.createdAt, "title-only PUT preserves createdAt");
+    assert.ok(Date.parse(renamed.updatedAt) > Date.parse(beforeRename.updatedAt),
+      "title-only PUT bumps updatedAt");
+    assert.deepEqual(await (await request("GET", "/api/chats/" + rn.id)).json(), renamed,
+      "renamed record is persisted");
+
+    // unknown id with title-only body is 404.
+    const unknownRename = await request("PUT", "/api/chats/123e4567-e89b-12d3-a456-426614174000",
+      { title: "nope" });
+    assert.equal(unknownRename.status, 404);
+
+    // messages, when present, must still be an array.
+    const badMessages = await request("PUT", "/api/chats/" + rn.id, { messages: "nope" });
+    assert.equal(badMessages.status, 400);
+    assert.deepEqual(await badMessages.json(), { error: "messages must be an array" });
+    const badMessagesWithTitle = await request("PUT", "/api/chats/" + rn.id,
+      { title: "x", messages: { nope: true } });
+    assert.equal(badMessagesWithTitle.status, 400, "a present non-array messages must be 400");
+
     console.log("figurine-chat-sessions-api tests PASS");
   } finally {
     await new Promise((r) => listener.close(r));

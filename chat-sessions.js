@@ -155,6 +155,46 @@ function save(id, messages, title) {
   return clone(session);
 }
 
+// Title-only rename: unknown id -> null; title via normalizeTitle; bumps
+// updatedAt; messages and owner unchanged.
+function rename(id, title) {
+  if (!isValidId(id)) return null;
+  const session = get(id);
+  if (!session) return null;
+  session.title = normalizeTitle(title);
+  session.updatedAt = new Date().toISOString();
+  persist(session);
+  return clone(session);
+}
+
+// Carry history on profile rename: move every session owned by `from` to `to`.
+// Both names normalized with normalizeOwner; equal -> 0. Owner is the ONLY
+// field changed; updatedAt and everything else stay identical. Atomic persist.
+function reassignOwner(from, to) {
+  const fromNorm = normalizeOwner(from);
+  const toNorm = normalizeOwner(to);
+  if (fromNorm === toNorm) return 0;
+  let names;
+  try {
+    names = fs.readdirSync(chatsDir());
+  } catch {
+    return 0; // no chats dir yet
+  }
+  let moved = 0;
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    const id = name.slice(0, -".json".length);
+    if (!isValidId(id)) continue;
+    const session = get(id);
+    if (!session) continue;
+    if (session.owner !== fromNorm) continue;
+    session.owner = toNorm;
+    persist(session);
+    moved++;
+  }
+  return moved;
+}
+
 function remove(id) {
   if (!isValidId(id)) return false;
   const file = sessionPath(id);
@@ -175,5 +215,7 @@ module.exports = {
   get,
   create,
   save,
+  rename,
+  reassignOwner,
   remove,
 };

@@ -187,6 +187,20 @@ function createChatApi(seedSessions, defaultOwner) {
       list.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
       return ok(list.map(summary));
     }
+    // POST /api/chats/claim-owner: carry history on profile rename (must be
+    // checked before the /api/chats/:id match below).
+    if (path === "/api/chats/claim-owner" && method === "POST") {
+      const body = bodyOf(options);
+      const from = normalizeOwner(body.from);
+      const to = normalizeOwner(body.to);
+      let moved = 0;
+      if (from !== to) {
+        for (const record of store.values()) {
+          if (record.owner === from) { record.owner = to; moved++; }
+        }
+      }
+      return ok({ moved, from, to });
+    }
     if (path === "/api/chats" && method === "POST") {
       const body = bodyOf(options);
       const id = "11111111-1111-4111-8111-" + String(++seq).padStart(12, "0");
@@ -210,6 +224,12 @@ function createChatApi(seedSessions, defaultOwner) {
       if (method === "PUT") {
         if (!record) return notFound();
         const body = bodyOf(options);
+        // Title-only rename: no messages required, messages/owner untouched.
+        if (body.messages === undefined && typeof body.title === "string") {
+          record.title = String(body.title).trim() || DEFAULT_TITLE;
+          record.updatedAt = new Date().toISOString();
+          return ok(JSON.parse(JSON.stringify(record)));
+        }
         record.messages = Array.isArray(body.messages) ? body.messages.slice() : [];
         if (body.title !== undefined) {
           record.title = String(body.title || "").trim() || DEFAULT_TITLE;
@@ -930,6 +950,134 @@ function boot(options) {
     await flush(12);
     assert.ok(box.calls.some((c) => c.method === "DELETE" && c.url === "/api/chats/s1"),
       "the active session must be deleted after the save finishes");
+  }
+
+  // Scenario O: profile rename to an EMPTY target carries history over.
+  {
+    const box = boot({
+      profile: "alice",
+      sessions: [
+        { id: "a1", owner: "alice", title: "Old chat", messages: [{ id: "m1", role: "user", type: "text", text: "hello old" }] },
+        { id: "a2", owner: "alice", title: "Old two", messages: [] },
+      ],
+    });
+    await flush(10);
+    const callsBefore = box.chatApi.calls.length;
+    box.els.chatProfileName.value = "bb1";
+    box.els.chatProfileName.listeners.change();
+    await flush(16);
+    const claim = box.chatApi.calls.slice(callsBefore)
+      .find((c) => c.method === "POST" && c.url === "/api/chats/claim-owner");
+    assert.ok(claim, "renaming a profile to an empty target must POST /api/chats/claim-owner");
+    assert.deepEqual(bodyOf(claim.options), { from: "alice", to: "bb1" },
+      "claim-owner body must carry from=oldProfile to=newProfile");
+    assert.equal(box.chatApi.store.get("a1").owner, "bb1", "owned sessions move to the new profile");
+    assert.equal(box.chatApi.store.get("a2").owner, "bb1", "all matching-owner sessions move");
+    assert.equal(box.sandbox.window.ChatUI.getProfile(), "bb1", "profile switches to the new name");
+    const sessionList = box.sandbox.window.ChatUI.getSessionList();
+    assert.ok(sessionList.some((s) => s.id === "a1"), "moved session is listed under the new profile");
+    assert.ok(sessionList.every((s) => (s.owner || "") === "bb1"), "only new-profile sessions are listed");
+    const titles = [];
+    (function walk(node) {
+      if (!node) return;
+      if (String(node.className || "").split(/\s+/).includes("chatSessionTitle")) titles.push(String(node.textContent || ""));
+      (node.children || []).forEach(walk);
+    })(box.els.chatSessionList);
+    assert.ok(titles.includes("Old chat"), "moved session renders under the new profile");
+  }
+
+  // Scenario P: profile rename to a NON-EMPTY target never claims.
+  {
+    const box = boot({
+      profile: "alice",
+      sessions: [
+        { id: "a1", owner: "alice", title: "Alice chat", messages: [{ id: "am", role: "user", type: "text", text: "alice" }] },
+        { id: "b1", owner: "bb1", title: "Existing", messages: [{ id: "bm", role: "user", type: "text", text: "existing" }] },
+      ],
+    });
+    await flush(10);
+    const callsBefore = box.chatApi.calls.length;
+    box.els.chatProfileName.value = "bb1";
+    box.els.chatProfileName.listeners.change();
+    await flush(16);
+    assert.ok(!box.chatApi.calls.slice(callsBefore).some((c) => c.url === "/api/chats/claim-owner"),
+      "a non-empty target must NOT claim owner history");
+    assert.equal(box.chatApi.store.get("a1").owner, "alice", "old profile sessions are untouched");
+    assert.ok(bubbleTexts(box.els.chatMessages).includes("existing"), "existing target session opens");
+  }
+
+  // Scenario Q: rename a session from the sidebar (title-only PUT).
+  {
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: "Old title", messages: [{ id: "m1", role: "user", type: "text", text: "hello" }] }],
+    });
+    await flush(10);
+    const isClass = (c, cls) => String(c.className || "").split(/\s+/).includes(cls);
+    const row = (box.els.chatSessionList.children || []).find((r) =>
+      isClass(r, "chatSessionRow") && (r.children || []).some((c) => c.getAttribute && c.getAttribute("data-session-id") === "s1"));
+    assert.ok(row, "session row renders");
+    const renameBtn = (row.children || []).find((c) => isClass(c, "chatSessionRename"));
+    assert.ok(renameBtn, "each row has a rename button (chatSessionRename)");
+    renameBtn.listeners.click({ stopPropagation() {} });
+    const input = box.els.chatSessionList.querySelector(".chatSessionRenameInput");
+    assert.ok(input, "clicking rename reveals an inline input (chatSessionRenameInput)");
+    assert.equal(input.value, "Old title", "input is prefilled with the current title");
+    const putsBeforeRename = box.chatApi.calls.filter((c) => c.method === "PUT").length;
+    input.value = "New title";
+    input.listeners.keydown({ key: "Enter", preventDefault() {}, stopPropagation() {} });
+    await flush(8);
+    const titlePut = box.chatApi.calls.find((c) => c.method === "PUT" && c.url === "/api/chats/s1" &&
+      bodyOf(c.options).title === "New title" && !("messages" in bodyOf(c.options)));
+    assert.ok(titlePut, "Enter commits a title-only PUT /api/chats/<id>");
+    assert.ok(!("messages" in bodyOf(titlePut.options)), "title-only PUT body has no messages");
+    assert.equal(box.chatApi.calls.filter((c) => c.method === "PUT").length, putsBeforeRename + 1,
+      "exactly one PUT is issued for the rename");
+    assert.equal(box.chatApi.store.get("s1").title, "New title", "server title updated");
+    const titles = [];
+    (function walk(node) {
+      if (!node) return;
+      if (isClass(node, "chatSessionTitle")) titles.push(String(node.textContent || ""));
+      (node.children || []).forEach(walk);
+    })(box.els.chatSessionList);
+    assert.ok(titles.includes("New title"), "sidebar shows the new title");
+    assert.ok(!titles.includes("Old title"), "sidebar no longer shows the old title");
+    // active highlight preserved
+    const item = box.els.chatSessionList.querySelector(".chatSessionItem");
+    assert.ok(item && item.classList.contains("isActive"), "active session highlight preserved");
+    // subsequent saves keep the new title
+    const msgPutCount = box.chatApi.calls.filter((c) => c.method === "PUT").length;
+    box.sandbox.window.ChatUI.append({ id: "m2", role: "user", type: "text", text: "after rename" });
+    box.timers.run(400);
+    await flush(8);
+    const msgPuts = box.chatApi.calls.filter((c) => c.method === "PUT").slice(msgPutCount);
+    const msgPut = msgPuts.find((c) => c.url === "/api/chats/s1" && "messages" in bodyOf(c.options));
+    assert.ok(msgPut, "a subsequent message save PUTs messages");
+    assert.equal(bodyOf(msgPut.options).title, "New title", "subsequent saves keep the new title");
+  }
+
+  // Scenario R: Escape cancels a sidebar rename with no PUT.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: "Keep me", messages: [{ id: "m1", role: "user", type: "text", text: "hi" }] }],
+    });
+    await flush(10);
+    const isClass = (c, cls) => String(c.className || "").split(/\s+/).includes(cls);
+    const row = (box.els.chatSessionList.children || []).find((r) =>
+      isClass(r, "chatSessionRow") && (r.children || []).some((c) => c.getAttribute && c.getAttribute("data-session-id") === "s1"));
+    const renameBtn = (row.children || []).find((c) => isClass(c, "chatSessionRename"));
+    renameBtn.listeners.click({ stopPropagation() {} });
+    const input = box.els.chatSessionList.querySelector(".chatSessionRenameInput");
+    assert.ok(input, "inline rename input appears");
+    const putsBefore = box.chatApi.calls.filter((c) => c.method === "PUT").length;
+    input.value = "Throwaway";
+    input.listeners.keydown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+    await flush(8);
+    assert.equal(box.chatApi.calls.filter((c) => c.method === "PUT").length, putsBefore,
+      "Escape cancels with no PUT");
+    assert.equal(box.chatApi.store.get("s1").title, "Keep me", "title unchanged");
+    assert.ok(!box.els.chatSessionList.querySelector(".chatSessionRenameInput"), "input removed on cancel");
   }
 
   assert.ok(js.includes("pagehide") && js.includes("visibilitychange"),
