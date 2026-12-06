@@ -689,6 +689,9 @@
   async function deleteSession(id) {
     if (!id) return false;
     const wasActive = activeSessionId === id;
+    // Review fix: capture dirty state BEFORE clearing, so a non-404 DELETE
+    // failure can restore it (the pending edit must not be silently dropped).
+    const wasDirty = wasActive ? saveDirty : false;
     if (wasActive) {
       if (saveTimer) {
         clearTimeout(saveTimer);
@@ -708,7 +711,17 @@
       await requestJson("/api/chats/" + encodeURIComponent(id), { method: "DELETE" });
     } catch (error) {
       if (!error || error.status !== 404) {
-        if (wasActive) activeSessionId = id;
+        if (wasActive) {
+          activeSessionId = id;
+          // Session not deleted; restore dirty so a pending edit is not dropped.
+          // Flag restore only (no re-armed scheduleSave): `saveTimer` was cleared
+          // + `saveChain` already drained, so the restored `saveDirty=true` lets
+          // the next `flushSave()` (hide/unload/switch) retry exactly once; we
+          // avoid a second scheduled PUT that could double-fire alongside flush.
+          // A re-armed `scheduleSave()` would also work since it re-snapshots +
+          // clears its own timer, but flag-only minimizes double-PUT surface.
+          if (wasDirty) saveDirty = true;
+        }
         showNotice("ลบแชทไม่สำเร็จ: " + errorText(error));
         return false;
       }
@@ -1359,6 +1372,37 @@
     renderModelList(id);
   }
 
+  // Review fix: clamp panel horizontally within the viewport. Positioned `left`
+  // is relative to the positioned `.chatModelPickerWrap`. Feature-detected +
+  // zero-rect safe so VM fake-DOM (no getBoundingClientRect) falls back to CSS.
+  function positionModelPanel() {
+    const panel = byId("chatModelPanel");
+    if (!panel || !panel.style) return;
+    // Clear prior inline values so repeated open/close + rotation recompute cleanly.
+    panel.style.left = "";
+    panel.style.width = "";
+    const wrap = modelPickerWrap();
+    let innerWidth = 0;
+    if (root && typeof root.innerWidth === "number") innerWidth = root.innerWidth;
+    else if (doc && doc.documentElement && typeof doc.documentElement.clientWidth === "number") innerWidth = doc.documentElement.clientWidth;
+    if (!innerWidth) return; // cannot measure viewport -> CSS fallback
+    if (!wrap || typeof wrap.getBoundingClientRect !== "function") return; // cannot measure wrap -> CSS fallback
+    let wrapRect = null;
+    try { wrapRect = wrap.getBoundingClientRect(); } catch (_) { wrapRect = null; }
+    if (!wrapRect || typeof wrapRect.left !== "number") return; // CSS fallback
+    const width = Math.min(380, Math.max(0, innerWidth - 16)); // panel width
+    panel.style.width = width + "px";
+    const wrapLeft = Number(wrapRect.left) || 0;
+    // viewport-left clamped within [8, innerWidth - 8 - width]; convert back relative to wrap.
+    let viewportLeft = Math.max(8, Math.min(wrapLeft, innerWidth - 8 - width));
+    const left = viewportLeft - wrapLeft;
+    panel.style.left = left + "px";
+  }
+
+  function onModelPanelResize() {
+    if (isModelPanelOpen()) positionModelPanel();
+  }
+
   function openModelPanel() {
     const panel = byId("chatModelPanel");
     const button = byId("chatModelButton");
@@ -1370,13 +1414,17 @@
     panel.hidden = false;
     if (button) button.setAttribute("aria-expanded", "true");
     clearActiveModelItem();
+    positionModelPanel(); // horizontal fit relative to wrap; VM-safe
     if (search && typeof search.focus === "function") search.focus();
   }
 
   function closeModelPanel() {
     const panel = byId("chatModelPanel");
     const button = byId("chatModelButton");
-    if (panel) panel.hidden = true;
+    if (panel) {
+      panel.hidden = true;
+      if (panel.style) { panel.style.left = ""; panel.style.width = ""; } // reset inline for clean reopen
+    }
     if (button) button.setAttribute("aria-expanded", "false");
     clearActiveModelItem();
   }
@@ -1490,6 +1538,10 @@
     if (doc && typeof doc.addEventListener === "function") {
       doc.addEventListener("click", onModelPickerDocClick);
       doc.addEventListener("keydown", onModelPickerDocKeydown);
+    }
+    // Recompute horizontal fit on viewport/orientation change while open.
+    if (root && typeof root.addEventListener === "function") {
+      root.addEventListener("resize", onModelPanelResize);
     }
   }
 

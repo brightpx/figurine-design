@@ -238,8 +238,8 @@ assert.ok(/\.chatModelPanel\s*\{[^}]*position:\s*absolute/.test(css), ".chatMode
 assert.ok(/\.chatModelPanel\s*\{[^}]*top:\s*calc\(100%\s*\+\s*6px\)/.test(css),
   ".chatModelPanel must sit just below the trigger");
 assert.ok(/\.chatModelPanel\s*\{[^}]*left:\s*0/.test(css), ".chatModelPanel must align left");
-assert.ok(/\.chatModelPanel\s*\{[^}]*width:\s*min\(92vw\s*,\s*380px\)/.test(css),
-  ".chatModelPanel width must be min(92vw, 380px)");
+assert.ok(/\.chatModelPanel\s*\{[^}]*width:\s*min\(380px\s*,\s*calc\(100vw\s*-\s*16px\)\)/.test(css),
+  ".chatModelPanel CSS fallback width must be min(380px, calc(100vw - 16px))");
 assert.ok(/\.chatModelPanel\s*\{[^}]*max-height:\s*62vh/.test(css), ".chatModelPanel max-height must be 62vh");
 assert.ok(/\.chatModelPanel\s*\{[^}]*overflow-y:\s*auto/.test(css), ".chatModelPanel must scroll");
 assert.ok(/\.chatModelPanel\s*\{[^}]*background:\s*#fff/.test(css), ".chatModelPanel must be white (light theme)");
@@ -256,6 +256,27 @@ assert.ok(/\.chatModelSelectHidden\s*\{[^}]*opacity:\s*0/.test(css) &&
   "native select must be visually hidden without display:none");
 assert.ok(!/\.chatModelSelectHidden\s*\{[^}]*display:\s*none/.test(css),
   "hidden select keeps box for value reads; use opacity trick not display:none");
+
+// Review fix (Critical): header overflow must not clip the absolutely-positioned panel.
+{
+  const headerSharedIdx = css.indexOf(".chatHeader, #chatMessages, #chatComposer");
+  const overflowRuleIdx = css.indexOf(".chatHeader { overflow: visible; }");
+  const hiddenRule = /\.chatHeader,\s*#chatMessages,\s*#chatComposer\s*\{[^}]*overflow-x:\s*hidden/.test(css);
+  assert.ok(hiddenRule, "horizontal-scroll protection stays on shared rule");
+  assert.ok(overflowRuleIdx >= 0, ".chatHeader { overflow: visible; } override must be present");
+  assert.ok(overflowRuleIdx > headerSharedIdx,
+    ".chatHeader overflow-visible override must come AFTER the overflow-x:hidden shared rule");
+  // ancestors still clip horizontal overflow
+  assert.ok(/#chatApp\s*\{[^}]*overflow-x:\s*hidden/.test(css), "#chatApp clips horizontal overflow");
+  assert.ok(/html,\s*body[^}]*overflow-x:\s*hidden/.test(css), "page never scrolls horizontally");
+}
+// Review fix (Important): JS panel horizontal fit on open + resize, VM-safe.
+assert.ok(js.includes("getBoundingClientRect"), "panel positioning measures the wrap rect");
+assert.ok(js.includes("innerWidth"), "panel width clamps to viewport width");
+assert.ok(/positionModelPanel|positionModelPickerPanel/.test(js), "panel has a positioning routine");
+assert.ok(js.includes("panel.style.left") || js.includes(".style.left"), "panel left is set inline");
+assert.ok(js.includes("panel.style.width") || js.includes(".style.width"), "panel width is set inline");
+assert.ok(/resize/.test(js), "panel recomputes on window resize");
 
 function fakeEl(tag) {
   const el = {

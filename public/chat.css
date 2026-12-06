@@ -117,6 +117,10 @@ body {
 .chatSidebarToggle:hover { background: var(--soft); }
 .chatSidebarBackdrop { display: none; }
 .chatHeader, #chatMessages, #chatComposer { min-width: 0; max-width: 100vw; overflow-x: hidden; }
+/* Review fix: overflow-x:hidden would compute overflow-y to auto and clip the
+   absolutely-positioned .chatModelPanel. Keep header overflow visible; horizontal
+   scroll protection remains on ancestors (#chatApp / html,body overflow-x:hidden). */
+.chatHeader { overflow: visible; }
 .chatHeader {
   position: relative;
   display: flex; flex-direction: column; gap: 0.5rem;
@@ -193,7 +197,7 @@ body {
 .chatModelButton[aria-expanded="true"]::after { transform: rotate(180deg); }
 .chatModelPanel {
   position: absolute; top: calc(100% + 6px); left: 0;
-  width: min(92vw, 380px); max-height: 62vh; overflow-y: auto;
+  width: min(380px, calc(100vw - 16px)); max-height: 62vh; overflow-y: auto;
   -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   background: #fff; color: var(--ink);
   border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);

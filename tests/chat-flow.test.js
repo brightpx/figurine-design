@@ -1530,5 +1530,51 @@ function boot(options) {
     }
   }
 
+  // Review fix (Important): pending edit + delete active + DELETE fails non-404
+  // -> dirty restored + re-armed; hide-flush (or retry) PUTs edited messages.
+  {
+    const EDIT_TEXT = "edited before delete";
+    const sessions = [{ id: "s1", owner: "", title: "แชท", messages: [{ id: "m0", role: "user", type: "text", text: "original" }] }];
+    const box = boot({
+      profile: "",
+      sessions,
+      chatInterceptor: (url, fetchOptions) => {
+        const method = String((fetchOptions && fetchOptions.method) || "GET").toUpperCase();
+        if (method === "DELETE" && /\/api\/chats\//.test(url)) return fail(500, "boom"); // non-404 delete failure
+        return null;
+      },
+    });
+    await flush(12);
+    // capture active session
+    const activeId = box.sandbox.window.ChatUI.getActiveSessionId();
+    assert.ok(activeId, "a session is active");
+    // pending edit -> dirty + pending debounce timer
+    box.sandbox.window.ChatUI.append({ id: "m1", role: "user", type: "text", text: EDIT_TEXT });
+    await flush(4); // let append scheduleSave; do NOT run the debounce timer
+    const callsBefore = box.calls.length;
+    // delete active session; DELETE fails non-404
+    const deleted = await box.sandbox.window.ChatUI.deleteSession(activeId);
+    assert.equal(deleted, false, "failed delete returns false");
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), activeId, "session still active after failed delete");
+    // hide-flush must PUT edited messages (dirty restored); session not lost
+    if (box.sandbox.document.visibilityState) {}
+    box.sandbox.document.visibilityState = "hidden";
+    if (box.docListeners.visibilitychange) box.docListeners.visibilitychange();
+    await flush(10);
+    // also allow any re-armed retry timer to fire
+    box.timers.run(5000);
+    await flush(10);
+    const puts = box.calls.slice(callsBefore).filter((c) =>
+      c.method === "PUT" && c.url === "/api/chats/" + encodeURIComponent(activeId));
+    assert.equal(puts.length, 1, "exactly one PUT after failed delete (no double-PUT)");
+    const lastPut = puts[puts.length - 1];
+    const body = JSON.parse(lastPut.opts.body || "{}");
+    assert.ok(Array.isArray(body.messages), "PUT carries messages");
+    assert.ok(body.messages.some((m) => m && m.text === EDIT_TEXT),
+      "PUT carries the edited content");
+    assert.ok(!body.messages.some((m) => m && m.text === "original" && !m.id),
+      "PUT not a stale/empty snapshot");
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });
