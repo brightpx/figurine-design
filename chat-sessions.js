@@ -141,6 +141,14 @@ function create(title, owner) {
 
 // full messages replace; title undefined keeps the stored one.
 // owner is immutable after creation (never changed via PUT).
+//
+// Data-loss guard: there is no legitimate client flow that empties a
+// session with history (no delete-messages feature); an empty full-replace
+// over non-empty stored history is always a stale snapshot (e.g. a stale
+// tab or flush-on-hide PUTting an empty list after a page refresh). Refuse
+// it: return the stored record unchanged, nothing persisted, updatedAt not
+// bumped. Empty over stored-empty stays a normal (no-op) save; unknown id
+// still returns null; title-only rename uses rename(), not this path.
 function save(id, messages, title) {
   assertValidId(id);
   if (!Array.isArray(messages)) {
@@ -148,6 +156,9 @@ function save(id, messages, title) {
   }
   const session = get(id);
   if (!session) return null;
+  if (messages.length === 0 && session.messages.length > 0) {
+    return clone(session);
+  }
   session.messages = messages;
   if (title !== undefined) session.title = normalizeTitle(title);
   session.updatedAt = new Date().toISOString();

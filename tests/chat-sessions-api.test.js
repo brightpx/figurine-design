@@ -266,6 +266,73 @@ async function main() {
       { title: "x", messages: { nope: true } });
     assert.equal(badMessagesWithTitle.status, 400, "a present non-array messages must be 400");
 
+    // --- Empty-overwrite guard (stale-tab data-loss protection) -----------
+    // No legitimate client flow empties a session with history (no
+    // delete-messages feature); an empty full-replace PUT over non-empty
+    // stored history is always a stale snapshot and must be refused.
+
+    // 1) create session, PUT messages + custom title -> assert stored.
+    const eg = await (await request("POST", "/api/chats", { title: "Guard me" })).json();
+    const egMessages = [
+      { role: "user", text: "สวัสดี", jobId: null },
+      { role: "assistant", text: "หวัดดี", jobId: null },
+    ];
+    const egCustomTitle = "แชทสำคัญ";
+    const egPutRes = await request("PUT", "/api/chats/" + eg.id,
+      { messages: egMessages, title: egCustomTitle });
+    assert.equal(egPutRes.status, 200);
+    const egStored = await egPutRes.json();
+    assert.deepEqual(egStored.messages, egMessages, "PUT stores messages");
+    assert.equal(egStored.title, egCustomTitle, "PUT stores custom title");
+    assert.deepEqual(await (await request("GET", "/api/chats/" + eg.id)).json(), egStored,
+      "stored session is persisted");
+
+    // snapshot disk record + updatedAt before the stale empty PUT.
+    const egFile = path.join(process.env.DATA_DIR, "chats", eg.id + ".json");
+    const egDiskBefore = fs.readFileSync(egFile, "utf8");
+    const egUpdatedAt = egStored.updatedAt;
+
+    // 2) empty full-replace over non-empty history is refused, nothing persisted.
+    await sleep(15); // would bump updatedAt if the empty write were persisted
+    const stale = await request("PUT", "/api/chats/" + eg.id, { messages: [], title: "แชทใหม่" });
+    assert.equal(stale.status, 200, "refused empty overwrite still answers 200");
+    const staleBody = await stale.json();
+    assert.deepEqual(staleBody.messages, egMessages, "refused PUT returns stored messages");
+    assert.equal(staleBody.title, egCustomTitle, "refused PUT returns stored title");
+    assert.equal(staleBody.updatedAt, egUpdatedAt, "refused PUT does not bump updatedAt");
+    const egAfter = await (await request("GET", "/api/chats/" + eg.id)).json();
+    assert.deepEqual(egAfter.messages, egMessages, "GET shows original messages preserved");
+    assert.equal(egAfter.title, egCustomTitle, "GET shows custom title preserved");
+    assert.equal(egAfter.updatedAt, egUpdatedAt, "GET shows updatedAt unchanged");
+    assert.equal(fs.readFileSync(egFile, "utf8"), egDiskBefore, "nothing persisted on refusal");
+
+    // 3) empty full-replace over a still-empty session remains a normal save.
+    const empty = await (await request("POST", "/api/chats", { title: "Empty room" })).json();
+    const emptyBefore = await (await request("GET", "/api/chats/" + empty.id)).json();
+    await sleep(15);
+    const emptyPutRes = await request("PUT", "/api/chats/" + empty.id, { messages: [] });
+    assert.equal(emptyPutRes.status, 200, "empty over empty must succeed");
+    const emptySaved = await emptyPutRes.json();
+    assert.deepEqual(emptySaved.messages, [], "session remains empty");
+    assert.ok(Date.parse(emptySaved.updatedAt) > Date.parse(emptyBefore.updatedAt),
+      "empty over empty is a normal save and bumps updatedAt");
+    assert.deepEqual((await (await request("GET", "/api/chats/" + empty.id)).json()).messages, []);
+
+    // 4) title-only PUT (rename) on a non-empty session still works, preserves messages.
+    const renamedRes = await request("PUT", "/api/chats/" + eg.id, { title: "ชื่อใหม่" });
+    assert.equal(renamedRes.status, 200);
+    const egRenamed = await renamedRes.json();
+    assert.equal(egRenamed.title, "ชื่อใหม่");
+    assert.deepEqual(egRenamed.messages, egMessages, "title-only rename preserves messages");
+    assert.deepEqual((await (await request("GET", "/api/chats/" + eg.id)).json()).messages, egMessages);
+
+    // 5) normal non-empty PUT still replaces messages.
+    const replacement = [{ role: "user", text: "replacement", jobId: null }];
+    const replacedRes = await request("PUT", "/api/chats/" + eg.id, { messages: replacement });
+    assert.equal(replacedRes.status, 200);
+    assert.deepEqual((await replacedRes.json()).messages, replacement, "non-empty PUT replaces messages");
+    assert.deepEqual((await (await request("GET", "/api/chats/" + eg.id)).json()).messages, replacement);
+
     console.log("figurine-chat-sessions-api tests PASS");
   } finally {
     await new Promise((r) => listener.close(r));
