@@ -963,8 +963,13 @@ app.get("/api/jobs/:id/model", (req, res) => {
   return res.sendFile(stlPath);
 });
 
-// Chat sessions: หลายห้องแชทที่ persist ฝั่งเซิร์ฟเวอร์ (data/chats/<id>.json)
-app.get("/api/chats", (_req, res) => {
+// Chat sessions: ?????????????? persist ??????????????? (data/chats/<id>.json)
+app.get("/api/chats", (req, res) => {
+  // owner query param present (even empty string) => filtered view.
+  // absent => return all (back-compat).
+  if (Object.prototype.hasOwnProperty.call(req.query || {}, "owner")) {
+    return res.json(chatSessions.list(String(req.query.owner ?? "")));
+  }
   return res.json(chatSessions.list());
 });
 
@@ -977,9 +982,9 @@ app.get("/api/chats/:id", (req, res) => {
 
 app.post("/api/chats", (req, res) => {
   const title = req.body ? req.body.title : undefined;
-  return res.status(201).json(chatSessions.create(title));
+  const owner = req.body ? req.body.owner : undefined;
+  return res.status(201).json(chatSessions.create(title, owner));
 });
-
 app.put("/api/chats/:id", (req, res) => {
   const id = req.params.id;
   if (!isValidId(id)) return res.status(400).json({ error: "invalid id" });

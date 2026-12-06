@@ -45,20 +45,58 @@ async function main() {
     let list = await (await request("GET", "/api/chats")).json();
     assert.equal(list.length, 1);
     assert.deepEqual(Object.keys(list[0]).sort(),
-      ["createdAt", "id", "messageCount", "title", "updatedAt"]);
+      ["createdAt", "id", "messageCount", "owner", "title", "updatedAt"]);
     assert.equal(list[0].id, s1.id);
     assert.equal(list[0].messageCount, 0);
+    assert.equal(list[0].owner, "", "owner defaults to empty string when not provided");
 
     // POST accepts an explicit title.
-    const s2 = await (await request("POST", "/api/chats", { title: "ของฉัน" })).json();
+    const s2 = await (await request("POST", "/api/chats", { title: "เธเธญเธเธเธฑเธ" })).json();
     assert.notEqual(s2.id, s1.id);
-    assert.equal(s2.title, "ของฉัน");
+    assert.equal(s2.title, "เธเธญเธเธเธฑเธ");
+    assert.equal(s2.owner, "");
+
+    // POST accepts an owner (self-selected profile) and normalizes it.
+    const a1 = await (await request("POST", "/api/chats", { title: "A room", owner: "  Alice  " })).json();
+    assert.equal(a1.owner, "Alice", "owner must be trimmed");
+    const longOwner = "x".repeat(60);
+    const aLong = await (await request("POST", "/api/chats", { owner: longOwner })).json();
+    assert.equal(aLong.owner.length, 40, "owner must be truncated to 40 chars");
+    assert.equal(aLong.owner, "x".repeat(40));
+
+    // GET /api/chats?owner filters strictly: a profile sees ONLY its own sessions
+    // (no other profiles, no ownerless legacy leakage). s1,s2 are ownerless legacy; a1/aLong belong to Alice.
+    const listA = await (await request("GET", "/api/chats?owner=Alice")).json();
+    assert.ok(listA.some((s) => s.id === a1.id), "owner=A list includes Alice session");
+    assert.ok(!listA.some((s) => s.id === s1.id), "owner=A must NOT include legacy unassigned");
+    assert.ok(!listA.some((s) => s.id === s2.id), "owner=A must NOT include legacy unassigned (s2)");
+    // Create a session for a different owner B.
+    const b1 = await (await request("POST", "/api/chats", { owner: "Bob" })).json();
+    assert.equal(b1.owner, "Bob");
+    const listA2 = await (await request("GET", "/api/chats?owner=Alice")).json();
+    assert.ok(!listA2.some((s) => s.id === b1.id), "owner=A must exclude Bob session");
+    assert.ok(!listA2.some((s) => s.id === s1.id), "owner=A must NOT include legacy unassigned");
+    const listB = await (await request("GET", "/api/chats?owner=Bob")).json();
+    assert.ok(listB.some((s) => s.id === b1.id), "owner=B includes Bob session");
+    assert.ok(!listB.some((s) => s.id === s1.id), "owner=B must NOT include legacy unassigned");
+    assert.ok(!listB.some((s) => s.id === a1.id), "owner=B excludes Alice session");
+    // No-param list returns everything (back-compat).
+    const listAll = await (await request("GET", "/api/chats")).json();
+    for (const id of [s1.id, s2.id, a1.id, aLong.id, b1.id]) {
+      assert.ok(listAll.some((s) => s.id === id), "no-param list must include " + id);
+    }
+    // Empty owner param returns ONLY ownerless sessions.
+    const listEmpty = await (await request("GET", "/api/chats?owner=")).json();
+    assert.ok(listEmpty.some((s) => s.id === s1.id), "owner='' includes legacy unassigned");
+    assert.ok(listEmpty.some((s) => s.id === s2.id), "owner='' includes legacy unassigned s2");
+    assert.ok(!listEmpty.some((s) => s.id === a1.id), "owner='' excludes Alice session");
+    assert.ok(!listEmpty.some((s) => s.id === b1.id), "owner='' excludes Bob session");
 
     // PUT replaces messages and keeps the existing title when omitted.
     await sleep(15);
     const messages = [
-      { role: "user", text: "สวัสดี", jobId: null },
-      { role: "assistant", text: "หวัดดี", jobId: null },
+      { role: "user", text: "เธชเธงเธฑเธชเธ”เธต", jobId: null },
+      { role: "assistant", text: "เธซเธงเธฑเธ”เธ”เธต", jobId: null },
     ];
     const putRes = await request("PUT", "/api/chats/" + s1.id, { messages });
     assert.equal(putRes.status, 200);
@@ -74,12 +112,21 @@ async function main() {
 
     // PUT with a title updates it.
     const retitled = await (await request("PUT", "/api/chats/" + s1.id,
-      { messages, title: "ชื่อใหม่" })).json();
-    assert.equal(retitled.title, "ชื่อใหม่");
+      { messages, title: "เธเธทเนเธญเนเธซเธกเน" })).json();
+    assert.equal(retitled.title, "เธเธทเนเธญเนเธซเธกเน");
+
+    // PUT must IGNORE owner changes (owner is immutable after creation).
+    const ownerBefore = (await (await request("GET", "/api/chats/" + a1.id)).json()).owner;
+    assert.equal(ownerBefore, "Alice");
+    const hacked = await (await request("PUT", "/api/chats/" + a1.id,
+      { messages: [], title: "A room", owner: "Mallory" })).json();
+    assert.equal(hacked.owner, "Alice", "PUT must not change owner");
+    const ownerAfter = (await (await request("GET", "/api/chats/" + a1.id)).json()).owner;
+    assert.equal(ownerAfter, "Alice", "stored owner must remain unchanged after PUT");
 
     // A later PUT without title must not reset it.
     const kept = await (await request("PUT", "/api/chats/" + s1.id, { messages })).json();
-    assert.equal(kept.title, "ชื่อใหม่");
+    assert.equal(kept.title, "เธเธทเนเธญเนเธซเธกเน");
 
     // List order follows updatedAt desc.
     await sleep(15);

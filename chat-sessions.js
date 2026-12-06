@@ -9,6 +9,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 
 const DEFAULT_TITLE = "แชทใหม่";
+const OWNER_MAX = 40;
 
 // Allowlist กัน path traversal: session id ต้องเป็น UUID (hex + ขีด) เท่านั้น
 const ID_RE = /^[0-9a-f-]{8,36}$/i;
@@ -49,12 +50,17 @@ function normalizeTitle(title) {
   return DEFAULT_TITLE;
 }
 
+function normalizeOwner(value) {
+  return String(value || "").trim().slice(0, OWNER_MAX);
+}
+
 function normalizeRecord(id, raw) {
   if (!raw || raw.id !== id) return null;
   const now = new Date().toISOString();
   return {
     id,
     title: typeof raw.title === "string" && raw.title ? raw.title : DEFAULT_TITLE,
+    owner: normalizeOwner(raw.owner),
     createdAt: typeof raw.createdAt === "string" ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : now,
     messages: Array.isArray(raw.messages) ? raw.messages : [],
@@ -86,7 +92,9 @@ function get(id) {
   return normalizeRecord(id, raw);
 }
 
-function list() {
+function list(ownerFilter) {
+  const hasFilter = ownerFilter !== undefined;
+  const filter = hasFilter ? normalizeOwner(ownerFilter) : undefined;
   let names;
   try {
     names = fs.readdirSync(chatsDir());
@@ -100,9 +108,11 @@ function list() {
     if (!isValidId(id)) continue;
     const session = get(id);
     if (!session) continue;
+    if (hasFilter && session.owner !== filter) continue;
     out.push({
       id: session.id,
       title: session.title,
+      owner: session.owner,
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
       messageCount: session.messages.length,
@@ -115,11 +125,12 @@ function list() {
   return out;
 }
 
-function create(title) {
+function create(title, owner) {
   const now = new Date().toISOString();
   const session = {
     id: crypto.randomUUID(),
     title: normalizeTitle(title),
+    owner: normalizeOwner(owner),
     createdAt: now,
     updatedAt: now,
     messages: [],
@@ -128,7 +139,8 @@ function create(title) {
   return clone(session);
 }
 
-// full messages replace; title undefined keeps the stored one
+// full messages replace; title undefined keeps the stored one.
+// owner is immutable after creation (never changed via PUT).
 function save(id, messages, title) {
   assertValidId(id);
   if (!Array.isArray(messages)) {
@@ -157,6 +169,7 @@ function remove(id) {
 
 module.exports = {
   DEFAULT_TITLE,
+  normalizeOwner,
   isValidId,
   list,
   get,
