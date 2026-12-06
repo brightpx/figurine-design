@@ -406,6 +406,21 @@ async function main() {
     assert.ok(!otherOwnerList.some((s) => s.id === qs.id), "other-owner filtered list excludes the queued session");
     for (const other of otherOwnerList) assert.deepEqual(other.activeJobs, [], "other-owner sessions unaffected");
 
+    // stats-once: queue stats snapshot computed once per GET /api/chats request
+    // (not recomputed per active job), output unchanged.
+    const origQueueStats = jobs.queueStats;
+    let queueStatsCalls = 0;
+    jobs.queueStats = function (...args) { queueStatsCalls++; return origQueueStats.apply(this, args); };
+    try {
+      const spyRes = await request("GET", "/api/chats?owner=" + encodeURIComponent(qOwner));
+      assert.equal(spyRes.status, 200);
+      const spyList = await spyRes.json();
+      assert.equal(spyList.find((s) => s.id === qs.id).activeJobs.length, 3, "spy request still enriches activeJobs");
+      assert.equal(queueStatsCalls, 1, "jobs.queueStats computed once per GET /api/chats request");
+    } finally {
+      jobs.queueStats = origQueueStats;
+    }
+
     // completing all jobs returns to empty activeJobs
     jobs.setStatus(j1.id, "done", "x");
     jobs.setStatus(j2.id, "done", "x");

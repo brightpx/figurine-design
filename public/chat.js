@@ -280,7 +280,14 @@
     const running = Number(stats.running) || 0;
     const queued = Number(stats.queued) || 0;
     updateQueuePill({ running, queued });
-    if (running + queued > 0) await refreshQueueSummaries();
+    if (running + queued > 0) { await refreshQueueSummaries(); return; }
+    // Drain transition: queue idle but a local summary still shows activeJobs.
+    // One self-healing refresh clears stale badges; NOT a loop — if it's
+    // skipped (e.g. rename input open) the condition simply retries next tick.
+    if (sessionList.some((session) =>
+      session && Array.isArray(session.activeJobs) && session.activeJobs.length > 0)) {
+      await refreshQueueSummaries();
+    }
   }
 
   function scheduleQueuePoll(delayMs) {

@@ -1654,6 +1654,26 @@ function boot(options) {
     assert.ok(pill, "pill element exists");
     const queueCallsBefore = () => box.calls.filter((c) => c.url === "/api/jobs/queue").length;
 
+    // Cross-session queue visibility: s1's summary carries server-provided
+    // activeJobs while a job is active; server drops it once the queue drains.
+    let activeJobsS1 = [];
+    const baseFetch = box.sandbox.fetch;
+    box.sandbox.fetch = (url, opts) => {
+      const u = String(url);
+      const method = String((opts && opts.method) || "GET").toUpperCase();
+      const result = baseFetch(url, opts);
+      if (u.startsWith("/api/chats?owner=") && method === "GET") {
+        return Promise.resolve(result).then((resp) =>
+          resp.json().then((list) => ({
+            ok: resp.ok,
+            status: resp.status || 200,
+            json: () => Promise.resolve((Array.isArray(list) ? list : []).map((s) =>
+              s && s.id === "s1" ? Object.assign({}, s, { activeJobs: activeJobsS1.slice() }) : s)),
+          })));
+      }
+      return result;
+    };
+
     // advance one poll tick with nothing running -> hidden
     box.timers.run(3000);
     await flush(8);
@@ -1687,6 +1707,10 @@ function boot(options) {
     s2.updatedAt = new Date().toISOString();
     const s1 = box.chatApi.store.get("s1");
     s1.messageCount = 4;
+    // activeJobs arrive on s1 -> sidebar queue badge rendered on s1
+    activeJobsS1 = [
+      { jobId: "j1", status: "running", preset: null, queue: { position: null, remaining: 0, queued: 0, running: 1 } },
+    ];
     box.timers.run(3000);
     await flush(8);
     const listCallsAfter = box.chatApi.calls.filter((c) => c.method === "GET" && c.url.startsWith("/api/chats?owner=")).length;
@@ -1695,12 +1719,20 @@ function boot(options) {
     assert.equal(JSON.stringify(box.sandbox.window.ChatUI.getMessages()), messagesBefore, "active messages never replaced by summary refresh");
     assert.ok(!box.chatApi.calls.some((c) => c.method === "PUT" && /\/api\/chats\//.test(c.url) && c.url.includes("activeJobs")),
       "no PUT triggered by queue refresh");
+    assert.ok(findByClass(box.els.chatSessionList, "chatSessionQueueBadge"), "sidebar badge rendered while queue active");
 
-    // back to idle -> pill hidden again
+    // back to idle -> pill hidden again AND stale sidebar badges cleared via
+    // one self-healing drain refresh (no loop; next tick retries if skipped)
     queueStats = { queued: 0, running: 0, ids: [] };
+    activeJobsS1 = []; // server reports no active jobs once the queue is empty
     box.timers.run(3000);
     await flush(8);
     assert.equal(pill.hidden, true, "pill hidden when queue drains");
+    assert.ok(!findByClass(box.els.chatSessionList, "chatSessionQueueBadge"),
+      "no .chatSessionQueueBadge elements remain after drain");
+    assert.ok(box.sandbox.window.ChatUI.getSessionList().every((s) =>
+      !s || !Array.isArray(s.activeJobs) || s.activeJobs.length === 0),
+      "summaries' activeJobs empty after drain refresh");
   }
 
   // CQ2: pause on hidden, resume on visible.

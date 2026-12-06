@@ -72,10 +72,11 @@ function withQueuedHint(job) {
 // session through session messages' jobIds. A session's activeJobs lists
 // {jobId, status, preset, queue} for referenced jobs whose status is
 // "queued" or "running", sorted by job createdAt ascending; queue uses the
-// same hint logic as withQueuedHint. Empty array when none.
+// same hint logic as withQueuedHint (against one queueStats snapshot shared
+// across the request). Empty array when none.
 const ACTIVE_JOB_STATUSES = new Set(["queued", "running"]);
 
-function activeJobsForSession(session) {
+function activeJobsForSession(session, stats) {
   const out = [];
   if (!session || !Array.isArray(session.messages)) return out;
   for (const message of session.messages) {
@@ -84,12 +85,12 @@ function activeJobsForSession(session) {
     if (!jobId) continue;
     const job = jobs.getJob(jobId);
     if (!job || !ACTIVE_JOB_STATUSES.has(job.status)) continue;
-    const hinted = withQueuedHint(job);
+    const queue = queueHintFor(job, stats);
     out.push({
       jobId: job.id,
       status: job.status,
       preset: job.preset ?? null,
-      queue: hinted.queue,
+      queue,
       createdAt: typeof job.createdAt === "string" ? job.createdAt : "",
     });
   }
@@ -105,10 +106,10 @@ function activeJobsForSession(session) {
 
 // Additive field only: summaries stay otherwise byte-compatible. Full session
 // records are loaded (chatSessions.get) + jobs.getJob per message jobId;
-// local scale, fine.
-function summaryWithActiveJobs(summary) {
+// local scale, fine. `stats` is one jobs.queueStats() snapshot per request.
+function summaryWithActiveJobs(summary, stats) {
   const session = chatSessions.get(summary.id);
-  return Object.assign({}, summary, { activeJobs: activeJobsForSession(session) });
+  return Object.assign({}, summary, { activeJobs: activeJobsForSession(session, stats) });
 }
 
 const upload = multer({
@@ -1038,10 +1039,12 @@ app.get("/api/jobs/:id/model", (req, res) => {
 app.get("/api/chats", (req, res) => {
   // owner query param present (even empty string) => filtered view.
   // absent => return all (back-compat).
+  // Queue stats snapshot computed once per request, shared across summaries.
+  const stats = jobs.queueStats();
   if (Object.prototype.hasOwnProperty.call(req.query || {}, "owner")) {
-    return res.json(chatSessions.list(String(req.query.owner ?? "")).map(summaryWithActiveJobs));
+    return res.json(chatSessions.list(String(req.query.owner ?? "")).map((summary) => summaryWithActiveJobs(summary, stats)));
   }
-  return res.json(chatSessions.list().map(summaryWithActiveJobs));
+  return res.json(chatSessions.list().map((summary) => summaryWithActiveJobs(summary, stats)));
 });
 
 app.get("/api/chats/:id", (req, res) => {
