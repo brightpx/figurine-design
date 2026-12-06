@@ -88,6 +88,15 @@ async function main() {
   // Persisted to disk under DATA_DIR
   assert.ok(fs.existsSync(path.join(tmpDir, j.id, "job.json")));
 
+  // Restart recovery: a job left "running" (server killed mid-job) must go
+  // back to queued so the dispatcher runs it again instead of zombies.
+  const orphan = reloaded.createJob({ fullBodyPath: "orphan.jpg", preset: "krea2-turbo", kind: "image" });
+  reloaded.setStatus(orphan.id, "running", "started");
+  const runningBefore = reloaded.listJobs().filter((x) => x.status === "running").length;
+  assert.equal(reloaded.recoverRunningJobs(), runningBefore);
+  assert.equal(reloaded.getJob(orphan.id).status, "queued");
+  assert.ok(reloaded.getJob(orphan.id).log.join("\n").includes("recovered after restart"));
+
   console.log("figurine-queue tests PASS");
 }
 

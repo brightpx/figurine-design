@@ -72,11 +72,15 @@ assert.equal(require("../comfy").generationTimeoutMs(big, { steps: 8 }), 2100000
 async function main() {
   let interrupted = 0;
   let freed = 0;
+  let promptSeq = 0;
   const server = http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (req.url === "/system_stats" && req.method === "GET") return res.end("{}");
-    if (req.url === "/prompt" && req.method === "POST") return res.end(JSON.stringify({ prompt_id: "p1" }));
-    if (req.url === "/history/p1" && req.method === "GET") return res.end("{}");
+    if (req.url === "/prompt" && req.method === "POST") return res.end(JSON.stringify({ prompt_id: "p" + (++promptSeq) }));
+    if (req.url === "/queue" && req.method === "GET") return res.end(JSON.stringify({ queue_running: [], queue_pending: [] }));
+    if (req.url === "/history/p2" && req.method === "GET") return res.end(JSON.stringify({ p2: { status: { status_str: "success" }, outputs: { 9: { images: [{ filename: "x.png", subfolder: "", type: "output" }] } } } }));
+    if (req.url.startsWith("/history/") && req.method === "GET") return res.end("{}");
+    if (req.url.startsWith("/view?") && req.method === "GET") return res.end(Buffer.from([137, 80, 78, 71]));
     if (req.url === "/interrupt" && req.method === "POST") { interrupted++; return res.end("{}"); }
     if (req.url === "/free" && req.method === "POST") { freed++; return res.end("{}"); }
     res.statusCode = 404;
@@ -141,6 +145,13 @@ async function main() {
   assert.equal(freed, 4);
   await new Promise((resolve) => listener.close(resolve));
   listener.stopRunner();
+
+  // Lost prompt: ComfyUI restarted underneath us (history stays empty and the
+  // prompt is absent from /queue) must be treated as a crash and resubmitted.
+  promptSeq = 0;
+  const recovered = await comfy.generate(preset, { steps: 4, timeoutMs: 60000 });
+  assert.equal(recovered.filename, "x.png");
+  assert.equal(promptSeq, 2, "lost prompt must be resubmitted exactly once");
 
   await new Promise((resolve) => server.close(resolve));
   console.log("figurine-comfy-timeout tests PASS");

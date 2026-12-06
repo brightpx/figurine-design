@@ -218,6 +218,19 @@ function queueStats() {
   };
 }
 
+// งานที่ค้าง "running" จากโปรเซสเซิร์ฟเวอร์ตัวเก่าที่ตายกลางงาน กลับไปคิว
+// ให้ dispatcher รันใหม่ (params ถูก persist ไว้แล้วใน job.json)
+function recoverRunningJobs() {
+  let recovered = 0;
+  for (const job of listJobs()) {
+    if (job.status === "running") {
+      setStatus(job.id, "queued", "recovered after restart");
+      recovered++;
+    }
+  }
+  return recovered;
+}
+
 // อัปเดต path ไฟล์หลังย้ายอัปโหลดจาก staging เข้า data/<jobId>/
 function setFiles(id, { fullBodyPath, facePath, extraPaths } = {}) {
   assertValidId(id);
@@ -249,6 +262,7 @@ module.exports = {
   setStatus,
   nextQueued,
   queueStats,
+  recoverRunningJobs,
   setFiles,
   removeJob,
   jobDir,

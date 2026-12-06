@@ -448,11 +448,31 @@ async function generate(preset, opts, onLog = () => {}) {
 
   const timeoutMs = Number(opts.timeoutMs) || generationTimeoutMs(preset, opts);
   const deadline = Date.now() + timeoutMs;
+  let missingStreak = 0;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 2000));
     const hist = await (await api("/history/" + encodeURIComponent(id))).json();
     const entry = hist[id];
-    if (!entry) continue;
+    if (!entry) {
+      // A ComfyUI restarted underneath us forgets in-flight prompts: absent
+      // from both history and its own queue means this prompt is gone.
+      // Treat it as a connection failure so the retry resubmits the workflow.
+      missingStreak++;
+      if (missingStreak >= 5) {
+        let known = false;
+        try {
+          const q = await (await api("/queue")).json();
+          const rows = [...(q.queue_running || []), ...(q.queue_pending || [])];
+          known = rows.some((row) => Array.isArray(row) && row[1] === id);
+        } catch { /* queue probe failed; treat as lost below */ }
+        if (!known) {
+          throw new TypeError("fetch failed: prompt " + id + " not found (ComfyUI restarted?)");
+        }
+        missingStreak = 0;
+      }
+      continue;
+    }
+    missingStreak = 0;
     if (entry.status && entry.status.status_str === "error") {
       const failure = extractHistoryError(entry) || { message: "ComfyUI generation failed", detail: "" };
       if (jobId) {

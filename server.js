@@ -985,6 +985,7 @@ function startQueue({ jobs: store, intervalMs = 1000, deps = {} } = {}) {
 function start(port = PORT) {
   resumeDownloads();
   try { jobLog.pruneJobLogs(); } catch { /* never block startup */ }
+  try { jobs.recoverRunningJobs(); } catch { /* never block startup */ }
   const stopRunner = startQueue({ jobs });
   const server = app.listen(port, "127.0.0.1", () => {
     // eslint-disable-next-line no-console
