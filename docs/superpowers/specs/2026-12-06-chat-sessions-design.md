@@ -65,6 +65,15 @@ earlier). Instead, sessions gain a client-chosen **profile name** namespace:
 - This is separation by convenience, **not security**: anyone can type any
   profile name. It exists so several people sharing one machine/link do not
   trip over each other's session lists.
+- Profile rename carries history when the new name has no sessions yet:
+  `POST /api/chats/claim-owner {from, to}` moves every session owned by the
+  old profile to the new one (owner normalized; nothing else changes; strict
+  filtering above is unchanged).
+- First naming (from unnamed `""`) adopts unnamed history into the chosen
+  name even if that name already has sessions: renaming an unnamed profile to
+  a non-empty, different name always claims the unnamed sessions, merging
+  them with any sessions the new name already has. Clearing a name back to
+  `""` is a named→unnamed rename and only claims if the `""` list is empty.
 
 ## Left to the human partner
 

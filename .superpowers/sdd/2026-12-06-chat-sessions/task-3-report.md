@@ -630,3 +630,49 @@ node tests/chat-sessions-api.test.js && npm test`.
 
 No server changes; no new dependencies; no preset/catalog/comfy changes; no
 subagents. `git diff --check` clean; UTF-8 Thai intact.
+
+### Unnamed-adoption rule (human-approved follow-up)
+
+Claim trigger in `applyProfile` widened (no server/store change;
+`reassignOwner("", newName)` already works). Previously claim required target
+empty AND old count > 0. Now, with old==new still a no-op, `old count > 0`,
+profileSeq re-checks after every await, claim-failure-proceeds, unchanged:
+
+- **Old profile UNNAMED (`""` after `normalizeProfile`) + new profile non-empty
+  and different:** ALWAYS claim `POST /api/chats/claim-owner {from:"", to}`,
+  even if the new name already has sessions (e.g. an auto-created empty one);
+  adopt unnamed history into the named profile, merging with existing target
+  sessions. No target-emptiness check on this branch. `requested !== ""`.
+- **Old profile NAMED (non-empty):** keep prior rule — claim only when the
+  new profile's `GET /api/chats?owner=<new>` list is empty AND old count > 0.
+- **Clearing a name back to `""`:** named-old rename; claim only if the `""`
+  list is empty AND old count > 0. (Unnamed-old branch requires new name
+  non-empty; `""`→`""` is no-op.)
+- `loadSessions` still runs after; strict owner filter unchanged; moved
+  sessions render under the new profile.
+
+Test (TDD, RED first): `tests/chat-flow.test.js` Scenario T — store has
+sessions under owner `""` (`u1`,`u2`) and one existing session under `target`
+(`t1`); profile change `""`→`target`; assert claim POST `{from:"",to:"target"}`
+observed; afterwards target list in stub contains BOTH `t1` AND adopted
+`u1`,`u2`; `""` owner list empty; `t1` untouched.
+RED (before fix): `AssertionError ... first naming an unnamed profile must
+claim even when target is non-empty`. GREEN (after fix): `node
+tests/chat-flow.test.js` PASS. Existing named→named no-claim scenario P
+(non-empty target, never claims) still green; scenario O (named→named empty
+target claims) still green; profile-race scenario K still green.
+
+Docs: `docs/superpowers/specs/2026-12-06-chat-sessions-design.md` Amendment
+gains two short bullets — (1) profile rename carries history when the new
+name has no sessions yet (`POST /api/chats/claim-owner`; strict filter
+unchanged); (2) first naming (from unnamed `""`) adopts unnamed history into
+the chosen name even if that name already has sessions; clearing to `""` is a
+named→unnamed rename claiming only if `""` list is empty.
+
+Command run (all pass, exit 0; `cmd /c` on PowerShell 5.1):
+`node tests/chat-flow.test.js && node tests/chat-ui.test.js &&
+node tests/chat-sessions-api.test.js && npm test`.
+
+Separate commit `feat: adopt unnamed chat history on first profile naming`;
+no server changes; no new deps; no preset/catalog/comfy; no subagents;
+`git diff --check` clean; UTF-8 Thai intact.

@@ -693,18 +693,35 @@
     stopActivePolls();
     renderSessionList();
     render(messages);
-    // Feature 1: carry history on profile rename. Only if the new profile's
-    // list is EMPTY and the old profile had sessions. A superseded profile
-    // change must not claim. Re-check profileSeq after every await.
+    // Feature 1: carry history on profile rename. Claim trigger:
+    //  - old profile UNNAMED ("" after normalization) and new profile non-empty
+    //    + different: ALWAYS claim (adopt unnamed history into the named
+    //    profile, even if the new name already has sessions); or
+    //  - old profile NAMED: claim only when the new profile's list is EMPTY.
+    // Either way old count > 0 and old != new. Clearing a name back to "" is a
+    // named-old rename and uses the named rule (claim only if "" list empty).
+    // A superseded profile change must not claim. Re-check profileSeq after
+    // every await. old==new is a no-op (requested !== oldProfile).
     if (requested !== oldProfile && oldSessionCount > 0) {
-      let targetEmpty = false;
-      try {
-        const data = await requestJson("/api/chats?owner=" + encodeURIComponent(requested));
-        const list = Array.isArray(data) ? data : [];
-        targetEmpty = !list.some((session) => session && session.id && (session.owner || "") === requested);
-      } catch (_) { targetEmpty = false; }
-      if (myProfile !== profileSeq) return false;
-      if (targetEmpty) {
+      const oldUnnamed = oldProfile === "";
+      let shouldClaim = false;
+      if (oldUnnamed) {
+        // First naming an unnamed profile: no target-emptiness check; new name
+        // must be non-empty (it is, requested !== oldProfile === "").
+        if (myProfile !== profileSeq) return false;
+        shouldClaim = requested !== "";
+      } else {
+        // Named old profile: claim only when the new profile's list is empty.
+        let targetEmpty = false;
+        try {
+          const data = await requestJson("/api/chats?owner=" + encodeURIComponent(requested));
+          const list = Array.isArray(data) ? data : [];
+          targetEmpty = !list.some((session) => session && session.id && (session.owner || "") === requested);
+        } catch (_) { targetEmpty = false; }
+        if (myProfile !== profileSeq) return false;
+        shouldClaim = targetEmpty;
+      }
+      if (shouldClaim) {
         try {
           const result = await requestJson("/api/chats/claim-owner",
             jsonOptions("POST", { from: oldProfile, to: requested }));

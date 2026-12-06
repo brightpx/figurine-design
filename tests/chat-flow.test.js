@@ -1120,6 +1120,33 @@ function boot(options) {
     assert.equal(s1.title, "New title", "client sessionList title not reverted");
   }
 
+  // Scenario T: first naming an UNNAMED profile adopts unnamed history into the
+  // named profile, even if that name already has a (pre-existing) session.
+  {
+    const box = boot({
+      profile: "", // old profile unnamed
+      sessions: [
+        { id: "u1", owner: "", title: "Unnamed", messages: [{ id: "m", role: "user", type: "text", text: "legacy" }] },
+        { id: "u2", owner: "", title: "Unnamed two", messages: [] },
+        { id: "t1", owner: "target", title: "Existing target", messages: [{ id: "tm", role: "user", type: "text", text: "target" }] },
+      ],
+    });
+    await flush(10);
+    const callsBefore = box.chatApi.calls.length;
+    box.els.chatProfileName.value = "target";
+    box.els.chatProfileName.listeners.change();
+    await flush(16);
+    const claim = box.chatApi.calls.slice(callsBefore)
+      .find((c) => c.method === "POST" && c.url === "/api/chats/claim-owner");
+    assert.ok(claim, "first naming an unnamed profile must claim even when target is non-empty");
+    assert.deepEqual(bodyOf(claim.options), { from: "", to: "target" }, "claim from unnamed '' to target");
+    const targetIds = [...box.chatApi.store.values()].filter((r) => r.owner === "target").map((r) => r.id).sort();
+    assert.deepEqual(targetIds, ["t1", "u1", "u2"].sort(),
+      "target keeps its pre-existing session AND gains adopted unnamed ones");
+    assert.ok(![...box.chatApi.store.values()].some((r) => r.owner === ""), "unnamed '' list is empty");
+    assert.equal(box.chatApi.store.get("t1").title, "Existing target", "pre-existing target session untouched");
+  }
+
   assert.ok(js.includes("pagehide") && js.includes("visibilitychange"),
     "chat must flush pending saves when the page is hidden or unloaded");
   assert.ok(js.includes("openSeq"), "session switches must carry a stale-completion token");
