@@ -1098,6 +1098,10 @@ async function runImageGeneration(panel, preset, params) {
       }
       const fd = new FormData();
       fd.append("fullBody", file);
+      // Optional second image (e.g. inpaint mask) → server `mask` field.
+      const extraInput = panel.querySelector('input[name="extra"]');
+      const maskFile = extraInput && extraInput.files && extraInput.files[0];
+      if (maskFile) fd.append("mask", maskFile);
       fd.append("presetId", preset.id);
       fd.append("params", JSON.stringify(params));
       gr = await fetch("/api/generate-edit", { method: "POST", body: fd });

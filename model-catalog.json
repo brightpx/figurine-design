@@ -790,5 +790,49 @@
     "preset": "Krea2 Noct Uncensored",
     "gb": 4.88,
     "root": "D:\\figurine-models"
+  },
+  {
+    "id": "dW5ldDo6RnJlZWRvbUFJU1ZSL1F3ZW4tSW1hZ2UtRWRpdC1SYXBpZC1BSU8tTlNGVy12MjMtTlZGUDQtR0dVRi9xd2VuLXYyMy1kaWZmdXNpb24tTlZGUDQuZ2d1Zg==",
+    "name": "FreedomAISVR/Qwen-Image-Edit-Rapid-AIO-NSFW-v23-NVFP4-GGUF/qwen-v23-diffusion-NVFP4.gguf",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "FreedomAISVR/Qwen-Image-Edit-Rapid-AIO-NSFW-v23-NVFP4-GGUF",
+    "filename": "qwen-v23-diffusion-NVFP4.gguf",
+    "preset": "Qwen Edit Rapid NVFP4",
+    "gb": 11.5,
+    "root": "D:\\figurine-models"
+  },
+  {
+    "id": "Y2xpcDo6RnJlZWRvbUFJU1ZSL1F3ZW4tSW1hZ2UtRWRpdC1SYXBpZC1BSU8tTlNGVy12MjMtTlZGUDQtR0dVRi90ZXh0X2VuY29kZXIvdGV4dF9lbmNvZGVyLU5WRlA0LmdndWY=",
+    "name": "FreedomAISVR/Qwen-Image-Edit-Rapid-AIO-NSFW-v23-NVFP4-GGUF/text_encoder/text_encoder-NVFP4.gguf",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "FreedomAISVR/Qwen-Image-Edit-Rapid-AIO-NSFW-v23-NVFP4-GGUF",
+    "filename": "text_encoder/text_encoder-NVFP4.gguf",
+    "preset": "Qwen Edit Rapid NVFP4",
+    "gb": 3.84,
+    "root": "D:\\figurine-models"
+  },
+  {
+    "id": "dmFlOjpGcmVlZG9tQUlTVlIvUXdlbi1JbWFnZS1FZGl0LVJhcGlkLUFJTy1OU0ZXLXYyMy1OVkZQNC1HR1VGL3ZhZS92YWUuc2FmZXRlbnNvcnM=",
+    "name": "FreedomAISVR/Qwen-Image-Edit-Rapid-AIO-NSFW-v23-NVFP4-GGUF/vae/vae.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "FreedomAISVR/Qwen-Image-Edit-Rapid-AIO-NSFW-v23-NVFP4-GGUF",
+    "filename": "vae/vae.safetensors",
+    "preset": "Qwen Edit Rapid NVFP4",
+    "gb": 0.25,
+    "root": "D:\\figurine-models"
+  },
+  {
+    "id": "Y2hlY2twb2ludDo6YW5kcm8tZmxvY2svTFVTVElGWS1TRFhMLU5TRlctY2hlY2twb2ludC12Mi0wLUlOUEFJTlRJTkcvbHVzdGlmeVNEWExOU0ZXX3YyMC1pbnBhaW50aW5nLnNhZmV0ZW5zb3Jz",
+    "name": "andro-flock/LUSTIFY-SDXL-NSFW-checkpoint-v2-0-INPAINTING/lustifySDXLNSFW_v20-inpainting.safetensors",
+    "type": "checkpoint",
+    "backend": "comfyui",
+    "repoId": "andro-flock/LUSTIFY-SDXL-NSFW-checkpoint-v2-0-INPAINTING",
+    "filename": "lustifySDXLNSFW_v20-inpainting.safetensors",
+    "preset": "LUSTIFY SDXL Inpaint",
+    "gb": 6.94,
+    "root": "D:\\figurine-models"
   }
 ]

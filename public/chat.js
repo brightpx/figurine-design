@@ -84,7 +84,8 @@
   }
 
   function isQwenEdit(presetId) {
-    return presetId === "qwen-image-21-edit" || presetId === "qwen-image-21-edit-25";
+    return presetId === "qwen-image-21-edit" || presetId === "qwen-image-21-edit-25" ||
+      presetId === "qwen-image-21-edit-rapid-nvfp4";
   }
 
   function cfgValue() {

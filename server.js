@@ -224,6 +224,22 @@ function cleanup(files) {
   }
 }
 
+// Full-white inpaint mask (value 1) at source dimensions via Pillow in the
+// ComfyUI venv. White = repaint region; used when no mask upload is provided.
+function ensureWhiteMask(sourcePath, outPath) {
+  const py = process.env.PLAYGROUND_PYTHON || process.env.COMFY_PYTHON ||
+    "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI\\.venv\\Scripts\\python.exe";
+  const script =
+    "import sys; from PIL import Image; " +
+    "src = Image.open(sys.argv[1]); w, h = src.size; " +
+    "Image.new('L', (w, h), 255).save(sys.argv[2])";
+  const result = spawnSync(py, ["-c", script, sourcePath, outPath], { windowsHide: true, encoding: "utf8" });
+  if (result.error || result.status !== 0 || !fs.existsSync(outPath)) {
+    throw new Error(`white mask failed: ${String(result.stderr || result.error || "").trim().slice(0, 300)}`);
+  }
+  return outPath;
+}
+
 function allStaged(req) {
   const out = [];
   for (const arr of Object.values(req.files || {})) out.push(...arr);
@@ -490,15 +506,21 @@ app.post("/api/generate-image", async (req, res) => {
 
 // Image-to-image edit: upload a source photo, run a ComfyUI edit workflow,
 // save the result like a normal generated image.
-app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
+// Optional inpaint mask upload (second image) for presets whose workflow has a
+// mask LoadImage (e.g. lustify-sdxl-inpaint); existing single-image requests
+// are unchanged. Field name "mask"; PC's second image input ("extra") is
+// forwarded to it.
+app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 }, { name: "mask", maxCount: 1 }]), async (req, res) => {
   const id = req.body && req.body.presetId;
   const preset = id ? presetCatalog.get(id) : undefined;
-  const staged = req.file ? [req.file] : [];
+  const fullBody = req.files && req.files.fullBody && req.files.fullBody[0];
+  const maskFile = req.files && req.files.mask && req.files.mask[0];
+  const staged = [fullBody, maskFile].filter(Boolean);
   if (!preset || !preset.workflow || preset.unsupported) {
     recordEvent("generate-edit", `unknown edit preset: ${id || ""}`, { presetId: id });
     cleanup(staged); return res.status(404).json({ error: "edit preset not found" });
   }
-  if (!req.file) return res.status(400).json({ error: "source image required" });
+  if (!fullBody) { cleanup(staged); return res.status(400).json({ error: "source image required" }); }
   const missing = missingModels(preset).missing;
   if (missing.length) {
     recordEvent("generate-edit", `missing models: ${missing.map((m) => m.name).join(", ")}`, { presetId: id });
@@ -513,7 +535,7 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
   fs.mkdirSync(inputDir, { recursive: true });
   let sourcePath;
   try {
-    sourcePath = normalizeImage(req.file);
+    sourcePath = normalizeImage(fullBody);
   } catch (err) {
     cleanup(staged);
     return res.status(400).json({ error: err.message });
@@ -531,12 +553,31 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
     cleanup(staged);
     return res.status(500).json({ error: "cannot stage source image" });
   }
+  // Inpaint mask: staged separately; never overwrites the source. With no
+  // mask upload on a mask-consuming preset, default to a full-white mask at
+  // source dims = full repaint (chat sends only the source image).
+  let maskName = null;
+  const hasMaskNode = Object.values(preset.workflow).some((n) =>
+    n.class_type === "LoadImage" && /mask/i.test(String((n._meta && n._meta.title) || "")));
+  if (maskFile) {
+    let maskSrc;
+    try { maskSrc = normalizeImage(maskFile); }
+    catch (err) { cleanup(staged); return res.status(400).json({ error: err.message }); }
+    const mext = path.extname(maskSrc || ".png").toLowerCase() || ".png";
+    maskName = safeName("edit", "mask" + mext);
+    try { fs.copyFileSync(maskSrc, path.join(inputDir, maskName)); }
+    catch { cleanup(staged); return res.status(500).json({ error: "cannot stage mask image" }); }
+  } else if (hasMaskNode) {
+    maskName = safeName("edit", "mask.png");
+    try { ensureWhiteMask(sourcePath, path.join(inputDir, maskName)); }
+    catch { cleanup(staged); return res.status(500).json({ error: "cannot generate default mask" }); }
+  }
   cleanup(staged);
   let job;
   try {
     job = jobs.createJob({
       fullBodyPath: "edited-image", heightCm: 10, engine: "mock", kind: "edit",
-      preset: preset.id, params: { ...params, inputImage: inputName },
+      preset: preset.id, params: { ...params, inputImage: inputName, ...(maskName ? { maskImage: maskName } : {}) },
     });
   } catch (err) {
     return res.status(400).json({ error: err.message });
@@ -736,6 +777,10 @@ function editParams(presetId, params = {}) {
   };
   if (presetId === "qwen-image-21-edit") return { ...params, prompt: withRef(params.prompt), steps: 4, cfg: pickCfg(1) };
   if (presetId === "qwen-image-21-edit-25") return { ...params, prompt: withRef(params.prompt), steps: 25, cfg: pickCfg(1) };
+  // Qwen-Image-Edit-Rapid-AIO v23 NVFP4: author guidance CFG 1, 4-step Rapid;
+  // cfg 1 or 2.5 selectable, default 1; EditPlus takes images as separate
+  // inputs so NO <image1> prompt suffix is added. No vividness wiring.
+  if (presetId === "qwen-image-21-edit-rapid-nvfp4") return { ...params, steps: 4, cfg: pickCfg(1) };
   // krea2-noct-edit and other img2img presets: clamp denoise; drop it when non-finite.
   const out = { ...params };
   const denoise = clampDenoise(params.denoise);

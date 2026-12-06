@@ -116,6 +116,18 @@ const SUPPORTED = [
     loaders: ["UpscaleModelLoader"],
     checks: [],
   },
+  {
+    id: "lustify-sdxl-inpaint",
+    modelClass: "LUSTIFY v2.0 SDXL inpainting checkpoint (single-file)",
+    requiredNodes: ["CheckpointLoaderSimple", "LoadImage", "ImageScale", "ImageToMask",
+      "VAEEncodeForInpaint", "CLIPTextEncode", "KSampler", "VAEDecode", "SaveImage", "SafetyChecker"],
+    loaders: ["CheckpointLoaderSimple"],
+    checks: [
+      { name: "steps", setting: { name: "steps" }, node: "KSampler", field: "steps", value: 25 },
+      { name: "cfg", node: "KSampler", field: "cfg", value: 7, workflowOnly: true },
+      { name: "denoise", node: "KSampler", field: "denoise", value: 1, workflowOnly: true },
+    ],
+  },
 ];
 
 // Broken presets: cannot run as-is in the installed ComfyUI → honest unsupported.
@@ -124,6 +136,7 @@ const UNSUPPORTED = [
   { id: "outpaint", why: "workflow is empty {}" },
   { id: "colorize", why: "DDColor_Colorize node is not installed in ComfyUI" },
   { id: "copyface", why: "ReActorFaceSwap node is not installed in ComfyUI" },
+  { id: "qwen-image-21-edit-rapid-nvfp4", why: "NVFP4 GGUF text encoder arch 'qwen2' rejected by installed ComfyUI-GGUF (Unexpected text model architecture type in GGUF file); no NVFP4 dequantizer for XPU in this build" },
 ];
 
 const EDIT_IDS = [...SUPPORTED.map((s) => s.id), ...UNSUPPORTED.map((u) => u.id)];
@@ -145,10 +158,11 @@ function findSetting(preset, { name, label, value }) {
 }
 
 function main() {
-  // Scope sanity: exactly the 12 in-scope edit-images presets, nothing 3D.
+  // Scope sanity: exactly the 14 in-scope edit-images presets, nothing 3D.
   assert.deepEqual([...EDIT_IDS].sort(), [
     "colorize", "copyface", "flux-kontext", "flux2-klein-4b-edit", "flux2-klein-edit",
-    "inpaint", "krea2-noct-edit", "outpaint", "qwen-image-21-edit", "qwen-image-21-edit-25",
+    "inpaint", "krea2-noct-edit", "lustify-sdxl-inpaint", "outpaint", "qwen-image-21-edit",
+    "qwen-image-21-edit-25", "qwen-image-21-edit-rapid-nvfp4",
     "sketchtophoto-hd", "upscale",
   ], "in-scope table must cover every edit-images preset in the task");
 
@@ -251,8 +265,14 @@ function main() {
     if (hasLoadImage) {
       const loads = ofType(built, "LoadImage");
       assert.ok(loads.length > 0, `${spec.id}: LoadImage kept`);
-      assert.ok(loads.every((n) => n.inputs.image === "zz-source.png"),
-        `${spec.id}: LoadImage must receive uploaded source`);
+      // Mask-titled LoadImage (inpaint) receives the separate mask upload, never
+      // the source; with no maskImage opt it stays untouched (lustify test pins
+      // the with-mask path).
+      const isMaskLoad = (n) => /mask/i.test(String((n._meta && n._meta.title) || ""));
+      assert.ok(loads.filter((n) => !isMaskLoad(n)).every((n) => n.inputs.image === "zz-source.png"),
+        `${spec.id}: source LoadImage must receive uploaded source`);
+      assert.ok(loads.filter(isMaskLoad).every((n) => n.inputs.image !== "zz-source.png"),
+        `${spec.id}: mask LoadImage must never receive the source image`);
     }
     // Non-negative CLIPTextEncode stays injected; negative is never overwritten with prompt.
     const negatives = ofType(built, "CLIPTextEncode").filter((n) =>
@@ -335,7 +355,7 @@ async function serverGuardTest() {
   await new Promise((r) => listener.once("listening", r));
   const base = `http://127.0.0.1:${listener.address().port}`;
   try {
-    for (const id of ["inpaint", "outpaint", "colorize", "copyface"]) {
+    for (const id of ["inpaint", "outpaint", "colorize", "copyface", "qwen-image-21-edit-rapid-nvfp4"]) {
       // edit-images go through /api/generate-edit...
       const form = new FormData();
       form.append("presetId", id);

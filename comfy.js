@@ -117,9 +117,17 @@ function buildWorkflow(preset, opts) {
   const wf = JSON.parse(JSON.stringify(preset.workflow || {}));
   const prompt = String(opts.prompt || "");
   let changed = 0;
+  // A LoadImage whose title marks it as an inpaint mask receives the separate
+  // mask upload, never the source image; everything else gets opts.inputImage.
+  const isMaskLoadImage = (node) =>
+    /mask/i.test(String((node._meta && node._meta.title) || ""));
   for (const node of Object.values(wf)) {
-    if (node.class_type === "LoadImage" && node.inputs && opts.inputImage) {
-      node.inputs.image = String(opts.inputImage);
+    if (node.class_type === "LoadImage" && node.inputs) {
+      if (isMaskLoadImage(node)) {
+        if (opts.maskImage) node.inputs.image = String(opts.maskImage);
+      } else if (opts.inputImage) {
+        node.inputs.image = String(opts.inputImage);
+      }
     }
     // Negative conditioning stays exactly as authored in the workflow — it is
     // no longer a user-editable setting. Detect it by node title, not by text:
@@ -137,6 +145,14 @@ function buildWorkflow(preset, opts) {
       if (typeof node.inputs.prompt === "string") {
         node.inputs.prompt = prompt + vividnessSuffix(opts.vividness);
       }
+      changed++;
+    }
+    // Qwen-Image-Edit-2511 (Rapid AIO v23) uses TextEncodeQwenImageEditPlus;
+    // its prompt is plain text (images are separate inputs) — no <image1>
+    // suffix, no vividness. Same injection as CLIPTextEncode/TextEncodeQwenImage21.
+    if (node.class_type === "TextEncodeQwenImageEditPlus" && node.inputs &&
+        typeof node.inputs.prompt === "string") {
+      node.inputs.prompt = prompt;
       changed++;
     }
     // Keep the workflow's own UNETLoader dtype ("default"). This ComfyUI
@@ -189,6 +205,14 @@ function buildWorkflow(preset, opts) {
           const title = String((node._meta && node._meta.title) || "").toLowerCase();
           if (title === "width") node.inputs.a = resW;
           else if (title === "height") node.inputs.a = resH;
+        }
+        // Legacy inpaint scale-to-resolution uses PrimitiveInt width/height
+        // (linked into ImageScale); literal values may be overridden, links
+        // are left alone. Resolution applies W/H separately, never squares.
+        if (node.class_type === "PrimitiveInt" && typeof node.inputs.value === "number") {
+          const title = String((node._meta && node._meta.title) || "").toLowerCase();
+          if (title === "width") node.inputs.value = resW;
+          else if (title === "height") node.inputs.value = resH;
         }
         if (!["EmptyLatentImage", "EmptyFlux2LatentImage", "EmptySD3LatentImage",
           "EmptyHiDreamO1LatentImage", "EmptyLTXVLatentVideo", "LTXVImgToVideo",
