@@ -46,7 +46,7 @@ The mobile chat (`/chat`) today keeps exactly one conversation in `localStorage[
 - Sidebar layout: ≥768px a static left column (260px); <768px an off-canvas drawer toggled by a ☰ button in the header, with backdrop tap-to-close. The model picker stays in the always-visible header (previous change), outside the collapsible settings panel.
 - Deleting the active session switches to the most recently updated remaining session, or creates a fresh empty one when none remain.
 - Global JSON body limit raised to 10mb (local app; thumbnails accumulate).
-- `localStorage["figurineChat"]` is migrated once (when the server has zero sessions) and then removed; the key is no longer written.
+- `localStorage["figurineChat"]` is migrated once (when the current profile's session list is empty) and then removed; the key is no longer written.
 
 ## Amendment (2026-12-06): self-selected profiles
 
