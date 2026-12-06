@@ -58,9 +58,10 @@ earlier). Instead, sessions gain a client-chosen **profile name** namespace:
   the user picks/changes it from the sidebar.
 - Every session record carries `owner` (the creator's profile name, max 40
   chars, set at creation and immutable afterwards).
-- `GET /api/chats?owner=<name>` returns that profile's sessions **plus**
-  unassigned legacy sessions (`owner: ""`), so migrated history never
-  disappears. Without the parameter it returns everything (back-compatible).
+- `GET /api/chats?owner=<name>` returns **only** that profile's sessions
+  (strict equality; the migrated legacy history is stamped with the current
+  profile at migration time, so it stays visible to its owner). Without the
+  parameter it returns everything (back-compatible for non-chat callers).
 - This is separation by convenience, **not security**: anyone can type any
   profile name. It exists so several people sharing one machine/link do not
   trip over each other's session lists.
