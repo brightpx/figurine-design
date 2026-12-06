@@ -779,5 +779,16 @@
     "preset": "Krea2 Noct Uncensored",
     "gb": 12.57,
     "root": "D:\\figurine-models"
+  },
+  {
+    "id": "Y2xpcDo6Q29tZnktT3JnL0tyZWEtMi90ZXh0X2VuY29kZXJzL3F3ZW4zdmxfNGJfZnA4X3NjYWxlZC5zYWZldGVuc29ycw==",
+    "name": "Comfy-Org/Krea-2/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Krea-2",
+    "filename": "text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+    "preset": "Krea2 Noct Uncensored",
+    "gb": 4.88,
+    "root": "D:\\figurine-models"
   }
 ]

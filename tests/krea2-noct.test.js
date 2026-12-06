@@ -37,6 +37,26 @@ async function main() {
   const sampler = Object.values(preset.workflow).find((n) => n.class_type === "KSampler");
   assert.equal(sampler.inputs.steps, 8);
   assert.equal(sampler.inputs.cfg, 1);
+  assert.equal(sampler.inputs.sampler_name, "euler");
+  assert.equal(sampler.inputs.scheduler, "simple");
+
+  // Authorrecommended stack: fp8_scaled encoder (not the Turbo int8_convrot)
+  // and a 1024x1536 portrait default.
+  const encoderName = "Comfy-Org/Krea-2/text_encoders/qwen3vl_4b_fp8_scaled.safetensors";
+  const encoder = modelCatalog.all().find((m) => m.name === encoderName);
+  assert.ok(encoder, "catalog must contain the fp8_scaled text encoder");
+  assert.equal(encoder.type, "clip");
+  assert.ok(modelCatalog.installedPath(encoder).startsWith("D:\\figurine-models"),
+    "fp8 encoder must also live on drive D");
+  assert.ok(preset.requiredModels.some((m) => m.model === encoderName),
+    "preset must require the fp8_scaled encoder");
+  const clip = Object.values(preset.workflow).find((n) => n.class_type === "CLIPLoader");
+  assert.match(clip.inputs.clip_name, /qwen3vl_4b_fp8_scaled/);
+  const latent = Object.values(preset.workflow).find((n) => n.class_type === "EmptyLatentImage");
+  assert.equal(latent.inputs.width, 1024);
+  assert.equal(latent.inputs.height, 1536);
+  const resSetting = preset.settings.find((s) => s.settingName === "resolution");
+  assert.equal(resSetting.defaultValue, "1024x1536");
 
   const server = require("../server");
   const listener = server.app.listen(0);

@@ -8682,7 +8682,7 @@
     "category": "create-images",
     "mediaType": "image",
     "description": "Krea Noct V4 photoreal Krea 2 merge (uncensored fine-tune) — 8 steps on Intel Arc XPU, reuses the Krea 2 encoder/VAE.",
-    "extendedDescription": "Noctaluna Krea2-Noct-Uncensored V4 int8 — a photoreal merge on Krea 2 Turbo that follows explicit plain-caption prompts in 8 steps. Same encoder/VAE as Krea 2 Turbo; only the diffusion model differs.",
+    "extendedDescription": "Noctaluna Krea2-Noct-Uncensored V4 int8 — a photoreal merge on Krea 2 Turbo. Author settings: 8 steps, cfg 1, euler/simple, 1024x1536, no negative prompt. Write prompts as full-sentence photo captions (shot type, person, pose, setting, light) rather than tag lists.",
     "settings": [
       {
         "type": "string",
@@ -8713,7 +8713,7 @@
         "label": "Resolution",
         "displayed": false,
         "modifiable": true,
-        "defaultValue": "1024x1024",
+        "defaultValue": "1024x1536",
         "settingName": "resolution"
       },
       {
@@ -8753,7 +8753,7 @@
       },
       {
         "type": "clip",
-        "model": "Comfy-Org/Krea-2/text_encoders/qwen3vl_4b_int8_convrot.safetensors"
+        "model": "Comfy-Org/Krea-2/text_encoders/qwen3vl_4b_fp8_scaled.safetensors"
       },
       {
         "type": "vae",
@@ -8771,7 +8771,7 @@
       "2": {
         "class_type": "CLIPLoader",
         "inputs": {
-          "clip_name": "Comfy-Org---Krea-2\\text_encoders\\qwen3vl_4b_int8_convrot.safetensors",
+          "clip_name": "Comfy-Org---Krea-2\\text_encoders\\qwen3vl_4b_fp8_scaled.safetensors",
           "type": "krea2",
           "device": "default"
         }
@@ -8805,7 +8805,7 @@
         "class_type": "EmptyLatentImage",
         "inputs": {
           "width": 1024,
-          "height": 1024,
+          "height": 1536,
           "batch_size": 1
         }
       },
