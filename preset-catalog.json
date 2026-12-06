@@ -635,8 +635,8 @@
         }
       }
     },
-    "unsupported": false,
-    "unsupportedReason": null
+    "unsupported": true,
+    "unsupportedReason": "workflow ยังไม่พร้อมใช้งานในแอปนี้ — ไม่พบ node DDColor_Colorize ใน ComfyUI ที่ติดตั้งนี้ (colorize pipeline ขาดไป)"
   },
   {
     "id": "copyface",
@@ -751,8 +751,8 @@
         }
       }
     },
-    "unsupported": false,
-    "unsupportedReason": null
+    "unsupported": true,
+    "unsupportedReason": "workflow ยังไม่พร้อมใช้งานในแอปนี้ — ไม่พบ node ReActorFaceSwap ใน ComfyUI ที่ติดตั้งนี้ (face-swap pipeline ขาดไป)"
   },
   {
     "id": "ernie-image",
@@ -5321,8 +5321,8 @@
         }
       }
     },
-    "unsupported": false,
-    "unsupportedReason": null
+    "unsupported": true,
+    "unsupportedReason": "workflow ยังไม่พร้อมใช้งานในแอปนี้ — inpaint graph ไม่ครบ: ไม่มี checkpoint/clip/vae loader และ node ที่อ้างถึง (4/9/12) หายไป จึงรันไม่ได้"
   },
   {
     "id": "manual",
@@ -6347,8 +6347,8 @@
       }
     ],
     "workflow": {},
-    "unsupported": false,
-    "unsupportedReason": null
+    "unsupported": true,
+    "unsupportedReason": "workflow ยังไม่พร้อมใช้งานในแอปนี้ — outpaint workflow ว่างเปล่า (ไม่มี node ใดในกราฟ) จึงรันไม่ได้"
   },
   {
     "id": "phison",

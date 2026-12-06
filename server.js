@@ -410,7 +410,7 @@ app.post("/api/translate", async (req, res) => {
 app.post("/api/generate-image", async (req, res) => {
   const id = req.body && req.body.presetId;
   const preset = id ? presetCatalog.get(id) : undefined;
-  if (!preset || !preset.workflow) {
+  if (!preset || !preset.workflow || preset.unsupported) {
     recordEvent("generate-image", `unknown preset: ${id || ""}`, { presetId: id });
     return res.status(404).json({ error: "preset has no image workflow" });
   }
@@ -439,7 +439,7 @@ app.post("/api/generate-edit", upload.single("fullBody"), async (req, res) => {
   const id = req.body && req.body.presetId;
   const preset = id ? presetCatalog.get(id) : undefined;
   const staged = req.file ? [req.file] : [];
-  if (!preset || !preset.workflow) {
+  if (!preset || !preset.workflow || preset.unsupported) {
     recordEvent("generate-edit", `unknown edit preset: ${id || ""}`, { presetId: id });
     cleanup(staged); return res.status(404).json({ error: "edit preset not found" });
   }
