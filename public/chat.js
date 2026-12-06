@@ -485,9 +485,17 @@
 
   async function refreshJobProgress(messageId, job) {
     const message = getMessage(messageId);
-    if (!message || message.type === "model3d" || !job) return;
+    if (!message || !job) return;
     if (job.status !== "running" && job.status !== "queued") return;
     let detail = `รอมาแล้ว ${elapsedText(message)} วิ`;
+    // 3D workers expose no step counter; elapsed time is the honest progress.
+    if (message.type === "model3d") {
+      updateMessage(messageId, {
+        progressPct: null,
+        progressText: `กำลังสร้างโมเดล... ${detail}`,
+      });
+      return;
+    }
     let pct = null;
     try {
       const progress = await requestJson("/api/comfy/progress");

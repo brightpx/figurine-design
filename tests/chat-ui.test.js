@@ -87,6 +87,7 @@ for (const px of [512, 768, 1024, 1536]) {
     "chat must accept HEIC uploads and skip browser-side decoding of them");
   assert.ok(html.includes('id="chatCfg"') && js.includes("cfgValue"),
     "chat must expose the CFG choice for Qwen Edit");
+  assert.ok(js.includes("กำลังสร้างโมเดล"), "3D chat jobs must show truthful elapsed progress");
 }
 assert.ok(html.includes("15MB"), "15MB upload limit must be shown");
 

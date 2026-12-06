@@ -82,6 +82,18 @@ const finished = C.reconcileJobs(
 assert.equal(finished[0].status, "done");
 assert.equal(finished[0].queue, undefined, "done job must clear the queue label");
 assert.equal(C.queueLabel(finished[0]), "");
+// Elapsed-time truth: reconcile must carry the server's startedAt so chat
+// timers measure the real run, not send time or a pre-restart start.
+const timed = C.reconcileJobs(
+  [{ id: "a", jobId: "j1", status: "running", createdAt: 1000 }],
+  { j1: { id: "j1", status: "running", startedAt: "2026-12-06T01:39:04.000Z" } },
+);
+assert.equal(timed[0].startedAt, "2026-12-06T01:39:04.000Z", "reconcileJobs must copy startedAt");
+const requeuedCtx = C.reconcileJobs(
+  [{ id: "a", jobId: "j1", status: "running", startedAt: "2026-12-06T01:00:00.000Z" }],
+  { j1: { id: "j1", status: "queued", startedAt: null } },
+);
+assert.equal(requeuedCtx[0].startedAt, undefined, "queued job must clear stale startedAt");
 // Model strengths: every chat-selectable preset must expose a Thai standout line.
 const catalog = require("../preset-catalog.json");
 const selectable = catalog.filter((p) => !p.unsupported &&

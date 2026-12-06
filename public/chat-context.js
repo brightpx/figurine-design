@@ -90,6 +90,8 @@
       if (!message || !message.jobId) return copy;
       const job = jobs[message.jobId];
       if (job && JOB_STATUSES.has(job.status)) copy.status = job.status;
+      if (job && typeof job.startedAt === "string") copy.startedAt = job.startedAt;
+      else if (job && job.startedAt == null) delete copy.startedAt;
       if (job && job.queue && typeof job.queue === "object") copy.queue = job.queue;
       if (copy.status === "done" || copy.status === "failed") delete copy.queue;
       return copy;

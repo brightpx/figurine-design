@@ -186,6 +186,9 @@ function setStatus(id, status, note) {
   job.status = status;
   const now = new Date().toISOString();
   job.updatedAt = now;
+  // Queued means not started (yet): drop any stale start time so elapsed
+  // displays and timeouts measure the upcoming run, not a previous attempt.
+  if (status === "queued") job.startedAt = null;
   if (status === "running" && !job.startedAt) {
     job.startedAt = now;
   }

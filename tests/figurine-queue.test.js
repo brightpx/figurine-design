@@ -96,6 +96,11 @@ async function main() {
   assert.equal(reloaded.recoverRunningJobs(), runningBefore);
   assert.equal(reloaded.getJob(orphan.id).status, "queued");
   assert.ok(reloaded.getJob(orphan.id).log.join("\n").includes("recovered after restart"));
+  assert.equal(reloaded.getJob(orphan.id).startedAt, null, "recovery must clear stale startedAt");
+  const restartAt = Date.now();
+  reloaded.setStatus(orphan.id, "running", "restarted for real");
+  assert.ok(Date.parse(reloaded.getJob(orphan.id).startedAt) >= restartAt - 1000,
+    "re-run must stamp a fresh startedAt");
 
   console.log("figurine-queue tests PASS");
 }
