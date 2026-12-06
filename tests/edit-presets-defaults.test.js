@@ -128,7 +128,7 @@ const UNSUPPORTED = [
 
 const EDIT_IDS = [...SUPPORTED.map((s) => s.id), ...UNSUPPORTED.map((u) => u.id)];
 
-// faceswaphd is create-images; audit-only, must stay untouched.
+// faceswaphd is create-images; marked unsupported per audit evidence.
 const FACESWAPHD = byId("faceswaphd");
 
 function findSetting(preset, { name, label, value }) {
@@ -182,6 +182,7 @@ function main() {
       assert.equal(lora.inputs.strength_clip, 1, "LoRA strength_clip 1");
       assert.equal(ofType(wf, "FluxGuidance")[0].inputs.guidance, spec.guidance, "FluxGuidance 2.5");
       assert.equal(ofType(wf, "BasicScheduler")[0].inputs.scheduler, "beta", "BasicScheduler beta");
+      assert.equal(ofType(wf, "KSamplerSelect")[0].inputs.sampler_name, "euler", "KSamplerSelect euler");
       assert.ok(hasType(wf, "ReferenceLatent"), "Kontext reference latent");
       const unet = ofType(wf, "UNETLoader")[0];
       assert.match(unet.inputs.unet_name, /flux1-dev-kontext_fp8_scaled/, "flux1-dev-kontext fp8");
@@ -202,10 +203,14 @@ function main() {
       const latent = ofType(wf, "EmptyLatentImage")[0].inputs;
       assert.equal(latent.width, 896);
       assert.equal(latent.height, 896);
-      // Canny/ControlNet metadata (not runtime-wired); verify against workflow.
+      // Canny thresholds: setting defaults match workflow literals (not runtime-wired).
       const canny = ofType(wf, "Canny")[0].inputs;
       assert.equal(canny.low_threshold, 0.14);
       assert.equal(canny.high_threshold, 0.4);
+      const low = (p.settings || []).find((s) => s.label === "Canny - Low Threshold");
+      const high = (p.settings || []).find((s) => s.label === "Canny - High Threshold");
+      assert.equal(low.defaultValue, canny.low_threshold, "Canny low_threshold setting == workflow");
+      assert.equal(high.defaultValue, canny.high_threshold, "Canny high_threshold setting == workflow");
       const cn = ofType(wf, "ControlNetApplyAdvanced")[0];
       const strength = (p.settings || []).find((s) => s.label === "ControlNet - Strength");
       assert.equal(strength.defaultValue, cn.inputs.strength, "ControlNet strength setting == workflow");
@@ -225,8 +230,15 @@ function main() {
       }
     }
 
-    // buildWorkflow: prompt injection + LoadImage wiring + no linked-dim clobber.
+    // PC staging: a supported preset whose graph consumes a source image must
+    // opt into /api/generate-edit, else PC drops the picked file silently.
     const hasLoadImage = hasType(wf, "LoadImage");
+    if (hasLoadImage) {
+      assert.equal(p.uploadImage, true,
+        `${spec.id}: workflow has LoadImage → uploadImage must be true (PC stages source via /api/generate-edit)`);
+    }
+
+    // buildWorkflow: prompt injection + LoadImage wiring + no linked-dim clobber.
     const built = comfy.buildWorkflow(p, {
       prompt: "ZZ_TEST_PROMPT", inputImage: "zz-source.png", seed: 1234,
     });
@@ -247,6 +259,27 @@ function main() {
       (n._meta && n._meta.fixedNegative) || /negative/i.test(String((n._meta && n._meta.title) || "")));
     for (const n of negatives) assert.ok(!String(n.inputs.text || "").includes("ZZ_TEST_PROMPT"),
       `${spec.id}: negative conditioning untouched`);
+
+    // upscale: RealESRGAN x4 + linked PrimitiveFloat factor (default 2 via PC setting).
+    if (spec.id === "upscale") {
+      const loader = ofType(wf, "UpscaleModelLoader")[0].inputs;
+      assert.match(String(loader.model_name), /RealESRGAN_x4plus/, "RealESRGAN x4 model");
+      assert.ok(hasType(wf, "ImageUpscaleWithModel"), "ImageUpscaleWithModel");
+      assert.ok(hasType(wf, "ImageScaleBy"), "ImageScaleBy");
+      const scaleBy = ofType(wf, "ImageScaleBy")[0].inputs;
+      assert.ok(Array.isArray(scaleBy.scale_by), "ImageScaleBy factor is linked");
+      // scale_by ← CM_FloatBinaryOperation(op=Div, b=4) ← PrimitiveFloat(=2) → total ×(factor/4)
+      const div = ofType(wf, "CM_FloatBinaryOperation").find((n) => n.inputs.op === "Div");
+      const divId = Object.keys(wf).find((k) => wf[k] === div);
+      assert.equal(scaleBy.scale_by[0], divId, "scale_by links the Div node");
+      assert.equal(div.inputs.b, 4, "Div b=4 (RealESRGAN already x4)");
+      const factorNode = ofType(wf, "PrimitiveFloat")[0];
+      assert.ok(Array.isArray(div.inputs.a) && div.inputs.a[0] === Object.keys(wf).find((k) => wf[k] === factorNode),
+        "Div input links PrimitiveFloat");
+      assert.equal(factorNode.inputs.value, 2, "PrimitiveFloat factor default 2");
+      const factorSetting = (p.settings || []).find((s) => s.label === "Upscale Factor");
+      assert.equal(factorSetting.defaultValue, 2, "Upscale Factor setting default 2");
+    }
 
     // Resolution override must never overwrite linked latent dims ([node, slot]).
     const linkedBefore = JSON.stringify(
@@ -282,9 +315,12 @@ function main() {
   for (const u of UNSUPPORTED) assert.ok(!pickable.includes(u.id), `chat picker excludes ${u.id}`);
   for (const s of SUPPORTED) assert.ok(pickable.includes(s.id), `chat picker offers ${s.id}`);
 
-  // ---- faceswaphd audit-only: untouched, still supported create-images ---
+  // ---- faceswaphd (create-images): marked unsupported per audit evidence ---
   assert.equal(FACESWAPHD.category, "create-images");
-  assert.notEqual(FACESWAPHD.unsupported, true);
+  assert.equal(FACESWAPHD.unsupported, true, "faceswaphd unsupported: ReActorFaceSwap missing + dangling link");
+  assert.equal(typeof FACESWAPHD.unsupportedReason, "string");
+  assert.ok(FACESWAPHD.unsupportedReason.trim().length > 0, "faceswaphd unsupportedReason non-empty");
+  assert.ok(!pickable.includes("faceswaphd"), "chat picker excludes faceswaphd");
 
   console.log("figurine-edit-presets-defaults tests PASS");
 }

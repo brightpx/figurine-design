@@ -2,7 +2,7 @@
 
 Scope: every `category === "edit-images"` preset with image output in `preset-catalog.json`.
 3D presets excluded (`3d-image-to-model`, `hunyuan3d-21`, `pixel3d-trellis`).
-`faceswaphd` is `create-images` — audit-only, no changes.
+`faceswaphd` is `create-images`, not edit-images; audit-listed, and (fix round) **marked `unsupported:true`** with Thai `unsupportedReason` because its graph cannot run in this ComfyUI.
 
 Evidence bar (no generation smokes):
 - **`comfy.buildWorkflow()`** output inspection (prompt injection, `LoadImage` wiring, `SafetyChecker` bypass, resolution handling, linked-dim safety).
@@ -60,12 +60,12 @@ Notation: **setting** = catalog `settings` default (label / `settingName`); **wo
 
 | preset | model class | steps/cfg/sampler/scheduler/denoise/resolution | verdict | evidence |
 |---|---|---|---|---|
-| **faceswaphd** *(category `create-images`, not edit-images)* | SDXL Juggernaut + ReActor + `SafetyChecker`, `LoadImage`, `SaveImage` | `inferenceSteps`=4 (Fast; `Quality`→9 +1024² unapplied); no sampler in ReActor branch; `resolution` 896x896 | **no change (audit only)** | `ReActorFaceSwap` **not in ComfyUI `object_info`**; **dangling link `25.input_image→8`** (node 8 absent); `SafetyChecker`+`CM_FloatBinaryOperation`; not in Part-B scope; NOT modified. (Already `unsupported:false`; would fail at ComfyUI.) |
+| **faceswaphd** *(category `create-images`, not edit-images; not in Part-B sampler scope)* | SDXL Juggernaut + ReActor + `SafetyChecker`, `LoadImage`, `SaveImage` | `inferenceSteps`=4 (Fast; `Quality`→9 +1024² unapplied); no sampler in ReActor branch; `resolution` 896x896 | **changed `unsupported:false→true` + Thai `unsupportedReason`** (no sampler/default changes) | `ReActorFaceSwap` **not in ComfyUI `object_info`**; **dangling link `25.input_image→8`** (node 8 absent); `SafetyChecker`+`CM_FloatBinaryOperation`; excluded from chat picker + PC tab via existing unsupported handling; no server change. |
 
 ## Server / UI minimal changes (Part B commit `fix: audit and align image-edit preset defaults`)
 
 - `server.js` `/api/generate-image` + `/api/generate-edit`: reject `preset.unsupported` (404), in addition to existing `!preset.workflow`. `runImageJob` unchanged.
-- `preset-catalog.json`: surgical edits only (no reformat). `inpaint`, `outpaint`, `colorize`, `copyface` → `unsupported:true` + Thai `unsupportedReason`. `sketchtophoto-hd` `Canny - Low/High Threshold` defaults aligned to workflow. No other catalog changes.
+- `preset-catalog.json`: surgical edits only (no reformat). `inpaint`, `outpaint`, `colorize`, `copyface` → `unsupported:true` + Thai `unsupportedReason`; `faceswaphd` (create-images) → `unsupported:true` + Thai `unsupportedReason`. `sketchtophoto-hd` `Canny - Low/High Threshold` defaults aligned to workflow (0.2→0.14, 0.6→0.4). `uploadImage:true` added to `flux-kontext`, `flux2-klein-edit`, `sketchtophoto-hd`, `upscale` (PC staging). No other catalog changes.
 - Chat `groupPresets` already excludes `unsupported`; PC `loadAll` already skips `unsupported` tabs + appends reason note; no UI fix needed. `mediaType ""` on newly-unsupported presets is harmless once excluded. Pre-existing `unsupported` example `Acer VisionArt` pattern reused.
 - `package.json`: `tests/edit-presets-defaults.test.js` wired into `npm test`.
 
@@ -79,13 +79,13 @@ Effective runtime keys that reach `comfy.buildWorkflow` are `prompt`, `resolutio
 
 ## Concerns / notes
 
-- `sketchtophoto-hd` `Canny - Low Threshold` (setting 0.2 vs workflow 0.14) / `Canny - High Threshold` (0.6 vs 0.4) mismatch noted; not runtime-wired and not a steps/cfg/denoise/resolution setting; **not changed**.
+- `sketchtophoto-hd` `Canny - Low Threshold` (was setting 0.2 vs workflow 0.14) / `Canny - High Threshold` (was 0.6 vs 0.4): **changed setting defaults 0.2→0.14, 0.6→0.4** to align display with effective output; `nodeTitle`-targeted Canny sliders are not runtime-wired (no runtime change); `Canny.low_threshold=0.14`,`Canny.high_threshold=0.4` in graph; pinned by test.
 - `settingName`/`nodeTitle`/`nodeInput` inert (metadata only); several `nodeTitle`-targeted settings (Safety Check, Canny, ControlNet, `use_original_resolution`, `use_second_image`, `upscale_factor`, krea2 `Denoise` uses nodeTitle + `denoise`-key match) have **no runtime wiring** in this app. krea2 `Denoise` works only because PC key `denoise` + server passthrough + `buildWorkflow`, not `nodeTitle`.
 - `Safety Check` no-op (SafetyChecker always bypassed); defaults vs workflow `b` noted; PC renders 0. Not changed.
-- `uploadImage` flag inconsistency: edit-images `flux-kontext`, `flux2-klein-edit`, `sketchtophoto-hd`, `upscale`, `colorize`(unsupported now), `inpaint`/`outpaint`(unsupported) lack `uploadImage:true`; on PC `runImageGeneration` uses `/api/generate-image` (no source staging) for them; **chat always uses `/api/generate-edit`**. Not in Part-B scope; flagged. (`krea2-noct-edit`, `qwen-image-21-edit*`, `flux2-klein-4b-edit`, `copyface` have it.)
+- `uploadImage` **fixed**: added `uploadImage:true` to `flux-kontext`, `flux2-klein-edit`, `sketchtophoto-hd`, `upscale`; PC `runImageGeneration` now stages the picked source via `/api/generate-edit`; pinned `every supported preset with a LoadImage node has uploadImage===true`. (`faceswaphd`… now unsupported, excluded.)
 - `variantSelect`/`preset.variants` rendered but not applied.
 - `settingName:"inferenceSteps"` inert; effective `steps`.
-- **Pre-existing `faceswaphd` breakage** (ReActorFaceSwap missing + dangling `25.input_image→8`); no change (not in scope).
+- `faceswaphd` breakage (ReActorFaceSwap missing + dangling `25.input_image→8`): now **`unsupported:true`** with Thai reason; chat picker + PC tab exclude it; server `/api/generate-*` 404; no sampler changes.
 - **Pre-existing test `tests/chat-context.test.js` standalone failure** (`realvisxl-v5`, `presetStrength` `actual:''`); not in `npm test`; not chased.
 - **Pre-existing environmental `tests/glb-import.test.js` failure** in `npm test` on this machine: Python trimesh `_ArrayMemoryError: Unable to allocate 120 MiB` (RAM pressure; fails identically on clean HEAD; `&&` chain stops). Not caused by these changes; not chased. All other `npm test` tests pass.
 - `worker/build_preset_catalog.js` regenerates `preset-catalog.json` from `vendor/...`; it would overwrite these manual edits; regeneration not run. 

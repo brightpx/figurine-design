@@ -1285,8 +1285,8 @@
         }
       }
     },
-    "unsupported": false,
-    "unsupportedReason": null
+    "unsupported": true,
+    "unsupportedReason": "workflow ยังไม่พร้อมใช้งานในแอปนี้ — ไม่พบ node ReActorFaceSwap ใน ComfyUI ที่ติดตั้งนี้ (face-swap pipeline ขาดไป) และ link ภาพเข้าหา node ที่หายไป"
   },
   {
     "id": "ltx-2.3-i2v",
@@ -2311,7 +2311,7 @@
         "label": "Canny - Low Threshold",
         "displayed": true,
         "modifiable": true,
-        "defaultValue": 0.2,
+        "defaultValue": 0.14,
         "min": 0,
         "max": 1,
         "step": 0.05,
@@ -2323,7 +2323,7 @@
         "label": "Canny - High Threshold",
         "displayed": true,
         "modifiable": true,
-        "defaultValue": 0.6,
+        "defaultValue": 0.4,
         "min": 0,
         "max": 1,
         "step": 0.05,
@@ -2612,6 +2612,7 @@
         }
       }
     },
+    "uploadImage": true,
     "unsupported": false,
     "unsupportedReason": null
   },
@@ -3433,6 +3434,7 @@
         }
       }
     },
+    "uploadImage": true,
     "unsupported": false,
     "unsupportedReason": null
   },
@@ -4686,6 +4688,7 @@
         }
       }
     },
+    "uploadImage": true,
     "unsupported": false,
     "unsupportedReason": null
   },
@@ -8120,6 +8123,7 @@
         }
       }
     },
+    "uploadImage": true,
     "unsupported": false,
     "unsupportedReason": null
   },
