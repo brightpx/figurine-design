@@ -29,10 +29,14 @@
   let profileName = "";
   let saveTimer = null;
   let saveChain = Promise.resolve();
-  let profileSwitching = false;
+  // Invalidates stale session/profile completions (openSession, createSession, applyProfile).
+  let openSeq = 0;
+  let profileSeq = 0;
   const activeJobs = new Map();
   const pollFailures = new Map();
   const activeDownloads = new Map();
+  // Timer ids for model-download polling loops, cleared when the session changes.
+  const pollTimers = new Map();
   const sourceFiles = new Map();
   const presetsById = new Map();
   let presetsReady = Promise.resolve();
@@ -200,6 +204,8 @@
     const nodes = [];
     for (const session of sessionList) {
       if (!session || !session.id) continue;
+      // Defense in depth: never render a summary that belongs to another profile.
+      if ((session.owner || "") !== profileName) continue;
       const row = doc.createElement("div");
       row.className = "chatSessionRow";
       const item = doc.createElement("button");
@@ -277,6 +283,22 @@
     activeJobs.clear();
     pollFailures.clear();
     activeDownloads.clear();
+    for (const [timer, resolve] of pollTimers) {
+      try { clearTimeout(timer); } catch (_) { /* best effort */ }
+      if (typeof resolve === "function") resolve();
+    }
+    pollTimers.clear();
+  }
+
+  function pollSleep(ms) {
+    return new Promise((resolve) => {
+      let id = 0;
+      id = setTimeout(() => {
+        pollTimers.delete(id);
+        resolve();
+      }, ms);
+      pollTimers.set(id, resolve);
+    });
   }
 
   function focusComposer() {
@@ -290,33 +312,53 @@
     scheduleSave();
   }
 
+  // Snapshot the save target synchronously: a switch that happens before the
+  // debounce fires must never retarget this save to another session.
+  function saveSnapshot() {
+    if (!activeSessionId) return null;
+    return {
+      sessionId: activeSessionId,
+      messages: messages.slice(),
+      title: currentTitle(),
+    };
+  }
+
   function scheduleSave() {
-    if (!activeSessionId) return;
+    const snapshot = saveSnapshot();
+    if (!snapshot) return;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = null;
-      const id = activeSessionId;
-      if (!id) return;
-      performSave(id, messages.slice(), currentTitle());
+      performSave(snapshot.sessionId, snapshot.messages, snapshot.title);
     }, SAVE_DEBOUNCE_MS);
   }
 
+  function sessionExists(id) {
+    return sessionList.some((session) => session && session.id === id);
+  }
+
   function performSave(id, list, title) {
+    // A deleted session has nothing left to save; stay silent.
+    if (!id || !sessionExists(id)) return Promise.resolve();
     const payload = JSON.stringify({ messages: Array.isArray(list) ? list : messages.slice(), title });
-    const run = () => requestJson("/api/chats/" + encodeURIComponent(id), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: payload,
-    }).then((saved) => {
-      if (!saved || !saved.id) return;
-      if (sessionList.some((session) => session.id === saved.id)) {
+    const run = () => {
+      if (!sessionExists(id)) return undefined;
+      return requestJson("/api/chats/" + encodeURIComponent(id), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+      }).then((saved) => {
+        if (!saved || !saved.id || !sessionExists(saved.id)) return;
         upsertSummary(saved);
         if (activeSessionId === saved.id) activeTitle = saved.title || activeTitle;
         renderSessionList();
-      }
-    }).catch((error) => {
-      showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error));
-    });
+      }).catch((error) => {
+        // A PUT racing a delete is expected; only real failures deserve a notice.
+        if (error && error.status === 404) return;
+        if (!sessionExists(id)) return;
+        showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error));
+      });
+    };
     saveChain = saveChain.then(run, run);
     return saveChain;
   }
@@ -326,12 +368,8 @@
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    if (!activeSessionId) {
-      await saveChain;
-      return;
-    }
-    const id = activeSessionId;
-    performSave(id, messages.slice(), currentTitle());
+    const snapshot = saveSnapshot();
+    if (snapshot) performSave(snapshot.sessionId, snapshot.messages, snapshot.title);
     await saveChain;
   }
 
@@ -362,6 +400,9 @@
           await migrateLegacy(legacy, requestedProfile);
         } catch (error) {
           showNotice("ย้ายประวัติแชทเดิมไม่สำเร็จ: " + errorText(error));
+          // Keep the legacy seed and retry on the next load; do not open a
+          // fallback session that would make the list non-empty and skip it.
+          return false;
         }
       }
     }
@@ -380,28 +421,46 @@
     const created = await requestJson("/api/chats", jsonOptions("POST", { owner: profile }));
     if (!created || !created.id) throw new Error("เซิร์ฟเวอร์ไม่ส่งรหัสแชทกลับมา");
     const title = titleFromMessages(legacy);
-    const saved = await requestJson("/api/chats/" + encodeURIComponent(created.id),
-      jsonOptions("PUT", { messages: legacy, title }));
+    let saved;
+    try {
+      saved = await requestJson("/api/chats/" + encodeURIComponent(created.id),
+        jsonOptions("PUT", { messages: legacy, title }));
+      if (!saved || !saved.id) throw new Error("เซิร์ฟเวอร์ไม่ส่งผลการบันทึกกลับมา");
+    } catch (error) {
+      // The POST created an orphan; remove it best-effort and keep the legacy
+      // key so the next load can retry the migration.
+      try {
+        await requestJson("/api/chats/" + encodeURIComponent(created.id), { method: "DELETE" });
+      } catch (_) { /* orphan cleanup is best effort */ }
+      throw error;
+    }
     try { localStorage.removeItem(STORAGE_KEY); } catch (_) { /* storage disabled */ }
-    upsertSummary(saved && saved.id ? saved : Object.assign({}, created, { title, messages: legacy }), legacy);
+    upsertSummary(saved, legacy);
     renderSessionList();
   }
   async function openSession(id) {
     if (!id) return false;
+    const requestedId = id;
+    const token = ++openSeq;
+    // Flush while messages still belong to the session that is active now.
     await flushSave();
+    if (token !== openSeq) return false;
     stopActivePolls();
-    activeSessionId = id;
-    const summary = findSummary(id);
+    // Detach before the fetch: no debounced save or poll may attribute the
+    // outgoing messages to the incoming id.
+    activeSessionId = null;
+    messages = [];
+    const summary = findSummary(requestedId);
     activeTitle = summary ? summary.title : DEFAULT_TITLE;
     renderSessionList();
     closeSidebar();
     let session;
     try {
-      session = await requestJson("/api/chats/" + encodeURIComponent(id));
+      session = await requestJson("/api/chats/" + encodeURIComponent(requestedId));
     } catch (error) {
+      if (token !== openSeq) return false;
       if (error && error.status === 404) {
-        sessionList = sessionList.filter((item) => item.id !== id);
-        if (activeSessionId === id) activeSessionId = null;
+        sessionList = sessionList.filter((item) => item.id !== requestedId);
         renderSessionList();
         if (sessionList.length) return openSession(sessionList[0].id);
         return createSession();
@@ -409,26 +468,50 @@
       showNotice("เปิดแชทไม่สำเร็จ: " + errorText(error));
       return false;
     }
-    if (activeSessionId !== id) return false;
+    if (token !== openSeq) return false;
+    // The fetched record must be exactly what we asked for and ours.
+    if (!session || session.id !== requestedId) return false;
+    if (session.owner !== profileName) return false;
+    activeSessionId = requestedId;
     messages = Array.isArray(session.messages) ? session.messages.slice() : [];
     activeTitle = session.title || DEFAULT_TITLE;
     upsertSummary(session, messages);
     render(messages);
     renderSessionList();
     await restore();
-    return activeSessionId === id;
+    return token === openSeq && activeSessionId === requestedId;
+  }
+
+  function resetComposerDraft() {
+    const prompt = byId("chatPrompt");
+    if (prompt) prompt.value = "";
+    pendingFile = null;
+    sourceFiles.clear();
+    const attach = byId("chatAttach");
+    if (attach) {
+      attach.value = "";
+      showAttachPreview(null);
+      refreshAttach(attach);
+    }
+    closeImageViewer();
   }
 
   async function createSession() {
+    const token = ++openSeq;
     await flushSave();
+    if (token !== openSeq) return false;
     stopActivePolls();
+    activeSessionId = null;
+    messages = [];
     let created;
     try {
       created = await requestJson("/api/chats", jsonOptions("POST", { owner: profileName }));
     } catch (error) {
+      if (token !== openSeq) return false;
       showNotice("สร้างแชทใหม่ไม่สำเร็จ: " + errorText(error));
       return false;
     }
+    if (token !== openSeq) return false;
     if (!created || !created.id) {
       showNotice("สร้างแชทใหม่ไม่สำเร็จ");
       return false;
@@ -436,6 +519,7 @@
     activeSessionId = created.id;
     activeTitle = created.title || DEFAULT_TITLE;
     messages = [];
+    resetComposerDraft();
     upsertSummary(created, messages);
     render(messages);
     renderSessionList();
@@ -447,24 +531,28 @@
   async function deleteSession(id) {
     if (!id) return false;
     const wasActive = activeSessionId === id;
-    if (wasActive && saveTimer) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
+    if (wasActive) {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      stopActivePolls();
+      // Stop new saves from adopting this id while the queued chain drains.
+      activeSessionId = null;
     }
+    // Serialize queued PUTs before DELETE so none can land afterwards.
+    await saveChain;
     try {
       await requestJson("/api/chats/" + encodeURIComponent(id), { method: "DELETE" });
     } catch (error) {
       if (!error || error.status !== 404) {
+        if (wasActive) activeSessionId = id;
         showNotice("ลบแชทไม่สำเร็จ: " + errorText(error));
         return false;
       }
     }
     sessionList = sessionList.filter((session) => session.id !== id);
-    if (wasActive) {
-      activeSessionId = null;
-      messages = [];
-      stopActivePolls();
-    }
+    if (wasActive) messages = [];
     renderSessionList();
     if (wasActive) {
       if (sessionList.length) await openSession(sessionList[0].id);
@@ -474,26 +562,32 @@
   }
 
   async function applyProfile() {
-    if (profileSwitching) return;
     const input = byId("chatProfileName");
-    const next = normalizeProfile(input ? input.value : profileName);
-    if (input) input.value = next;
-    try { localStorage.setItem(PROFILE_KEY, next); } catch (_) { /* storage disabled */ }
-    if (next === profileName) return;
-    profileSwitching = true;
-    try {
-      await flushSave();
-      profileName = next;
-      activeSessionId = null;
-      sessionList = [];
-      messages = [];
-      stopActivePolls();
-      renderSessionList();
-      render(messages);
-      await loadSessions();
-    } finally {
-      profileSwitching = false;
-    }
+    const requested = normalizeProfile(input ? input.value : profileName);
+    if (input) input.value = requested;
+    try { localStorage.setItem(PROFILE_KEY, requested); } catch (_) { /* storage disabled */ }
+    // No early-return drop while switching; only the newest request may commit.
+    const myProfile = ++profileSeq;
+    // Bump the open token to invalidate any in-flight session opens.
+    ++openSeq;
+    await flushSave();
+    if (myProfile !== profileSeq) return false;
+    profileName = requested;
+    // Invalidate any open that started while the old profile was being flushed.
+    ++openSeq;
+    activeSessionId = null;
+    sessionList = [];
+    messages = [];
+    stopActivePolls();
+    renderSessionList();
+    render(messages);
+    await loadSessions();
+    if (myProfile !== profileSeq) return false;
+    // Keep localStorage, profileName and the input consistent.
+    const latest = byId("chatProfileName");
+    if (latest) latest.value = profileName;
+    try { localStorage.setItem(PROFILE_KEY, profileName); } catch (_) { /* storage disabled */ }
+    return true;
   }
 
 
@@ -873,12 +967,15 @@
   }
 
   async function refreshJobProgress(messageId, job) {
+    // Capture the owning session; a switch mid-flight must discard this update.
+    const sessionId = activeSessionId;
     const message = getMessage(messageId);
     if (!message || !job) return;
     if (job.status !== "running" && job.status !== "queued") return;
     let detail = `รอมาแล้ว ${elapsedText(message)} วิ`;
     // 3D workers expose no step counter; elapsed time is the honest progress.
     if (message.type === "model3d") {
+      if (activeSessionId !== sessionId) return;
       updateMessage(messageId, {
         progressPct: null,
         progressText: `กำลังสร้างโมเดล... ${detail}`,
@@ -888,11 +985,14 @@
     let pct = null;
     try {
       const progress = await requestJson("/api/comfy/progress");
+      if (activeSessionId !== sessionId) return;
       if (progress && Number(progress.max) > 0 && progress.pct != null) {
         pct = Math.max(0, Math.min(100, Number(progress.pct) || 0));
         detail = `ขั้นที่ ${Math.round(Number(progress.value))}/${progress.max} (${pct}%) · ${detail}`;
       }
     } catch (_) { /* keep the elapsed-time display */ }
+    // Re-check after the await; never patch a bubble in another session.
+    if (activeSessionId !== sessionId) return;
     updateMessage(messageId, {
       progressPct: pct,
       progressText: `กำลัง gen รูปภาพ... ${detail}`,
@@ -1008,6 +1108,8 @@
   }
 
   async function postGeneration(message, assistant, file, context) {
+    // Capture the owning session; a switch mid-flight must discard this send.
+    const sessionId = activeSessionId;
     const preset = localPreset(message.presetId);
     const type = outputType(message.presetId);
     const edit = !!(preset && preset.category === "edit-images");
@@ -1020,6 +1122,8 @@
 
     if (type === "model3d" || edit || uploadGen) {
       const blob = await sourceBlob(file, context);
+      // Re-check after the await; never act for a session we left.
+      if (activeSessionId !== sessionId) return;
       const form = new FormData();
       addUpload(form, blob, file && file.name ? file.name : "chat-image.png");
       if (type === "model3d") {
@@ -1055,11 +1159,16 @@
       };
     }
 
+    // Re-check before touching state or creating a server job.
+    if (activeSessionId !== sessionId) return;
     updateMessage(assistant.id, { status: "running", error: "" });
     const result = await requestJson(endpoint, options);
+    // Re-check after the await; a switch must not update/persist/schedule.
+    if (activeSessionId !== sessionId) return;
     const jobId = String(result.id || result.jobId || "");
     if (!jobId) throw new Error("เซิร์ฟเวอร์ไม่ส่งรหัสงานกลับมา");
     updateMessage(assistant.id, { jobId, status: result.status || "running", queue: result.queue });
+    if (activeSessionId !== sessionId) return;
     if (result.status === "done" || result.status === "failed") {
       applyJob(assistant.id, result);
     } else {
@@ -1069,9 +1178,12 @@
 
   async function send(message, file) {
     if (!message || typeof message !== "object") return;
+    // Capture the owning session; a switch mid-flight must discard this send.
+    const sessionId = activeSessionId;
     const presetId = String(message.presetId || "").trim();
     const assistant = assistantFor(message, presetId);
     if (!presetId) {
+      if (activeSessionId !== sessionId) return;
       updateMessage(assistant.id, {
         status: "failed",
         error: "กำลังโหลดรายชื่อโมเดลหรือยังไม่ได้เลือกโมเดล กรุณาเลือกโมเดลก่อนส่ง",
@@ -1082,12 +1194,16 @@
     try {
       if (file) {
         const thumbnail = await createThumbnail(file);
+        // Re-check after the await; never persist/patch another session.
+        if (activeSessionId !== sessionId) return;
         if (thumbnail) {
           message.imageUrl = thumbnail;
           updateMessage(message.id, { imageUrl: thumbnail });
         }
       }
       const requirements = await requestJson("/api/presets/" + encodeURIComponent(presetId) + "/requirements");
+      // Re-check after the await; a switch must stop job creation entirely.
+      if (activeSessionId !== sessionId) return;
       const missing = Array.isArray(requirements.missing) ? requirements.missing : [];
       if (missing.length) {
         updateMessage(assistant.id, {
@@ -1100,15 +1216,23 @@
         });
         return;
       }
+      // Re-check before calling postGeneration.
+      if (activeSessionId !== sessionId) return;
       await postGeneration(message, assistant, file, contextFor(message));
     } catch (error) {
+      // A failure in a session we already left must not touch this one.
+      if (activeSessionId !== sessionId) return;
       updateMessage(assistant.id, { status: "failed", error: errorText(error), modelRequirements: null });
     }
   }
 
   async function pollModel(messageId, modelId) {
+    // Capture the owning session; a switch mid-flight must stop polling.
+    const sessionId = activeSessionId;
     while (true) {
       const response = await requestJson("/api/models/" + encodeURIComponent(modelId) + "/status");
+      // Re-check after the await; never persist into another session.
+      if (activeSessionId !== sessionId) return;
       const current = getMessage(messageId);
       if (!current) return;
       const rows = (current.modelRequirements || []).map((model) => model.id === modelId
@@ -1120,11 +1244,15 @@
       updateMessage(messageId, { modelRequirements: rows });
       if (response.status === "done") return;
       if (response.status === "failed") throw new Error("ดาวน์โหลด " + (response.name || modelId) + " ไม่สำเร็จ");
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      // Tracked timer: stopActivePolls() clears it and wakes us to re-check.
+      await pollSleep(1500);
+      if (activeSessionId !== sessionId) return;
     }
   }
 
   async function continueAfterDownload(messageId, resumeOnly) {
+    // Capture the owning session; a switch mid-flight must discard this flow.
+    const sessionId = activeSessionId;
     if (activeDownloads.has(messageId)) return;
     const assistant = getMessage(messageId);
     if (!assistant || !Array.isArray(assistant.modelRequirements)) return;
@@ -1144,6 +1272,8 @@
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ id: model.id }),
             });
+            // Re-check after the await; never persist into another session.
+            if (activeSessionId !== sessionId) return;
             if (result.status === "done") {
               const current = getMessage(messageId);
               if (current) updateMessage(messageId, {
@@ -1154,17 +1284,23 @@
             }
           }
           await pollModel(messageId, model.id);
+          // Re-check after polling; a switch must stop this flow.
+          if (activeSessionId !== sessionId) return;
         }
         const current = getMessage(messageId);
+        if (activeSessionId !== sessionId) return;
         if (current) updateMessage(messageId, {
           modelRequirements: current.modelRequirements.map((row) => row.id === model.id
             ? Object.assign({}, row, { percent: 100, status: "done" }) : row),
         });
       }));
+      // Re-check before touching state or calling postGeneration.
+      if (activeSessionId !== sessionId) return;
       const sourceMessage = getMessage(assistant.sourceMessageId);
       if (!sourceMessage) throw new Error("ไม่พบข้อความต้นทาง");
       const refreshedAssistant = getMessage(messageId);
       updateMessage(messageId, { modelRequirements: null, downloading: false });
+      if (activeSessionId !== sessionId) return;
       await postGeneration(
         sourceMessage,
         refreshedAssistant,
@@ -1172,6 +1308,8 @@
         contextFor(sourceMessage)
       );
     } catch (error) {
+      // A failure in a session we already left must not touch this one.
+      if (activeSessionId !== sessionId) return;
       updateMessage(messageId, {
         downloading: false,
         canResume: true,
@@ -1183,16 +1321,25 @@
     }
   }
 
-  function resumeModelDownloads(messageId) {
+  async function resumeModelDownloads(messageId) {
+    // Capture the owning session; a switch must discard this resume.
+    const sessionId = activeSessionId;
     const message = getMessage(messageId);
     if (!message || !Array.isArray(message.modelRequirements) || !message.modelRequirements.length) return;
     // Render an enabled recovery action before reconnecting; a missing/failed download
     // status will leave it available for the user to start the download again.
+    if (activeSessionId !== sessionId) return;
     updateMessage(messageId, { downloading: false, canResume: true });
-    return continueAfterDownload(messageId, true);
+    // Re-check before continuing; never start a download in another session.
+    if (activeSessionId !== sessionId) return;
+    await continueAfterDownload(messageId, true);
+    // Re-check after the await; the session may have changed mid-flight.
+    if (activeSessionId !== sessionId) return;
   }
 
   async function retryMessage(messageId) {
+    // Capture the owning session; a switch must discard this retry.
+    const sessionId = activeSessionId;
     const assistant = getMessage(messageId);
     const source = assistant && getMessage(assistant.sourceMessageId);
     if (!source || !assistant || assistant.status !== "failed") return;
@@ -1206,6 +1353,8 @@
         await requestJson("/api/comfy/stop", { method: "POST" });
       } catch (_) { /* stop is best-effort */ }
     }
+    // Re-check after the await; never retry into a different session.
+    if (activeSessionId !== sessionId) return;
     send(source, sourceFiles.get(source.id) || null);
   }
 
@@ -1554,8 +1703,16 @@
 
   function init() {
     preventHorizontalScroll();
+    // Flush any pending debounced save when the page is hidden or unloaded.
+    const flushOnHide = () => { void flushSave(); };
     if (root && typeof root.addEventListener === "function") {
       root.addEventListener("resize", preventHorizontalScroll);
+      root.addEventListener("pagehide", flushOnHide);
+    }
+    if (doc && typeof doc.addEventListener === "function") {
+      doc.addEventListener("visibilitychange", () => {
+        if (doc.visibilityState === "hidden") flushOnHide();
+      });
     }
     const composer = byId("chatComposer");
     const input = byId("chatPrompt");

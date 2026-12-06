@@ -138,6 +138,9 @@ function ok(data, status) {
 function notFound() {
   return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ error: "chat not found" }) });
 }
+function fail(status, error) {
+  return Promise.resolve({ ok: false, status, json: () => Promise.resolve({ error: error || "failed" }) });
+}
 function normalizeOwner(value) {
   return Array.from(String(value || "").trim()).slice(0, 40).join("").trim();
 }
@@ -270,6 +273,8 @@ function boot(options) {
   const timers = createTimers();
   const chatApi = createChatApi(opts.sessions || [], opts.profile || "");
   const calls = [];
+  const windowListeners = {};
+  const docListeners = {};
   const presets = opts.presets || [];
   function defaultFetch(url, fetchOptions) {
     if (url === "/api/presets") return ok({ presets });
@@ -288,6 +293,7 @@ function boot(options) {
       ChatContext: require("../public/chat-context"),
       innerWidth: opts.innerWidth || 390,
       URL: { createObjectURL: () => "", revokeObjectURL: () => {} },
+      addEventListener: (type, fn) => { windowListeners[type] = fn; },
     },
     document: {
       getElementById: (id) => els[id] || null,
@@ -296,6 +302,8 @@ function boot(options) {
       querySelectorAll: () => [],
       body: fakeEl("body"),
       documentElement: { style: {} },
+      visibilityState: opts.visibilityState || "visible",
+      addEventListener: (type, fn) => { docListeners[type] = fn; },
     },
     localStorage: {
       getItem: (key) => (store.has(key) ? store.get(key) : null),
@@ -305,6 +313,10 @@ function boot(options) {
     fetch: (url, fetchOptions) => {
       const u = String(url);
       calls.push({ url: u, opts: fetchOptions, method: String((fetchOptions && fetchOptions.method) || "GET").toUpperCase() });
+      if (typeof opts.chatInterceptor === "function") {
+        const intercepted = opts.chatInterceptor(u, fetchOptions);
+        if (intercepted) return intercepted;
+      }
       const chat = chatApi.handle(u, fetchOptions);
       if (chat) return chat;
       return opts.fetchExtra ? opts.fetchExtra(u, fetchOptions) : defaultFetch(u, fetchOptions);
@@ -317,7 +329,7 @@ function boot(options) {
     Blob,
   };
   vm.runInNewContext(js, sandbox);
-  return { els, store, timers, chatApi, calls, sandbox };
+  return { els, store, timers, chatApi, calls, sandbox, windowListeners, docListeners };
 }
 
 (async () => {
@@ -484,8 +496,18 @@ function boot(options) {
       sessions: [{ id: "s1", title: "Keep me", messages: [{ id: "u1", role: "user", type: "text", text: "keep me" }] }],
     });
     await flush(10);
+    // A pending draft/attachment must not leak into the fresh session.
+    box.els.chatPrompt.value = "unsent draft";
+    const draftFile = new Blob(["draft"], { type: "image/png" });
+    draftFile.name = "draft.png";
+    box.els.chatAttach.files = [draftFile];
+    box.els.chatAttach.listeners.change();
+    assert.ok(box.sandbox.window.ChatUI.getAttachment(), "draft attachment pending before new session");
     box.els.chatClear.listeners.click({ preventDefault() {} });
     await flush(12);
+    assert.equal(box.els.chatPrompt.value, "", "creating a session must clear the composer draft");
+    assert.equal(box.sandbox.window.ChatUI.getAttachment(), null,
+      "creating a session must drop the pending attachment");
     const post = box.chatApi.calls.find((c) => c.method === "POST" && c.url === "/api/chats");
     assert.ok(post, "the header + must create a new session through POST");
     assert.equal(JSON.parse(post.options.body).owner, "Alice", "new sessions inherit the profile owner");
@@ -553,6 +575,280 @@ function boot(options) {
       "narrow screens still clamp to the viewport width");
   }
 
+  // Scenario G: pagehide and hidden visibility flush the pending debounced save.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+    });
+    await flush(10);
+    assert.equal(typeof box.windowListeners.pagehide, "function",
+      "init must register a pagehide flush handler");
+    box.sandbox.window.ChatUI.append({ id: "u-hide", role: "user", type: "text", text: "hide me" });
+    box.windowListeners.pagehide();
+    await flush(8);
+    let put = box.chatApi.calls.find((c) => c.method === "PUT" && c.url === "/api/chats/s1");
+    assert.ok(put, "pagehide must flush the active session");
+    assert.ok(JSON.parse(put.options.body).messages.some((m) => m.text === "hide me"),
+      "the pagehide flush must contain the pending message");
+
+    assert.equal(typeof box.docListeners.visibilitychange, "function",
+      "init must register a visibilitychange handler");
+    box.sandbox.window.ChatUI.append({ id: "u-hidden", role: "user", type: "text", text: "hidden me" });
+    box.sandbox.document.visibilityState = "hidden";
+    box.docListeners.visibilitychange();
+    await flush(8);
+    const puts = box.chatApi.calls.filter((c) => c.method === "PUT" && c.url === "/api/chats/s1");
+    assert.ok(puts.length >= 2, "a hidden document must flush the active session");
+    assert.ok(JSON.parse(puts[puts.length - 1].options.body).messages.some((m) => m.text === "hidden me"),
+      "the visibility flush must contain the pending message");
+  }
+
+  // Scenario H: concurrent opens must never PUT one session's messages into another.
+  {
+    const s1Messages = [{ id: "s1m", role: "user", type: "text", text: "s1 original" }];
+    const s2Messages = [{ id: "s2m", role: "user", type: "text", text: "s2 original" }];
+    const s3Messages = [{ id: "s3m", role: "user", type: "text", text: "s3 original" }];
+    const s2Releases = [];
+    let box;
+    box = boot({
+      profile: "",
+      sessions: [
+        { id: "s1", title: "S1", messages: s1Messages },
+        { id: "s2", title: "S2", messages: s2Messages },
+        { id: "s3", title: "S3", messages: s3Messages },
+      ],
+      chatInterceptor: (url, fetchOptions) => {
+        const method = String((fetchOptions && fetchOptions.method) || "GET").toUpperCase();
+        if (method === "GET" && url === "/api/chats/s2") {
+          return new Promise((resolve) => {
+            s2Releases.push(() => resolve(box.chatApi.handle(url, fetchOptions)));
+          });
+        }
+        return null;
+      },
+    });
+    await flush(10);
+    box.sandbox.window.ChatUI.append({ id: "pending", role: "user", type: "text", text: "s1 pending" });
+    const first = box.sandbox.window.ChatUI.openSession("s2");
+    const second = box.sandbox.window.ChatUI.openSession("s2");
+    await flush(8);
+    assert.ok(s2Releases.length >= 1, "the delayed s2 GET must be in flight");
+    // A later request (s3) must win over all older completions.
+    await box.sandbox.window.ChatUI.openSession("s3");
+    await flush(8);
+    for (const release of s2Releases) release();
+    await Promise.allSettled([first, second]);
+    await flush(12);
+    assert.ok(bubbleTexts(box.els.chatMessages).includes("s3 original"),
+      "the last-requested session must be the final rendered view");
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s3");
+    for (const call of box.chatApi.calls.filter((c) => c.method === "PUT")) {
+      const body = JSON.parse(call.options.body);
+      if (call.url === "/api/chats/s2") {
+        assert.ok(!body.messages.some((m) => m.text === "s1 pending"),
+          "s1's messages must never be PUT into s2");
+      }
+      if (call.url === "/api/chats/s3") {
+        assert.ok(!body.messages.some((m) => m.text === "s1 pending"),
+          "s1's messages must never be PUT into s3");
+      }
+    }
+    assert.deepEqual(box.chatApi.store.get("s2").messages, s2Messages,
+      "the s2 server record must stay intact");
+    assert.deepEqual(box.chatApi.store.get("s3").messages, s3Messages,
+      "the s3 server record must stay intact");
+    assert.ok(box.chatApi.store.get("s1").messages.some((m) => m.text === "s1 pending"),
+      "the pending s1 message must still flush to s1");
+  }
+
+  // Scenario I: leaving a session mid-flight must stop job creation for it.
+  {
+    const presets = [{
+      id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images",
+      mediaType: "image", unsupported: false,
+    }];
+    const genCalls = [];
+    let releaseRequirements = null;
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "s1", title: "S1", messages: [] },
+        { id: "s2", title: "S2", messages: [{ id: "s2m", role: "user", type: "text", text: "s2 only" }] },
+      ],
+      presets,
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets });
+        if (url.includes("/requirements")) {
+          return new Promise((resolve) => {
+            releaseRequirements = () => resolve(ok({ missing: [] }));
+          });
+        }
+        if (url === "/api/generate-image") {
+          genCalls.push(JSON.parse(fetchOptions.body).prompt);
+          return ok({ id: "job-late", status: "queued" });
+        }
+        if (url.startsWith("/api/jobs/")) return ok({ id: "job-late", status: "running" });
+        if (url.includes("/api/comfy/progress")) return ok({});
+        return ok({});
+      },
+    });
+    await flush(10);
+    box.els.chatModelPicker.value = "krea2-turbo";
+    box.els.chatPrompt.value = "late send";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(6);
+    assert.ok(releaseRequirements, "the requirements scan must be pending");
+    await box.sandbox.window.ChatUI.openSession("s2");
+    await flush(6);
+    releaseRequirements();
+    await flush(12);
+    assert.equal(genCalls.length, 0,
+      "a send from a session the user left must not create a server job");
+    assert.ok(!box.chatApi.calls.some((c) => c.url === "/api/generate-image"),
+      "no generation request may fire after switching away");
+    assert.deepEqual(bubbleTexts(box.els.chatMessages), ["s2 only"],
+      "the new session's view must not receive the old send's bubble");
+    assert.equal(box.chatApi.store.get("s2").messages.length, 1,
+      "the new session's server record must not receive the old send");
+  }
+
+  // Scenario J: a failed legacy migration deletes its orphan and keeps the seed.
+  {
+    let putUrl = null;
+    const box = boot({
+      profile: "Alice",
+      legacy: [{ id: "legacy-u", role: "user", type: "text", text: "retry me" }],
+      sessions: [],
+      chatInterceptor: (url, fetchOptions) => {
+        const method = String((fetchOptions && fetchOptions.method) || "GET").toUpperCase();
+        if (method === "PUT" && /^\/api\/chats\/[^/]+$/.test(url)) {
+          putUrl = url;
+          return fail(500, "migration put failed");
+        }
+        return null;
+      },
+    });
+    await flush(14);
+    assert.ok(putUrl, "migration must attempt the seed PUT");
+    const posts = box.chatApi.calls.filter((c) => c.method === "POST" && c.url === "/api/chats");
+    assert.equal(posts.length, 1, "migration failure must not fall back to another POST");
+    const orphanId = putUrl.slice("/api/chats/".length);
+    assert.ok(box.chatApi.calls.some((c) => c.method === "DELETE" && c.url === "/api/chats/" + orphanId),
+      "the orphan session created by a failed migration must be deleted");
+    assert.equal(box.chatApi.store.size, 0, "the failed migration must leave no server session");
+    assert.ok(box.store.has("figurineChat"), "the legacy history must be kept for the next retry");
+    assert.equal(bubbleTexts(box.els.chatMessages).length, 0,
+      "a failed migration must not create a fallback fresh session");
+  }
+
+  // Scenario K: rapid profile changes coalesce to the last requested profile.
+  {
+    let releaseBob = null;
+    let box;
+    box = boot({
+      profile: "Alice",
+      sessions: [
+        { id: "a1", owner: "Alice", title: "Alice chat", messages: [{ id: "am", role: "user", type: "text", text: "alice" }] },
+        { id: "c1", owner: "Carol", title: "Carol chat", messages: [{ id: "cm", role: "user", type: "text", text: "carol" }] },
+      ],
+      chatInterceptor: (url, fetchOptions) => {
+        const method = String((fetchOptions && fetchOptions.method) || "GET").toUpperCase();
+        if (method === "GET" && url === "/api/chats?owner=Bob") {
+          return new Promise((resolve) => {
+            releaseBob = () => resolve(box.chatApi.handle(url, fetchOptions));
+          });
+        }
+        return null;
+      },
+    });
+    await flush(10);
+    box.els.chatProfileName.value = "Bob";
+    box.els.chatProfileName.listeners.change();
+    box.els.chatProfileName.value = "Carol";
+    box.els.chatProfileName.listeners.change();
+    await flush(8);
+    if (releaseBob) releaseBob();
+    await flush(16);
+    assert.equal(box.sandbox.window.ChatUI.getProfile(), "Carol",
+      "the last requested profile must win");
+    assert.equal(box.store.get("figurineProfile"), "Carol",
+      "the last requested profile must be persisted");
+    assert.equal(box.els.chatProfileName.value, "Carol",
+      "the profile input must reflect the last requested profile");
+    assert.ok(bubbleTexts(box.els.chatMessages).includes("carol"),
+      "the last profile's session must be the final view");
+    assert.ok(!bubbleTexts(box.els.chatMessages).includes("alice"),
+      "the old profile's messages must not linger");
+  }
+
+  // Scenario L: a foreign-owner row must never render in the sidebar.
+  {
+    const now = new Date().toISOString();
+    const box = boot({
+      profile: "Alice",
+      sessions: [{ id: "a1", owner: "Alice", title: "Alice chat", messages: [] }],
+      chatInterceptor: (url, fetchOptions) => {
+        const method = String((fetchOptions && fetchOptions.method) || "GET").toUpperCase();
+        if (method === "GET" && url === "/api/chats?owner=Alice") {
+          return ok([
+            { id: "a1", owner: "Alice", title: "Alice chat", createdAt: now, updatedAt: now, messageCount: 0 },
+            { id: "x1", owner: "Bob", title: "Foreign chat", createdAt: now, updatedAt: now, messageCount: 0 },
+          ]);
+        }
+        return null;
+      },
+    });
+    await flush(10);
+    const titles = [];
+    (function walk(node) {
+      if (!node) return;
+      if (String(node.className || "").split(/\s+/).includes("chatSessionTitle")) {
+        titles.push(String(node.textContent || ""));
+      }
+      (node.children || []).forEach(walk);
+    })(box.els.chatSessionList);
+    assert.ok(titles.includes("Alice chat"), "the own session must render");
+    assert.ok(!titles.includes("Foreign chat"),
+      "another profile's summary must never render even if the server leaks it");
+  }
+
+  // Scenario M: deleting the active session waits for an in-flight save first.
+  {
+    let releasePut = null;
+    let box;
+    box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+      chatInterceptor: (url, fetchOptions) => {
+        const method = String((fetchOptions && fetchOptions.method) || "GET").toUpperCase();
+        if (method === "PUT" && url === "/api/chats/s1") {
+          return new Promise((resolve) => {
+            releasePut = () => resolve(box.chatApi.handle(url, fetchOptions));
+          });
+        }
+        return null;
+      },
+    });
+    await flush(10);
+    box.sandbox.window.ChatUI.append({ id: "u-del", role: "user", type: "text", text: "save before delete" });
+    box.timers.run(400);
+    await flush(6);
+    assert.ok(releasePut, "the debounced PUT must be in flight");
+    const deleting = box.sandbox.window.ChatUI.deleteSession("s1");
+    await flush(6);
+    assert.ok(!box.calls.some((c) => c.method === "DELETE"),
+      "DELETE must wait for the in-flight save chain");
+    releasePut();
+    await deleting;
+    await flush(12);
+    assert.ok(box.calls.some((c) => c.method === "DELETE" && c.url === "/api/chats/s1"),
+      "the active session must be deleted after the save finishes");
+  }
+
+  assert.ok(js.includes("pagehide") && js.includes("visibilitychange"),
+    "chat must flush pending saves when the page is hidden or unloaded");
+  assert.ok(js.includes("openSeq"), "session switches must carry a stale-completion token");
   assert.ok(js.includes("data-message-id") && js.includes("function patchMessage"),
     "polling must patch the changed bubble in place instead of re-rendering the whole chat");
   assert.ok(/host\.children[\s\S]*length/.test(js) && !/Array\.isArray\(host\.children\)/.test(js),
