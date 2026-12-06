@@ -332,6 +332,15 @@
     // Empty/whitespace or unchanged value cancels without a request.
     if (!next || next === oldTitle) { renderSessionList(); return false; }
     try {
+      // Race guard: if renaming the ACTIVE session, flush any pending
+      // (scheduled, snapshotted) message save FIRST. flushSave clears the
+      // debounce timer, sends the pre-rename snapshot, and awaits saveChain,
+      // so the title-only PUT below is ordered LAST and can't be reverted by a
+      // stale snapshot re-sending the old title. Non-active sessions can't
+      // have a pending save: scheduleSave snapshots only activeSessionId, and
+      // switching sessions already flushes + clears saveTimer, so no scheduled
+      // timer can target a non-active session when it is renamed.
+      if (activeSessionId === id) await flushSave();
       const saved = await requestJson("/api/chats/" + encodeURIComponent(id),
         jsonOptions("PUT", { title: next }));
       if (!saved || !saved.id) throw new Error("เซิร์ฟเวอร์ไม่ส่งผลการเปลี่ยนชื่อกลับมา");

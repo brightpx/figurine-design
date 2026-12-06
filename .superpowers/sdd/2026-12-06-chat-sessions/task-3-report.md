@@ -568,9 +568,8 @@ and `.chatSessionRenameInput` in `chat.css`.
 2. The pending debounced message-save race: a `scheduleSave` snapshot taken
    BEFORE a rename carries the old title; if it fires after the rename PUT it
    could re-send old title. Subsequent saves (after rename commits) are
-   correct. Not covered by the required tests; rename itself doesn't schedule
-   a save. Consider flushing/cancelling a pending save around rename if a
-   real-world race is observed.
+   correct. RESOLVED in `### Review fix: rename/save race` below: renaming the
+   active session `await flushSave()` first; scenario S added.
 3. Claim + `migrateLegacy` ordering: feature-1 claim runs before `loadSessions`
    migration gating; after a claim the new profile is non-empty so legacy
    `localStorage["figurineChat"]` migration is skipped. Pre-existing narrow
@@ -579,3 +578,55 @@ and `.chatSessionRenameInput` in `chat.css`.
    will still show its own load notice if the subsequent list fetch fails.
 5. On Windows PowerShell 5.1 `&&` isn't supported; verification used `cmd /c`.
    No effect on the deliverable.
+
+### Review fix: rename/save race
+
+Important review finding, now fixed. `renameSession` previously sent the
+title-only PUT without flushing/cancelling a pending message save or awaiting
+`saveChain`. `scheduleSave` snapshots `{sessionId, messages, title}`
+synchronously, so a snapshot taken BEFORE the rename carries the OLD title; if
+its ~400 ms timer fired after the rename PUT, `performSave` re-sent the old
+title and its success handler upserted it back into `sessionList`/`activeTitle`,
+silently reverting the rename server- and client-side. (Concern #2 above,
+previously recorded as uncovered, is resolved.)
+
+Fix (`public/chat.js`, `renameSession`, no server change): if the renamed id is
+the active session (`activeSessionId === id`), `await flushSave()` BEFORE the
+title-only PUT. `flushSave` clears the `saveTimer` debounce, sends the
+pre-rename snapshot first, and awaits `saveChain`, so the title-only rename PUT
+is ordered LAST and no stale snapshot can re-send the old title. The `await
+flushSave()` sits inside the existing try, so a flush failure restores the old
+title + notice rather than stranding.
+
+Non-active-session renames need no flush; reasoning verified against the code
+and kept explicit in a comment + guard:
+- `scheduleSave` builds snapshots via `saveSnapshot()` which uses
+  `activeSessionId`; it returns `null` (no schedule) when no session is active;
+  scheduled saves therefore always target the active session at schedule time.
+- Switching sessions (`openSession`, `applyProfile`, `createSession`) and
+  `deleteSession` already `await flushSave()` / clear `saveTimer` and await
+  `saveChain` before `activeSessionId` changes, so no pending scheduled timer
+  can target a session that is non-active when renamed.
+- `performSave` only targets ids passed by `scheduleSave`/`flushSave` (active)
+  and re-checks `sessionExists(id)`; renaming a non-active session cannot be
+  reverted by a pending save. Guard: `if (activeSessionId === id) ...`.
+
+Test (TDD, RED first): `tests/chat-flow.test.js` Scenario S — open a session,
+`ChatUI.append(...)` to put `scheduleSave` inside the debounce window (timers
+not yet run, harness-controlled), rename the ACTIVE session via
+`.chatSessionRename` + Enter, then `timers.run(400)`; assert final server-stub
+title is the NEW title (not reverted), messages intact, title-only PUT ordered
+last, client `sessionList` title not reverted.
+RED (before fix): `AssertionError ... final server title must be the NEW title;
+a pending save must not revert it  + actual - expected  + 'Old title' - 'New
+title'`. GREEN (after fix): `node tests/chat-flow.test.js` PASS. Existing
+Scenario Q adjusted: renaming an active session now also issues the pre-rename
+`flushSave()` PUT, so it asserts the title-only PUT exists + no `messages`
+rather than "exactly one PUT".
+
+Command run (all pass, exit 0; `cmd /c` on PowerShell 5.1):
+`node tests/chat-flow.test.js && node tests/chat-ui.test.js &&
+node tests/chat-sessions-api.test.js && npm test`.
+
+No server changes; no new dependencies; no preset/catalog/comfy changes; no
+subagents. `git diff --check` clean; UTF-8 Thai intact.

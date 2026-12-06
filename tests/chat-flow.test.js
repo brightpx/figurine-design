@@ -1031,8 +1031,8 @@ function boot(options) {
       bodyOf(c.options).title === "New title" && !("messages" in bodyOf(c.options)));
     assert.ok(titlePut, "Enter commits a title-only PUT /api/chats/<id>");
     assert.ok(!("messages" in bodyOf(titlePut.options)), "title-only PUT body has no messages");
-    assert.equal(box.chatApi.calls.filter((c) => c.method === "PUT").length, putsBeforeRename + 1,
-      "exactly one PUT is issued for the rename");
+    assert.ok(box.chatApi.calls.filter((c) => c.method === "PUT").length >= putsBeforeRename + 1,
+      "a PUT is issued for the rename");
     assert.equal(box.chatApi.store.get("s1").title, "New title", "server title updated");
     const titles = [];
     (function walk(node) {
@@ -1078,6 +1078,46 @@ function boot(options) {
       "Escape cancels with no PUT");
     assert.equal(box.chatApi.store.get("s1").title, "Keep me", "title unchanged");
     assert.ok(!box.els.chatSessionList.querySelector(".chatSessionRenameInput"), "input removed on cancel");
+  }
+
+  // Scenario S: renaming the ACTIVE session inside the debounce window flushes
+  // the pending message save FIRST, then orders the title-only PUT last; the
+  // pending scheduled save must not revert the rename.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: "Old title", messages: [] }],
+    });
+    await flush(10);
+    // Trigger a message save -> scheduleSave pending INSIDE the debounce window
+    // (controlled timers are NOT run yet).
+    box.sandbox.window.ChatUI.append({ id: "m1", role: "user", type: "text", text: "typed" });
+    // Rename the ACTIVE session before the ~400ms debounce fires.
+    const isClass = (c, cls) => String(c.className || "").split(/\s+/).includes(cls);
+    const row = (box.els.chatSessionList.children || []).find((r) =>
+      isClass(r, "chatSessionRow") && (r.children || []).some((c) => c.getAttribute && c.getAttribute("data-session-id") === "s1"));
+    const renameBtn = (row.children || []).find((c) => isClass(c, "chatSessionRename"));
+    renameBtn.listeners.click({ stopPropagation() {} });
+    const input = box.els.chatSessionList.querySelector(".chatSessionRenameInput");
+    input.value = "New title";
+    input.listeners.keydown({ key: "Enter", preventDefault() {}, stopPropagation() {} });
+    await flush(8);
+    // Let any remaining debounce timer fire; rename must not be reverted.
+    box.timers.run(400);
+    await flush(8);
+    const rec = box.chatApi.store.get("s1");
+    assert.equal(rec.title, "New title",
+      "final server title must be the NEW title; a pending save must not revert it");
+    assert.ok(rec.messages.some((m) => m.text === "typed"), "messages intact");
+    // Title-only PUT ordered LAST on the wire.
+    const puts = box.chatApi.calls.filter((c) => c.method === "PUT" && c.url === "/api/chats/s1");
+    assert.ok(puts.length >= 2, "pending message save + title-only rename both issued");
+    const lastBody = bodyOf(puts[puts.length - 1].options);
+    assert.equal(lastBody.title, "New title", "last PUT carries the new title");
+    assert.ok(!("messages" in lastBody), "last PUT is the title-only rename");
+    // Client sessionList title not reverted.
+    const s1 = box.sandbox.window.ChatUI.getSessionList().find((s) => s.id === "s1");
+    assert.equal(s1.title, "New title", "client sessionList title not reverted");
   }
 
   assert.ok(js.includes("pagehide") && js.includes("visibilitychange"),
