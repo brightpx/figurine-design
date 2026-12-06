@@ -100,6 +100,20 @@ for (const node of kLatents) {
 const kText = Object.values(kResWf).filter((n) => n.class_type === "CLIPTextEncode").map((n) => n.inputs.text);
 assert.ok(kText.includes("blue banana"), "flux-kontext prompt must reach CLIPTextEncode");
 
+// Rectangular PC resolution must apply per-axis to literal latent dims.
+const sdxlRect = comfy.buildWorkflow(sdxl, { prompt: "t", resolution: "768x1024" });
+const sdxlLatent = Object.values(sdxlRect).find((n) => n.class_type === "EmptyLatentImage");
+assert.equal(sdxlLatent.inputs.width, 768, "PC WxH width must reach the latent");
+assert.equal(sdxlLatent.inputs.height, 1024, "PC WxH height must reach the latent");
+
+// Flux T2I size constants (titled IntMathOperation) must follow resolution.
+const fluxT2i = presets.find((p) => p.id === "flux");
+const fluxWf = comfy.buildWorkflow(fluxT2i, { prompt: "t", resolution: 512 });
+const fluxWidth = Object.values(fluxWf).find((n) => n.class_type === "IntMathOperation" && n._meta && n._meta.title === "width");
+const fluxHeight = Object.values(fluxWf).find((n) => n.class_type === "IntMathOperation" && n._meta && n._meta.title === "height");
+assert.equal(fluxWidth.inputs.a, 512, "flux width constant must follow resolution");
+assert.equal(fluxHeight.inputs.a, 512, "flux height constant must follow resolution");
+
 const kleinEdit = presets.find((p) => p.id === "flux2-klein-edit");
 const keWf = comfy.buildWorkflow(kleinEdit, { prompt: "blue banana", resolution: 512 });
 const keLatent = Object.values(keWf).find((n) => n.class_type === "EmptyFlux2LatentImage");

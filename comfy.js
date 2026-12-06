@@ -156,21 +156,41 @@ function buildWorkflow(preset, opts) {
   // from EmptyLatentImage). Both "768" and "768x768" are accepted; other sizes
   // are ignored so a bad client value cannot fail the job.
   if (opts.resolution !== undefined && opts.resolution !== null && opts.resolution !== "") {
-    const raw = String(opts.resolution);
-    const resolution = Number(raw.includes("x") ? raw.split("x")[0] : raw);
-    if ([512, 768, 1024, 1536].includes(resolution)) {
+    // Chat sends one square size ("768"); PC sends "768x1024". Each component
+    // is validated against the allowed sizes; anything else is ignored.
+    const parts = String(opts.resolution).split("x").map((s) => Number(s.trim()));
+    const allowed = new Set([512, 768, 1024, 1536]);
+    let resW = null;
+    let resH = null;
+    if (parts.length === 2 && allowed.has(parts[0]) && allowed.has(parts[1])) {
+      resW = parts[0];
+      resH = parts[1];
+    } else if (parts.length === 1 && allowed.has(parts[0])) {
+      resW = parts[0];
+      resH = parts[0];
+    }
+    if (resW && resH) {
+      // Qwen-Image-2.1 takes a single pixel budget; rectangular sizes map to
+      // the equivalent square budget rounded to its 32px step.
+      const budget = parts.length === 2 ? Math.round(Math.sqrt(resW * resH) / 32) * 32 : resW;
       for (const node of Object.values(wf)) {
         if (!node.inputs) continue;
         if (node.class_type === "TextEncodeQwenImage21" && Object.hasOwn(node.inputs, "resolution")) {
-          node.inputs.resolution = resolution;
+          node.inputs.resolution = budget;
+        }
+        if (node.class_type === "IntMathOperation" && typeof node.inputs.a === "number") {
+          const title = String((node._meta && node._meta.title) || "").toLowerCase();
+          if (title === "width") node.inputs.a = resW;
+          else if (title === "height") node.inputs.a = resH;
         }
         if (!["EmptyLatentImage", "EmptyFlux2LatentImage", "EmptySD3LatentImage",
-          "EmptyHiDreamO1LatentImage", "Flux2Scheduler"].includes(node.class_type)) continue;
+          "EmptyHiDreamO1LatentImage", "EmptyLTXVLatentVideo", "LTXVImgToVideo",
+          "Flux2Scheduler"].includes(node.class_type)) continue;
         // Only literal dims may be overridden. Linked dims ([node, slot])
         // derive size from the reference image (Flux Kontext/Klein edit) —
         // overwriting them with a square forces wrong proportions.
-        if (typeof node.inputs.width === "number") node.inputs.width = resolution;
-        if (typeof node.inputs.height === "number") node.inputs.height = resolution;
+        if (typeof node.inputs.width === "number") node.inputs.width = resW;
+        if (typeof node.inputs.height === "number") node.inputs.height = resH;
       }
     }
   }
@@ -206,16 +226,26 @@ function buildWorkflow(preset, opts) {
 // for 8 steps on the Arc 130T, so 8 steps get 11min and 20 steps get 23min.
 function generationTimeoutMs(preset, opts = {}) {
   const allowedResolutions = new Set([512, 768, 1024, 1536]);
-  const resolution = allowedResolutions.has(Number(opts.resolution)) ? Number(opts.resolution) : null;
-  let width = resolution || 1024;
-  let height = resolution || 1024;
+  const resParts = String(opts.resolution ?? "").split("x").map((s) => Number(s.trim()));
+  let width = 1024;
+  let height = 1024;
+  let hasCustomRes = false;
+  if (resParts.length === 2 && allowedResolutions.has(resParts[0]) && allowedResolutions.has(resParts[1])) {
+    width = resParts[0];
+    height = resParts[1];
+    hasCustomRes = true;
+  } else if (resParts.length === 1 && allowedResolutions.has(resParts[0])) {
+    width = resParts[0];
+    height = resParts[0];
+    hasCustomRes = true;
+  }
   let batch = 1;
   let steps = 0;
   let workflowCfg = 0;
   for (const node of Object.values((preset && preset.workflow) || {})) {
     if (["EmptyLatentImage", "EmptySD3LatentImage", "EmptyFlux2LatentImage",
       "EmptyHiDreamO1LatentImage", "Flux2Scheduler"].includes(node.class_type) && node.inputs) {
-      if (resolution == null) {
+      if (!hasCustomRes) {
         width = Number(node.inputs.width) || width;
         height = Number(node.inputs.height) || height;
       }

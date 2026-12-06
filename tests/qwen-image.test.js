@@ -60,6 +60,8 @@ const fastEdit = comfy.buildWorkflow(edit, { prompt: "x", resolution: 768 });
 assert.equal(fastEdit["5"].inputs.resolution, 768, "chat resolution must reach the edit conditioning node");
 const pcEdit = comfy.buildWorkflow(edit, { prompt: "x", resolution: "768x768" });
 assert.equal(pcEdit["5"].inputs.resolution, 768, "PC WxH resolution must also reach the edit node");
+const rectEdit = comfy.buildWorkflow(edit, { prompt: "x", resolution: "512x1024" });
+assert.equal(rectEdit["5"].inputs.resolution, 736, "rectangular PC size must map to the sqrt pixel budget");
 assert.equal(comfy.buildWorkflow(edit, { prompt: "x", vividness: 0 })["5"].inputs.prompt, "x",
   "vividness 0 must leave the prompt alone");
 assert.match(comfy.buildWorkflow(edit, { prompt: "x", vividness: 1 })["5"].inputs.prompt, /vivid/i);
