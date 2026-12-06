@@ -48,6 +48,23 @@ The mobile chat (`/chat`) today keeps exactly one conversation in `localStorage[
 - Global JSON body limit raised to 10mb (local app; thumbnails accumulate).
 - `localStorage["figurineChat"]` is migrated once (when the server has zero sessions) and then removed; the key is no longer written.
 
+## Amendment (2026-12-06): self-selected profiles
+
+The human partner asked how the system knows who is visiting. There is no
+real identity/authentication in this app (open-by-design tunnel, decided
+earlier). Instead, sessions gain a client-chosen **profile name** namespace:
+
+- The browser stores its profile name in `localStorage["figurineProfile"]`;
+  the user picks/changes it from the sidebar.
+- Every session record carries `owner` (the creator's profile name, max 40
+  chars, set at creation and immutable afterwards).
+- `GET /api/chats?owner=<name>` returns that profile's sessions **plus**
+  unassigned legacy sessions (`owner: ""`), so migrated history never
+  disappears. Without the parameter it returns everything (back-compatible).
+- This is separation by convenience, **not security**: anyone can type any
+  profile name. It exists so several people sharing one machine/link do not
+  trip over each other's session lists.
+
 ## Left to the human partner
 
 Nothing blocking.
