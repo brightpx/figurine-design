@@ -64,8 +64,9 @@ async function main() {
     await new Promise((r) => listener.once("listening", r));
     const base = `http://127.0.0.1:${listener.address().port}`;
     const req = await (await fetch(base + "/api/presets/krea2-noct/requirements")).json();
-    assert.ok(req.missing.some((m) => m.name === name),
-      "requirements must report the Noct DiT missing in an empty model tree");
+    const ditPath = modelCatalog.installedPath(entry);
+    assert.equal(req.missing.some((m) => m.name === name), !fs.existsSync(ditPath),
+      "requirements must report the Noct DiT missing iff it is absent on disk");
     const models = (await (await fetch(base + "/api/models")).json()).models;
     assert.ok(models.some((m) => m.name === name), "/api/models must expose the Noct DiT");
     console.log("figurine-krea2-noct tests PASS");

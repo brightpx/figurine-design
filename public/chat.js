@@ -479,7 +479,10 @@
   }
 
   function elapsedText(message) {
-    const start = Number(message.startedAt || message.createdAt || Date.now());
+    // startedAt/createdAt may be epoch numbers (local) or ISO strings (server).
+    const raw = (message && (message.startedAt || message.createdAt)) || Date.now();
+    const parsed = typeof raw === "number" ? raw : Date.parse(raw);
+    const start = Number.isFinite(parsed) ? parsed : Date.now();
     return Math.max(0, Math.floor((Date.now() - start) / 1000));
   }
 

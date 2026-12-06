@@ -62,10 +62,10 @@ function fakeEl(tag) {
   const el = { tagName: String(tag||"").toUpperCase(), children: [], attrs: {}, classList:{add(){},remove(){},contains(){return false;}},
     style:{},
     setAttribute(k,v){this.attrs[k]=String(v);}, getAttribute(k){return Object.prototype.hasOwnProperty.call(this.attrs,k)?this.attrs[k]:null;},
+    querySelector(sel){ const cls=String(sel||"").replace(/^\./,""); const walk=(el)=>{ for(const c of (el.children||[])){ if(String(c.className||"").includes(cls)) return c; const hit=walk(c); if(hit) return hit; } return null; }; return walk(this); },
     removeAttribute(k){delete this.attrs[k];},
     appendChild(c){this.children.push(c); c.parentElement=this; return c;}, removeChild(c){const i=this.children.indexOf(c); if(i>=0)this.children.splice(i,1);},
     replaceChildren(...n){this.children=[]; n.forEach(x=>this.appendChild(x));},
-    querySelector(sel){ return null; },
     addEventListener(t,fn){(this.listeners=this.listeners||{})[t]=fn;},
     value:"", textContent:"", label:"", title:"", disabled:false, files:[], parentElement:null, scrollTop:0, scrollHeight:100 };
   Object.defineProperty(el, "firstChild", { get(){ return this.children[0]||null; } });
@@ -88,7 +88,7 @@ function fakeEl(tag) {
       if(u==="/api/presets") return Promise.resolve({ok:true,json:()=>Promise.resolve({presets:[{id:"krea2-turbo",name:"Krea 2 Turbo",category:"create-images",mediaType:"image",unsupported:false}]})});
       if(u.includes("/requirements")) return Promise.resolve({ok:true,json:()=>Promise.resolve({missing:[]})});
       if(u==="/api/generate-image") return Promise.resolve({ok:true,json:()=>Promise.resolve({id:"j2",status:"queued",queue:{position:1,remaining:0,queued:1,running:1}})});
-      if(u.startsWith("/api/jobs/")) return Promise.resolve({ok:true,json:()=>Promise.resolve({id:"j1",status:"running",queue:{position:null,remaining:0,queued:1,running:1}})});
+      if(u.startsWith("/api/jobs/")) return Promise.resolve({ok:true,json:()=>Promise.resolve({id:"j1",status:"running",startedAt:new Date(Date.now()-90000).toISOString(),queue:{position:null,remaining:0,queued:1,running:1}})});
       return Promise.resolve({ok:true,json:()=>Promise.resolve({})});
     }, Promise, setTimeout: () => 0, clearTimeout: () => {}, console, FormData, Blob, URL:{createObjectURL:()=>"", revokeObjectURL:()=>{}} };
   vm.runInNewContext(js, sandbox);
@@ -98,6 +98,12 @@ function fakeEl(tag) {
   els.chatComposer.listeners.submit({preventDefault(){}});
   await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r)); await new Promise(r=>setImmediate(r));
   assert.ok(calls.some(c=>c.url==="/api/generate-image"), "send while a job is running must still hit the generation endpoint");
+  // Elapsed text must show real seconds for ISO-string startedAt, never NaN.
+  const progressTexts = [];
+  (function walk(node) { if (!node) return; if (String(node.className || "").includes("chatProgressLabel")) progressTexts.push(String(node.textContent || "")); (node.children || []).forEach(walk); })(els.chatMessages);
+  assert.ok(progressTexts.some((t) => /รอมาแล้ว \d+ วิ/.test(t)),
+    "progress text must show numeric elapsed seconds: " + progressTexts.join(" | "));
+  assert.ok(!progressTexts.some((t) => t.includes("NaN")), "elapsed must never render NaN");
 
   // Rapid double-send: job creation must stay in bubble order even when the
   // first send's requirements scan is slow (delayed below). Without client
