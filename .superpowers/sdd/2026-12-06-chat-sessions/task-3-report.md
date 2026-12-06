@@ -289,3 +289,96 @@ preserved (LF). No server files touched; no new dependencies; no subagents.
   single already-issued request inside a switched-away flow may still complete
   server-side, but its results are discarded client-side and no `PUT` is sent to
   a foreign session.
+
+## Final-review fixes
+
+### Important: queued sends capture their session too late (`public/chat.js`)
+
+Root cause: `submitComposer` appended the user bubble immediately but deferred
+`send()` through `creationChain`, and `send()` read `activeSessionId` only when
+the chain reached it. A second send queued behind the first (rapid double-send)
+that ran after a session switch captured the NEW session: its assistant bubble
+landed in the wrong session, `contextFor` fell back to the new session's
+messages, and the old session kept a user bubble with no assistant. Related
+window: submitting while `activeSessionId === null` (during `openSession`
+fetch / `createSession` POST) captured `null`, and `null === null` passed the
+`activeSessionId !== sessionId` guards in `postGeneration`, creating a server
+job persisted to no session.
+
+Fix:
+
+- **Capture at append time.** `submitComposer` captures
+  `const sessionId = activeSessionId` synchronously with `append(msg)` (when
+  the user bubble is appended) and threads it through `creationChain` into
+  `send(msg, file, sessionId)`.
+- **`send` signature changed** to `send(message, file, sessionId)`; all callers
+  updated. Retry flow `retryMessage` captures `sessionId` at its own submit
+  time and passes it through. (`continueAfterDownload` calls `postGeneration`
+  directly, not `send`.)
+- **Explicit null guard.** `submitComposer` does not queue any send when the
+  captured id is `null`/`undefined`/`""` (no owning session; a bubble appended
+  with no session flushes nowhere). `send` returns early on a
+  `null`/`undefined`/`""` captured id. `postGeneration` additionally returns
+  early when its own captured session id is `null`/`undefined`/`""`, so
+  `null === null` can never create an orphan server job.
+- **All work bound to the captured session.** `send` computes
+  `stillBound() = activeSessionId === sessionId && messages.some(m => m && m.id === message.id)`
+  and requires it (captured id non-null AND user message still a member of the
+  captured session's messages) **before `assistantFor`** and **before
+  `postGeneration`**. If the session is no longer active it neither appends an
+  assistant bubble in the current view nor calls `postGeneration`/job creation.
+  The user bubble was already persisted (flush on switch snapshots `messages`);
+  the old session keeps the user message without an assistant — no
+  cross-session contamination, no orphan server job. `contextFor` is only
+  reached while bound, so it can no longer fall back to the new session's
+  messages. Keeps working with the active `messages` array only while
+  `activeSessionId === capturedId`.
+- **After each `await`, re-check `stillBound()`.** `send` re-checks captured
+  id === `activeSessionId` AND user-message membership after `createThumbnail`,
+  after `/api/presets/:id/requirements`, before `postGeneration`, after
+  `postGeneration`, and in the `catch` handler; early-return otherwise. Never
+  appends an assistant bubble when checks fail. `postGeneration`'s existing
+  re-checks after its own `await`s (`sourceBlob`, job POST) are retained.
+- **Keeps Scenario I green:** switching inside `send` still aborts creation
+  for the old session; no `/api/generate-image`, no assistant in the new view.
+
+### Behavioral test (TDD)
+
+Added **Scenario N** to `tests/chat-flow.test.js` (mirroring Scenario I
+style). Two sessions `s1`/`s2`. Delay the first generation POST
+(`/api/generate-image`); rapid double-send in `s1` so a second send chains
+behind the first on `creationChain`; `openSession("s2")` while the second send
+is still chained; release the first generation POST.
+
+- **RED (before fix):**
+  `AssertionError [ERR_ASSERTION]: the chained second send must not create a generation job after switching sessions\n\n2 !== 1`
+- **GREEN (after fix):** `node tests/chat-flow.test.js` → `figurine-chat-flow tests PASS`.
+
+Asserts: no assistant bubble and no generation job created for the second
+send; `genCalls` has length 1 (`["first"]`); first session's server-stub
+messages contain both user bubbles (`first`, `second`) and no foreign
+assistant bubble (no assistant whose `sourceMessageId` is the second user id);
+second session's server-stub messages unchanged; active second session's view
+unchanged. `postGeneration` null-window (`activeSessionId === null`) verified
+to create no server job.
+
+### Minor: owner-filter at assignment in `loadSessions`
+
+`loadSessions` now filters `(session.owner || "") === profileName` when
+assigning `sessionList`, so the raw list (not just `renderSessionList`) is
+owner-clean for migration gating, empty checks, and target selection. Existing
+`renderSessionList` filter retained (defense in depth). Scenario L extended:
+added assertion that `getSessionList()` excludes a foreign-owner row. Scenario
+E (profile isolation) still green.
+
+### Test evidence (final-review fix round)
+
+```
+node tests/chat-flow.test.js   -> figurine-chat-flow tests PASS
+node tests/chat-ui.test.js     -> figurine-chat-ui tests PASS
+npm test                       -> all suites PASS (exit 0)
+```
+
+i.e. `node tests/chat-flow.test.js && node tests/chat-ui.test.js && npm test`.
+No server changes; no new dependencies; no subagents. Files changed:
+`public/chat.js`, `tests/chat-flow.test.js`, this report.

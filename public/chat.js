@@ -384,14 +384,18 @@
       return false;
     }
     if (requestedProfile !== profileName) return false;
-    sessionList = list.filter((session) => session && session.id).map((session) => ({
-      id: String(session.id),
-      title: session.title || DEFAULT_TITLE,
-      owner: session.owner || "",
-      createdAt: session.createdAt,
-      updatedAt: session.updatedAt,
-      messageCount: Number(session.messageCount) || 0,
-    }));
+    // Owner-filter at assignment: the raw list drives migration gating, empty
+    // checks and target selection, not just what renderSessionList renders.
+    sessionList = list
+      .filter((session) => session && session.id && (session.owner || "") === profileName)
+      .map((session) => ({
+        id: String(session.id),
+        title: session.title || DEFAULT_TITLE,
+        owner: session.owner || "",
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+        messageCount: Number(session.messageCount) || 0,
+      }));
     renderSessionList();
     if (!sessionList.length) {
       const legacy = readLegacyHistory();
@@ -1110,6 +1114,9 @@
   async function postGeneration(message, assistant, file, context) {
     // Capture the owning session; a switch mid-flight must discard this send.
     const sessionId = activeSessionId;
+    // Never create a server job persisted to no session (null === null must
+    // not slip through the stale checks below).
+    if (sessionId === null || sessionId === undefined || sessionId === "") return;
     const preset = localPreset(message.presetId);
     const type = outputType(message.presetId);
     const edit = !!(preset && preset.category === "edit-images");
@@ -1176,14 +1183,23 @@
     }
   }
 
-  async function send(message, file) {
+  async function send(message, file, sessionId) {
     if (!message || typeof message !== "object") return;
-    // Capture the owning session; a switch mid-flight must discard this send.
-    const sessionId = activeSessionId;
+    // The owning session was captured at submit time; bound ALL work to it.
+    // A queued send must never adopt whichever session is active when it runs,
+    // and must never run with no owning session at all.
+    if (sessionId === null || sessionId === undefined || sessionId === "") return;
+    // Keep working with the active messages array only while it still belongs
+    // to the captured session, and require the user message to still be a
+    // member of that session's messages.
+    const stillBound = () =>
+      activeSessionId === sessionId && messages.some((m) => m && m.id === message.id);
+    // Require a bound session before creating any assistant bubble.
+    if (!stillBound()) return;
     const presetId = String(message.presetId || "").trim();
     const assistant = assistantFor(message, presetId);
     if (!presetId) {
-      if (activeSessionId !== sessionId) return;
+      if (!stillBound()) return;
       updateMessage(assistant.id, {
         status: "failed",
         error: "กำลังโหลดรายชื่อโมเดลหรือยังไม่ได้เลือกโมเดล กรุณาเลือกโมเดลก่อนส่ง",
@@ -1195,7 +1211,7 @@
       if (file) {
         const thumbnail = await createThumbnail(file);
         // Re-check after the await; never persist/patch another session.
-        if (activeSessionId !== sessionId) return;
+        if (!stillBound()) return;
         if (thumbnail) {
           message.imageUrl = thumbnail;
           updateMessage(message.id, { imageUrl: thumbnail });
@@ -1203,7 +1219,7 @@
       }
       const requirements = await requestJson("/api/presets/" + encodeURIComponent(presetId) + "/requirements");
       // Re-check after the await; a switch must stop job creation entirely.
-      if (activeSessionId !== sessionId) return;
+      if (!stillBound()) return;
       const missing = Array.isArray(requirements.missing) ? requirements.missing : [];
       if (missing.length) {
         updateMessage(assistant.id, {
@@ -1217,11 +1233,13 @@
         return;
       }
       // Re-check before calling postGeneration.
-      if (activeSessionId !== sessionId) return;
+      if (!stillBound()) return;
       await postGeneration(message, assistant, file, contextFor(message));
+      // Re-check after the await; nothing may act for a session we left.
+      if (!stillBound()) return;
     } catch (error) {
       // A failure in a session we already left must not touch this one.
-      if (activeSessionId !== sessionId) return;
+      if (!stillBound()) return;
       updateMessage(assistant.id, { status: "failed", error: errorText(error), modelRequirements: null });
     }
   }
@@ -1355,7 +1373,9 @@
     }
     // Re-check after the await; never retry into a different session.
     if (activeSessionId !== sessionId) return;
-    send(source, sourceFiles.get(source.id) || null);
+    // Pass the session captured at retry time; send re-verifies it is still
+    // active and that the source message is still a member of it.
+    send(source, sourceFiles.get(source.id) || null, sessionId);
   }
 
   async function restore() {
@@ -1667,6 +1687,12 @@
 
     try {
       append(msg);
+      // Capture the owning session at append time (when the user bubble is
+      // appended); a queued send must stay bound to the session the user
+      // bubble was appended to, not to whichever session is active when the
+      // chain reaches it. No owning session means no send at all (the bubble
+      // simply flushes nowhere).
+      const sessionId = activeSessionId;
       input.value = "";
       pendingFile = null;
       const attach = byId("chatAttach");
@@ -1677,8 +1703,8 @@
       }
 
       const handler = typeof api.send === "function" ? api.send : onSend;
-      if (typeof handler === "function") {
-        const run = () => handler(msg, file);
+      if (typeof handler === "function" && sessionId !== null && sessionId !== undefined && sessionId !== "") {
+        const run = () => handler(msg, file, sessionId);
         creationChain = creationChain.then(run, run).catch(() => {});
       }
     } finally {

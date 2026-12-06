@@ -713,6 +713,87 @@ function boot(options) {
       "the new session's server record must not receive the old send");
   }
 
+  // Scenario N: a queued send binds to the session captured at submit time.
+  // Delay the first generation POST, queue a second send (rapid double-send),
+  // switch session while the second send is still chained, then release.
+  {
+    const presets = [{
+      id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images",
+      mediaType: "image", unsupported: false,
+    }];
+    const genCalls = [];
+    let releaseFirstGen = null;
+    let genSeen = 0;
+    const s2Original = [{ id: "s2m", role: "user", type: "text", text: "s2 only" }];
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "s1", title: "S1", messages: [] },
+        { id: "s2", title: "S2", messages: s2Original.map((m) => Object.assign({}, m)) },
+      ],
+      presets,
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-image") {
+          genSeen++;
+          genCalls.push(JSON.parse(fetchOptions.body).prompt);
+          if (genSeen === 1) {
+            // Hold the first generation POST so the second send chains behind it.
+            return new Promise((resolve) => {
+              releaseFirstGen = () => resolve(ok({ id: "job-first", status: "queued" }));
+            });
+          }
+          return ok({ id: "job-" + genSeen, status: "queued" });
+        }
+        if (url.startsWith("/api/jobs/")) return ok({ id: "jx", status: "running" });
+        if (url.includes("/api/comfy/progress")) return ok({});
+        return ok({});
+      },
+    });
+    await flush(10);
+    box.els.chatModelPicker.value = "krea2-turbo";
+    // First send in s1; its generation POST stays pending.
+    box.els.chatPrompt.value = "first";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(6);
+    assert.ok(releaseFirstGen, "the first generation POST must be in flight");
+    // Rapid double-send: second send queued behind the first on creationChain.
+    box.els.chatPrompt.value = "second";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(4);
+    // Switch session while the second send is still chained.
+    await box.sandbox.window.ChatUI.openSession("s2");
+    await flush(6);
+    // Release the first generation POST; let every queued continuation run.
+    releaseFirstGen();
+    await flush(14);
+    box.timers.run(400);
+    await flush(8);
+    // No assistant bubble and no generation job created for the second send.
+    assert.equal(genCalls.length, 1,
+      "the chained second send must not create a generation job after switching sessions");
+    assert.deepEqual(genCalls, ["first"], "only the first send may POST a generation");
+    const s1 = box.chatApi.store.get("s1");
+    const s2 = box.chatApi.store.get("s2");
+    // First session keeps both user bubbles and no foreign assistant bubble.
+    assert.ok(s1.messages.some((m) => m.role === "user" && m.text === "first"),
+      "first session must keep the first user bubble");
+    assert.ok(s1.messages.some((m) => m.role === "user" && m.text === "second"),
+      "first session must keep the second user bubble");
+    const secondUser = s1.messages.find((m) => m.role === "user" && m.text === "second");
+    assert.ok(secondUser, "the second user bubble must exist in the first session");
+    assert.ok(!s1.messages.some((m) => m.role === "assistant" && m.sourceMessageId === secondUser.id),
+      "no assistant bubble may be created for the second send in the first session");
+    // Second session is unchanged on the server and in the view.
+    assert.deepEqual(s2.messages, s2Original,
+      "the second session's messages must be unchanged");
+    assert.ok(!s2.messages.some((m) => m.role === "assistant"),
+      "no foreign assistant bubble may land in the second session");
+    assert.deepEqual(bubbleTexts(box.els.chatMessages), ["s2 only"],
+      "the active second session's view must not receive the queued send's bubble");
+  }
+
   // Scenario J: a failed legacy migration deletes its orphan and keeps the seed.
   {
     let putUrl = null;
@@ -811,6 +892,11 @@ function boot(options) {
     assert.ok(titles.includes("Alice chat"), "the own session must render");
     assert.ok(!titles.includes("Foreign chat"),
       "another profile's summary must never render even if the server leaks it");
+    // Owner filter applies at assignment, not just at render time.
+    const list = box.sandbox.window.ChatUI.getSessionList();
+    assert.ok(list.some((s) => s.id === "a1"), "the own session stays in sessionList");
+    assert.ok(!list.some((s) => s.id === "x1" || s.owner !== "Alice"),
+      "a foreign-owner row must not enter sessionList at all");
   }
 
   // Scenario M: deleting the active session waits for an in-flight save first.
