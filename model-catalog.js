@@ -89,7 +89,9 @@ function importFromCache(entry) {
 function installedPath(entry) {
   const parts = entry.name.split("/");
   const flat = parts.slice(0, 2).join("---");
-  return path.join(PLAYGROUND_MODELS, entry.type, flat, ...parts.slice(2));
+  // Optional per-entry root (e.g. models that no longer fit on C:).
+  const base = entry.root || PLAYGROUND_MODELS;
+  return path.join(base, entry.type, flat, ...parts.slice(2));
 }
 
 function list() {

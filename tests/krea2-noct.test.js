@@ -28,6 +28,8 @@ async function main() {
   assert.equal(entry.id, Buffer.from(`unet::${name}`).toString("base64"));
   assert.ok(Math.abs(entry.gb - 12.57) < 0.2, `gb must be ~12.57, got ${entry.gb}`);
   assert.equal(path.basename(modelCatalog.installedPath(entry)), "KreaNoct_V4_int8_convrot.safetensors");
+  assert.ok(modelCatalog.installedPath(entry).startsWith("D:\\figurine-models"),
+    "Noct DiT must be stored on drive D (C: is full)");
 
   const unet = Object.values(preset.workflow).find((n) => n.class_type === "UNETLoader");
   assert.equal(unet.inputs.unet_name,

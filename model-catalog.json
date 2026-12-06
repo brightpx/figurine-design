@@ -777,6 +777,7 @@
     "repoId": "Noctaluna/Krea2-Noct-Uncensored",
     "filename": "KreaNoct_V4_int8_convrot.safetensors",
     "preset": "Krea2 Noct Uncensored",
-    "gb": 12.57
+    "gb": 12.57,
+    "root": "D:\\figurine-models"
   }
 ]
