@@ -324,31 +324,57 @@ app.post("/api/translate", async (req, res) => {
       .replace(/&(?:#39|apos);/g, "'")
       .replace(/&amp;/g, "&");
   }
+  // MyMemory rejects queries over 500 chars (returning the literal error
+  // text as the "translation"), so long prompts are chunked per service.
+  function splitChunks(value, max) {
+    const chunks = [];
+    let rest = String(value);
+    while (rest.length > max) {
+      let cut = rest.lastIndexOf("\n", max);
+      if (cut <= 0) cut = rest.lastIndexOf(" ", max);
+      if (cut <= 0) cut = rest.lastIndexOf(".", max);
+      if (cut <= 0) cut = max;
+      const code = rest.charCodeAt(cut - 1);
+      if (code >= 0xd800 && code <= 0xdbff) cut--;
+      chunks.push(rest.slice(0, cut));
+      rest = rest.slice(cut);
+    }
+    if (rest) chunks.push(rest);
+    return chunks;
+  }
+  const curlText = (url) => new Promise((resolve, reject) => {
+    execFile("curl.exe", ["-s", "--max-time", "15", url],
+      { windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
+      (err, out) => err ? reject(err) : resolve(out));
+  });
+
   const services = [
     {
       name: "mymemory",
-      url: () => {
+      maxChunk: 450,
+      url: (chunk) => {
         const u = new URL("https://api.mymemory.translated.net/get");
-        u.searchParams.set("q", text);
+        u.searchParams.set("q", chunk);
         u.searchParams.set("langpair", `${from}|${to}`);
         return u.toString();
       },
       parse: (out) => {
         const data = JSON.parse(out);
         const value = data && data.responseData && data.responseData.translatedText;
-        if (!value || /MYMEMORY WARNING|INVALID LANGUAGE PAIR/i.test(value)) return "";
+        if (!value || /MYMEMORY WARNING|INVALID LANGUAGE PAIR|MAX ALLOWED QUERY/i.test(value)) return "";
         return decodeEntities(value).trim();
       },
     },
     {
       name: "google",
-      url: () => {
+      maxChunk: 1800,
+      url: (chunk) => {
         const u = new URL("https://translate.googleapis.com/translate_a/single");
         u.searchParams.set("client", "gtx");
         u.searchParams.set("sl", from);
         u.searchParams.set("tl", to);
         u.searchParams.set("dt", "t");
-        u.searchParams.set("q", text);
+        u.searchParams.set("q", chunk);
         return u.toString();
       },
       parse: (out) => {
@@ -360,13 +386,20 @@ app.post("/api/translate", async (req, res) => {
 
   for (const service of services) {
     try {
-      const stdout = await new Promise((resolve, reject) => {
-        execFile("curl.exe", ["-s", "--max-time", "15", service.url()],
-          { windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
-          (err, out) => err ? reject(err) : resolve(out));
-      });
-      const translated = process.env.TRANSLATE_MOCK || service.parse(stdout);
-      if (translated) return res.json({ text: translated, from, to, provider: service.name });
+      const parts = [];
+      for (const chunk of splitChunks(text, service.maxChunk)) {
+        const stdout = await curlText(service.url(chunk));
+        let translated;
+        if (process.env.TRANSLATE_MOCK === "ECHO500") {
+          translated = chunk.length > 500 ? "MAX ALLOWED QUERY : 500 CHARS" : chunk;
+        } else {
+          translated = process.env.TRANSLATE_MOCK || service.parse(stdout);
+        }
+        if (!translated || /MAX ALLOWED QUERY/i.test(translated)) throw new Error("service rejected chunk");
+        parts.push(translated);
+      }
+      const joined = parts.join("").trim();
+      if (joined) return res.json({ text: joined, from, to, provider: service.name });
     } catch (_) { /* try the next service */ }
   }
   return res.status(502).json({ error: "translation unavailable" });

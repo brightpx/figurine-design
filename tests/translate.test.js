@@ -41,6 +41,21 @@ async function main() {
   const body = JSON.parse(text);
   assert.equal(body.text, "astronaut");
 
+  // Long text: MyMemory rejects queries over 500 chars with the literal text
+  // "MAX ALLOWED QUERY : 500 CHARS". The endpoint must chunk instead of
+  // returning that error string as the translation.
+  process.env.TRANSLATE_MOCK = "ECHO500";
+  const longText = Array.from({ length: 1200 }, (_, i) => String.fromCharCode(0x0e01 + (i % 40))).join("");
+  const longRes = await fetch(base + "/api/translate", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: longText }),
+  });
+  const longBody = await longRes.json();
+  assert.equal(longRes.status, 200, JSON.stringify(longBody).slice(0, 200));
+  assert.equal(longBody.text, longText, "long text must be chunk-translated intact");
+  assert.notEqual(longBody.text, "MAX ALLOWED QUERY : 500 CHARS");
+  process.env.TRANSLATE_MOCK = "astronaut";
+
   await new Promise((resolve) => listener.close(resolve));
   listener.stopRunner();
   console.log("figurine-translate tests PASS");
