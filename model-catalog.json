@@ -869,6 +869,17 @@
     "root": "D:\\figurine-models"
   },
   {
+    "id": "dW5ldDo6dW5zbG90aC9Rd2VuLUltYWdlLUVkaXQtMjUxMS1HR1VGL3F3ZW4taW1hZ2UtZWRpdC0yNTExLVE0X0tfTS5nZ3Vm",
+    "name": "unsloth/Qwen-Image-Edit-2511-GGUF/qwen-image-edit-2511-Q4_K_M.gguf",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "unsloth/Qwen-Image-Edit-2511-GGUF",
+    "filename": "qwen-image-edit-2511-Q4_K_M.gguf",
+    "preset": "Qwen-Image-Edit-2511 NSFW",
+    "gb": 11.96,
+    "root": "D:\\figurine-models"
+  },
+  {
     "id": "Y2xpcDo6Q29tZnktT3JnL0h1bnl1YW5WaWRlb18xLjVfcmVwYWNrYWdlZC9zcGxpdF9maWxlcy90ZXh0X2VuY29kZXJzL3F3ZW5fMi41X3ZsXzdiX2ZwOF9zY2FsZWQuc2FmZXRlbnNvcnM=",
     "name": "Comfy-Org/HunyuanVideo_1.5_repackaged/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
     "type": "clip",

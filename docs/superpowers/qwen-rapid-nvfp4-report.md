@@ -223,3 +223,49 @@ Probe sequence (each = preset's exact loader chain via `comfy.buildWorkflow`, st
 - `tests/nsfw-edit-presets.test.js` — 2511 pins → fp8mixed (requiredModels/workflow/catalog gb 19.12), int8-kept assertion; `tests/qwen-rapid-nvfp4.test.js` — verdict comment refreshed (assertions unchanged: unsupported, Thai reason naming NVFP4/qwen2). `tests/edit-presets-defaults.test.js` pins unchanged (Rapid already in UNSUPPORTED table; 2511 remains covered by nsfw suite).
 - `docs/superpowers/qwen-rapid-nvfp4-report.md` — this section.
 - No `comfy.js`/`server.js` changes; no global ComfyUI launch-arg changes; ComfyUI-GGUF untouched (already upstream HEAD). Model files on D: unchanged except the new fp8mixed download (20,533,762,817 B). ComfyUI was restarted clean between probes (queue-idle kills of the `:49001` listener only); app server on `:3000` re-reads catalogs per request, no restart needed — verified via requirements endpoints.
+
+## 2511 GGUF Q4_K_M Arc attempt
+
+Date: 2026-12-07 (follow-up, human-approved scope: switch `qwen-image-2511-edit-nsfw` diffusion to GGUF Q4_K_M; XPU-only bar unchanged; delete unusable files instead of keeping dead weight). Verdict: **PASS — preset now `unsupported:false`, running on Intel Arc XPU via `UnetLoaderGGUF`.**
+
+### Download
+
+- HF API (`unsloth/Qwen-Image-Edit-2511-GGUF?blobs=true`): `qwen-image-edit-2511-Q4_K_M.gguf` = **12,842,830,432 B** (11.9608 GiB → catalog gb 11.96).
+- New model-catalog entry (NVFP4 precedent): type `unet`, root `D:\figurine-models`, name `unsloth/Qwen-Image-Edit-2511-GGUF/qwen-image-edit-2511-Q4_K_M.gguf`, repoId `unsloth/Qwen-Image-Edit-2511-GGUF`, filename `qwen-image-edit-2511-Q4_K_M.gguf`, id base64 `unet::<name>`.
+- Downloaded via app (`POST /api/models/download`, parts+assembly ~8.5 min wall while user jobs ran; queue-idle gated before probes) to `D:\figurine-models\unet\unsloth---Qwen-Image-Edit-2511-GGUF\qwen-image-edit-2511-Q4_K_M.gguf`; **disk size verified exactly 12,842,830,432 B**.
+
+### Rewire + probe
+
+- Preset node `1`: `UNETLoader` → **`UnetLoaderGGUF`** (verified via `object_info/UnetLoaderGGUF` on :49001; enum contains `unsloth---Qwen-Image-Edit-2511-GGUF\qwen-image-edit-2511-Q4_K_M.gguf` after download, same folder-prefix pattern as the NVFP4 preset), `weight_dtype` input dropped (GGUF loader has none). MCNL `LoraLoaderModelOnly` now chained after the GGUF node; encoder (`qwen_2.5_vl_7b_fp8_scaled`, `CLIPLoader qwen_image`), VAE, EditPlus, ConditioningZeroOut, KSampler (40/4/euler/simple), settings unchanged. `requiredModels[0]` → GGUF path. No ComfyUI restart needed for the enum (live re-scan); ComfyUI was restarted clean at idle anyway before the probe (22,825 MB free after kill).
+- **Direct probe** (steps=1, cfg=4, euler/simple, 256×256 source `probe-256.jpg`, preset loader chain incl. MCNL; prompt `37b9ee14-6f22-495b-98d7-6b5d7ab155a6`): **SUCCESS in 153 s**, output `probe-gguf2511_00001_.png`. Verbatim XPU evidence from ComfyUI log:
+
+  ```
+  [INFO] Device: xpu:0 Intel(R) Arc(TM) 130T GPU (16GB)
+  [INFO] Requested to load QwenImage
+  [INFO] Unloaded partially: 7910.28 MB freed, 0.00 MB remains loaded, 3118.50 MB buffer reserved, lowvram patches: 0
+  [INFO] loaded completely; 15310.15 MB usable, 12355.67 MB loaded, full load: True
+  [INFO] Prompt executed in 150.92 seconds
+  ```
+
+  Q4_K uses city96's torch dequantizer (`dequantize_blocks_Q4_K`) — **zero** `Falling back to numpy dequant` lines (contrast NVFP4 B3), so diffusion dequant+compute ran on XPU, satisfying the XPU-only bar. Free RAM after probe: 6,564 MB (models resident; normal ComfyUI offload behavior).
+
+### App smoke
+
+- App `:3000` restarted per protocol (`node --check server.js` OK; killed only listener pid from netstat; `Start-Process` detached; `/api/jobs/queue` verified) after flipping `unsupported:false` (required: `/api/generate-edit` rejects unsupported presets) — a resumed user job completed first (queue-idle gate, 722 s wait).
+- `POST /api/generate-edit`: fictional base, benign swimsuit-change prompt (same as prior smokes), `resolution 512x512`, seed 42, **`steps=1, cfg=1` override** for time-boxing (preset defaults remain template 40/4; note the preset's `FluxKontextImageScale` makes output ~1MP from the source — `resolution` does not shrink it). Job `e163866a-aebf-40e0-ab04-265797d0c48a` (ComfyUI prompt `2b50c281-7469-4848-8e8a-a0a37a6f5680`): **done in 161 s**, requirements `missing=[]`. Output 880×1184 PNG; vs source (venv PIL): **meanAbsDiff 26.41, 42.2% pixels >15** — a real re-render, not a no-op (1-step quality is not a quality claim; template 40/4 is the production recipe).
+
+### Safetensors deletion (amendment, after verdict recorded)
+
+Both proven-crashing ~20.5GB safetensors deleted via catalog `installedPath()` (asserted under `D:\figurine-models\` before each rm), sequence after GGUF PASS:
+
+| File | Bytes freed | Path after |
+|---|---|---|
+| `qwen_image_edit_2511_int8_convrot.safetensors` (+`.lock` 1B) | 20,499,083,824 | `Test-Path` = **False** |
+| `qwen_image_edit_2511_fp8mixed.safetensors` (+`.lock` 1B) | 20,533,762,817 | `Test-Path` = **False** |
+
+Total freed **41,032,846,643 B** (~38.2 GiB). **Catalog entries for both kept** (Models page can re-download if an XPU `load_torch_file` fix arrives). Encoder (`qwen_2.5_vl_7b_fp8_scaled`), VAE, MCNL LoRA, and the new GGUF file untouched. Final requirements: `missing=[]` for `qwen-image-2511-edit-nsfw` (GGUF present; deletions irrelevant — safetensors no longer required).
+
+### Tests / files
+
+- `tests/nsfw-edit-presets.test.js`: (B) pins → `UnetLoaderGGUF` class + exact `unet_name`, no `weight_dtype`, no `UNETLoader`, MCNL chained after GGUF, catalog row gb 11.96/repo/filename, `unsupported:false` + reason null, int8+fp8 entries kept (gb 19.09/19.12, not required), requirements `missing=[]`, supported preset in chat Image Edit group. `tests/edit-presets-defaults.test.js` has no 2511 pins (unchanged). Targeted suites + full `npm test` green.
+- `preset-catalog.json`: GGUF loader node + requiredModels swap, description/extendedDescription rewritten (GGUF + Arc-verified; safetensors crash/removal noted), `unsupported:false`, reason null. `model-catalog.json`: +1 GGUF entry (safetensors entries kept). No `comfy.js`/`server.js` changes.

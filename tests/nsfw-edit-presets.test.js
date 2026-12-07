@@ -2,11 +2,11 @@
 
 // tests/nsfw-edit-presets.test.js — two NSFW image-edit presets.
 // (A) flux-kontext-nsfw: clone flux-kontext + JD3 Nudify Kontext LoRA.
-// (B) qwen-image-2511-edit-nsfw: Qwen-Image-Edit-2511 fp8mixed + MCNL NSFW LoRA.
-// Arc XPU re-probe (2026-12-07): BOTH int8_convrot and fp8mixed diffusion files
-// (~20.5GB) crash identically in load_torch_file (torch storage.__getitem__
-// access violation) — preset stays unsupported:true; fp8mixed is the preset's
-// diffusion file, int8_convrot catalog entry kept unused.
+// (B) qwen-image-2511-edit-nsfw: Qwen-Image-Edit-2511 GGUF Q4_K_M + MCNL NSFW LoRA.
+// Arc XPU (2026-12-07): safetensors int8_convrot + fp8mixed (~20.5GB) both crash
+// in load_torch_file on torch-XPU; unsloth GGUF Q4_K_M via UnetLoaderGGUF loads
+// and runs on xpu:0 (probe + app smoke PASS) — preset supported on GGUF;
+// safetensors files deleted from D:, their catalog entries kept.
 // Official template for (B): Comfy-Org/workflow_templates
 //   templates/image_qwen_image_edit_2511.json  (KSampler turbo-off: steps=40, cfg=4, euler, simple, denoise=1)
 // Catalog entries reference exact HF repo/paths + byte-exact GiB; all 4 in (B) downloaded to D:.
@@ -116,18 +116,19 @@ async function main() {
   assert.equal(q.category, "edit-images");
   assert.equal(q.mediaType, "image");
   assert.equal(q.uploadImage, true);
-  // smoke + re-probes failed on XPU (access violation in load_torch_file for both
-  // int8_convrot and fp8mixed); unsupported=true + Thai reason; files + catalog kept
-  assert.equal(q.unsupported, true);
-  assert.ok(typeof q.unsupportedReason === "string" && q.unsupportedReason.length > 0, "Thai unsupportedReason");
-  // 4 new catalog entries, D: roots, byte-exact GiB
-  const E2511 = "Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors";
+  // GGUF Q4_K_M probe + app smoke PASS on XPU (2026-12-07) → supported; safetensors
+  // variants crashed in load_torch_file and were deleted from disk (entries kept)
+  assert.notEqual(q.unsupported, true, "2511 GGUF preset supported on Arc XPU");
+  assert.equal(q.unsupportedReason, null, "no unsupportedReason when supported");
+  // catalog entries, D: roots, byte-exact GiB
+  const E2511 = "unsloth/Qwen-Image-Edit-2511-GGUF/qwen-image-edit-2511-Q4_K_M.gguf";
   const E2511_INT8 = "Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors";
+  const E2511_FP8 = "Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors";
   const ENC = "Comfy-Org/HunyuanVideo_1.5_repackaged/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors";
   const VAE = "Comfy-Org/Qwen-Image_ComfyUI/split_files/vae/qwen_image_vae.safetensors";
   const MCNL = "ScottzillaSystems/qwen-image-edit-plus-nsfw-lora/qwen-image-edit-plus-nsfw-lora.safetensors";
   const expect = [
-    ["unet", E2511, "split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors", 19.12, "Comfy-Org/Qwen-Image-Edit", "split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors"],
+    ["unet", E2511, "qwen-image-edit-2511-Q4_K_M.gguf", 11.96, "unsloth/Qwen-Image-Edit-2511-GGUF", "qwen-image-edit-2511-Q4_K_M.gguf"],
     ["clip", ENC, "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors", 8.74, "Comfy-Org/HunyuanVideo_1.5_repackaged", "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"],
     ["vae", VAE, "split_files/vae/qwen_image_vae.safetensors", 0.24, "Comfy-Org/Qwen-Image_ComfyUI", "split_files/vae/qwen_image_vae.safetensors"],
     ["lora", MCNL, "qwen-image-edit-plus-nsfw-lora.safetensors", 0.55, "ScottzillaSystems/qwen-image-edit-plus-nsfw-lora", "qwen-image-edit-plus-nsfw-lora.safetensors"],
@@ -141,14 +142,22 @@ async function main() {
     assert.ok(modelCatalog.installedPath(e).startsWith(ROOT + "\\" + type + "\\"), "D: + type root");
   }
   assert.deepEqual(q.requiredModels, expect.map(([type, name]) => ({ type, model: name })), "requiredModels = exactly the 4 new entries");
-  // workflow: UNETLoader 2511 -> LoraLoaderModelOnly MCNL strength1 -> TextEncodeQwenImageEditPlus -> ConditioningZeroOut -> KSampler -> VAEDecode -> SaveImage
-  const unet = ofType(q.workflow, "UNETLoader")[0];
-  assert.ok(String(unet.inputs.unet_name).includes("qwen_image_edit_2511_fp8mixed"), "2511 fp8mixed unet");
-  // int8_convrot catalog entry kept (unused by this preset; both variants crash on XPU load)
+  // workflow: UnetLoaderGGUF 2511 Q4_K_M -> LoraLoaderModelOnly MCNL strength1 -> TextEncodeQwenImageEditPlus -> ConditioningZeroOut -> KSampler -> VAEDecode -> SaveImage
+  const unet = ofType(q.workflow, "UnetLoaderGGUF")[0];
+  assert.ok(unet, "UnetLoaderGGUF present");
+  assert.equal(ofType(q.workflow, "UNETLoader").length, 0, "no safetensors UNETLoader");
+  assert.equal(unet.inputs.unet_name, "unsloth---Qwen-Image-Edit-2511-GGUF\\qwen-image-edit-2511-Q4_K_M.gguf", "2511 GGUF Q4_K_M unet_name");
+  assert.ok(!("weight_dtype" in unet.inputs), "GGUF loader has no weight_dtype");
+  // safetensors catalog entries kept (files deleted from D: — both crash on XPU load)
   const int8Entry = modelByName(E2511_INT8);
   assert.ok(int8Entry && int8Entry.gb === 19.09, "int8_convrot catalog entry kept");
-  assert.ok(!q.requiredModels.some((m) => m.model === E2511_INT8), "preset points at fp8mixed, not int8");
+  const fp8Entry = modelByName(E2511_FP8);
+  assert.ok(fp8Entry && fp8Entry.gb === 19.12, "fp8mixed catalog entry kept");
+  assert.ok(!q.requiredModels.some((m) => m.model === E2511_INT8 || m.model === E2511_FP8), "preset points at GGUF, not safetensors");
+  // MCNL chained after the GGUF loader
+  const ggufId = Object.keys(q.workflow).find((k) => q.workflow[k].class_type === "UnetLoaderGGUF");
   const mcnl = ofType(q.workflow, "LoraLoaderModelOnly")[0];
+  assert.deepEqual(mcnl.inputs.model, [ggufId, 0], "MCNL chained after GGUF loader");
   assert.equal(mcnl.inputs.strength_model, 1.0, "MCNL strength 1.0");
   assert.ok(String(mcnl.inputs.lora_name).includes("qwen-image-edit-plus-nsfw-lora"), "MCNL lora");
   const enc = ofType(q.workflow, "TextEncodeQwenImageEditPlus")[0];
@@ -186,8 +195,11 @@ async function main() {
     const base = `http://127.0.0.1:${listener.address().port}`;
     const req = await (await fetch(base + "/api/presets/" + QWEN_NSFW + "/requirements")).json();
     assert.equal(req.presetId, QWEN_NSFW);
-    // revised scope: all 4 downloaded to D:; requirements missing=[] (full list, not just our 4)
-    assert.deepEqual(req.missing, [], "requirements missing=[] now that all 4 files are on D:");
+    // all 4 required files present on D: (GGUF diffusion + encoder + VAE + MCNL);
+    // deleted safetensors are not required → missing=[]
+    assert.deepEqual(req.missing, [], "requirements missing=[] with GGUF diffusion on D:");
+    // supported now → offered in chat Image Edit group
+    assert.ok(grouped.find((g) => g.name === "Image Edit").presets.some((p) => p.id === QWEN_NSFW), "Image Edit group includes supported 2511");
     // (A) requirements: base flux models + JD3; JD3 missing iff file absent
     const reqA = await (await fetch(base + "/api/presets/" + FK_NSFW + "/requirements")).json();
     assert.ok(reqA.missing.some((m) => m.name === JD3_NAME) === !fs.existsSync(modelCatalog.installedPath(jd3)), "JD3 missing iff absent");

@@ -11863,8 +11863,8 @@
     "name": "Qwen-Image-Edit-2511 NSFW",
     "category": "edit-images",
     "mediaType": "image",
-    "description": "Qwen-Image-Edit-2511 fp8mixed + MCNL NSFW LoRA (strength 1.0). Official Comfy-Org template parameters: 40 steps, cfg 4, euler/simple. Models downloaded to D:; unsupported on this XPU (both int8_convrot and fp8mixed crash reading the ~20.5GB diffusion file in load_torch_file).",
-    "extendedDescription": "Edit an image with Qwen-Image-Edit-2511 (fp8mixed, 20.5 GB on D:; int8_convrot variant also downloaded, kept unused in catalog) + ScottzillaSystems MCNL multi-concept NSFW LoRA (strength 1.0). Official Comfy-Org template image_qwen_image_edit_2511.json (turbo off): 40 steps, cfg 4, euler, simple. Negative ConditioningZeroOut. All four models are downloaded to D:; unsupported on this XPU (both diffusion variants crash in load_torch_file — see unsupportedReason).",
+    "description": "Qwen-Image-Edit-2511 GGUF Q4_K_M (unsloth) + MCNL NSFW LoRA (strength 1.0) on Intel Arc XPU via ComfyUI-GGUF. Official template parameters: 40 steps, cfg 4, euler/simple. The ~20.5GB safetensors variants crash in load_torch_file on this XPU build and were removed from disk (catalog entries kept).",
+    "extendedDescription": "Edit an image with Qwen-Image-Edit-2511 GGUF Q4_K_M (unsloth/Qwen-Image-Edit-2511-GGUF, 12.8 GB on D:, loaded with UnetLoaderGGUF) + ScottzillaSystems MCNL multi-concept NSFW LoRA (strength 1.0). Official Comfy-Org template image_qwen_image_edit_2511.json (turbo off): 40 steps, cfg 4, euler, simple. Negative ConditioningZeroOut. Verified running on Intel Arc XPU (2026-12-07 app smoke).",
     "settings": [
       {
         "type": "image",
@@ -11940,7 +11940,7 @@
     "requiredModels": [
       {
         "type": "unet",
-        "model": "Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors"
+        "model": "unsloth/Qwen-Image-Edit-2511-GGUF/qwen-image-edit-2511-Q4_K_M.gguf"
       },
       {
         "type": "clip",
@@ -11956,17 +11956,16 @@
       }
     ],
     "uploadImage": true,
-    "unsupported": true,
-    "unsupportedReason": "ยังใช้บน Intel Arc XPU ไม่ได้: ขณะโหลดโมเดล diffusion ComfyUI หยุดทำงานด้วย access violation (torch storage.py __getitem__ → load_torch_file → load_diffusion_model → load_unet) — ทดสอบซ้ำที่ RAM ว่าง ~18GB แล้วทั้งไฟล์ qwen_image_edit_2511_int8_convrot.safetensors และตัวแทน fp8mixed (qwen_image_edit_2511_fp8mixed.safetensors) ขนาด ~20.5GB ต่างก็พังจุดเดียวกัน รวมถึงลอง weight_dtype=fp8_e4m3fn แล้ว ไม่ใช่ปัญหาเฉพาะ convrot แต่เป็นการอ่านไฟล์โมเดลใหญ่ราว 20.5GB ใน build XPU นี้ (โมเดลเล็กกว่าราว 13GB โหลดได้ปกติ) ไฟล์โมเดล + catalog คงไว้",
+    "unsupported": false,
+    "unsupportedReason": null,
     "workflow": {
       "1": {
-        "class_type": "UNETLoader",
+        "class_type": "UnetLoaderGGUF",
         "_meta": {
           "title": "Load Diffusion Model"
         },
         "inputs": {
-          "unet_name": "Comfy-Org---Qwen-Image-Edit\\split_files\\diffusion_models\\qwen_image_edit_2511_fp8mixed.safetensors",
-          "weight_dtype": "default"
+          "unet_name": "unsloth---Qwen-Image-Edit-2511-GGUF\\qwen-image-edit-2511-Q4_K_M.gguf"
         }
       },
       "2": {
