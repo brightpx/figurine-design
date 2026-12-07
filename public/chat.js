@@ -24,6 +24,8 @@
 
   let messages = [];
   let pendingFile = null;
+  // Painted inpaint mask (PNG Blob) for the current attachment, sent as `mask`.
+  let pendingMask = null;
   let onSend = null;
   // Server-backed session lifecycle state.
   let sessionList = [];
@@ -48,6 +50,8 @@
   // Timer ids for model-download polling loops, cleared when the session changes.
   const pollTimers = new Map();
   const sourceFiles = new Map();
+  // source message id -> painted inpaint mask Blob (for retry / post-download).
+  const maskBlobs = new Map();
   const presetsById = new Map();
   // Custom model dropdown panel state (native select remains the state holder).
   const RECENT_MODELS_KEY = "figurineRecentModels";
@@ -901,7 +905,10 @@
     const prompt = byId("chatPrompt");
     if (prompt) prompt.value = "";
     pendingFile = null;
+    pendingMask = null;
     sourceFiles.clear();
+    maskBlobs.clear();
+    closeMaskEditor();
     const attach = byId("chatAttach");
     if (attach) {
       attach.value = "";
@@ -1380,6 +1387,385 @@
     return Object.values(workflow).some((node) => node && node.class_type === "LoadImage");
   }
 
+  // Inpaint mask detection, mirroring server comfy.buildWorkflow: a preset
+  // consumes a mask when it has a LoadImage whose _meta.title matches /mask/i.
+  // The presets payload already includes `workflow`.
+  function workflowConsumesMask(preset) {
+    const workflow = preset && preset.workflow && typeof preset.workflow === "object" ? preset.workflow : {};
+    return Object.values(workflow).some((node) =>
+      node && node.class_type === "LoadImage" && /mask/i.test(String((node._meta && node._meta.title) || "")));
+  }
+
+  function selectedPreset() {
+    const picker = byId("chatModelPicker");
+    return localPreset(picker ? String(picker.value || "") : "");
+  }
+
+  // Canvas feature-check: 2d context + toBlob. Never crash on exotic webviews.
+  function canvasMaskSupported() {
+    if (!doc || typeof doc.createElement !== "function") return false;
+    try {
+      const canvas = doc.createElement("canvas");
+      if (!canvas || typeof canvas.getContext !== "function" || typeof canvas.toBlob !== "function") return false;
+      return !!canvas.getContext("2d");
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ---- Inpaint mask painter ------------------------------------------------
+  // White strokes = repaint region (ComfyUI convention); black = keep.
+  // Canvas internal resolution = image natural size; CSS size = displayed size;
+  // pointer coordinates are scaled by canvas.width/rect.width (and height).
+  let maskEditor = null;
+
+  function refreshMaskUI() {
+    const btn = byId("chatMaskPaint");
+    const indicator = byId("chatMaskIndicator");
+    const hasImage = !!pendingFile;
+    const canPaint = hasImage && workflowConsumesMask(selectedPreset()) && canvasMaskSupported();
+    if (btn) {
+      btn.hidden = !canPaint;
+      btn.disabled = !canPaint;
+    }
+    if (indicator) indicator.hidden = !pendingMask;
+  }
+
+  function clearPendingMask() {
+    pendingMask = null;
+    refreshMaskUI();
+  }
+
+  function canvasPoint(canvas, event) {
+    const rect = typeof canvas.getBoundingClientRect === "function"
+      ? canvas.getBoundingClientRect() : null;
+    const rectWidth = rect && rect.width ? rect.width : (canvas.width || 1);
+    const rectHeight = rect && rect.height ? rect.height : (canvas.height || 1);
+    const rectLeft = rect && rect.left ? rect.left : 0;
+    const rectTop = rect && rect.top ? rect.top : 0;
+    const clientX = event && event.clientX != null ? event.clientX
+      : (event && event.pageX != null ? event.pageX : rectLeft);
+    const clientY = event && event.clientY != null ? event.clientY
+      : (event && event.pageY != null ? event.pageY : rectTop);
+    return {
+      x: (clientX - rectLeft) * ((canvas.width || 1) / rectWidth),
+      y: (clientY - rectTop) * ((canvas.height || 1) / rectHeight),
+    };
+  }
+
+  function maskStrokeColor() {
+    return maskEditor && maskEditor.mode === "erase" ? "#000000" : "#ffffff";
+  }
+
+  function maskBrushSize() {
+    const v = maskEditor ? Number(maskEditor.brush) : NaN;
+    return Number.isFinite(v) && v > 0 ? v : 16;
+  }
+
+  function applyMaskStrokeStyle(ctx) {
+    ctx.strokeStyle = maskStrokeColor();
+    ctx.lineWidth = maskBrushSize();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+  }
+
+  function maskStrokeDot(ctx, p) {
+    applyMaskStrokeStyle(ctx);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  }
+
+  function onMaskPointerDown(event) {
+    if (!maskEditor) return;
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+    const canvas = maskEditor.canvas;
+    const ctx = maskEditor.ctx;
+    maskEditor.drawing = true;
+    if (typeof canvas.setPointerCapture === "function" && event && event.pointerId !== undefined) {
+      try { canvas.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
+    }
+    const p = canvasPoint(canvas, event || {});
+    maskEditor.last = p;
+    maskStrokeDot(ctx, p); // single tap = dot
+  }
+
+  function onMaskPointerMove(event) {
+    if (!maskEditor || !maskEditor.drawing) return;
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+    const canvas = maskEditor.canvas;
+    const ctx = maskEditor.ctx;
+    const p = canvasPoint(canvas, event || {});
+    const last = maskEditor.last || p;
+    applyMaskStrokeStyle(ctx);
+    ctx.beginPath();
+    ctx.moveTo(last.x, last.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    maskEditor.last = p;
+  }
+
+  function onMaskPointerUp(event) {
+    if (!maskEditor) return;
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+    maskEditor.drawing = false;
+    maskEditor.last = null;
+    const canvas = maskEditor.canvas;
+    if (typeof canvas.releasePointerCapture === "function" && event && event.pointerId !== undefined) {
+      try { canvas.releasePointerCapture(event.pointerId); } catch (_) { /* ignore */ }
+    }
+  }
+
+  function clearMaskCanvas() {
+    if (!maskEditor) return;
+    const canvas = maskEditor.canvas;
+    const ctx = maskEditor.ctx;
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, canvas.width || 1, canvas.height || 1);
+  }
+
+  function closeMaskEditor() {
+    if (!maskEditor) return;
+    const rootEl = maskEditor.root;
+    if (rootEl && rootEl.parentElement && typeof rootEl.parentElement.removeChild === "function") {
+      try { rootEl.parentElement.removeChild(rootEl); } catch (_) { /* ignore */ }
+    } else if (rootEl && typeof rootEl.remove === "function") {
+      try { rootEl.remove(); } catch (_) { /* ignore */ }
+    }
+    if (maskEditor.objectUrl && root && root.URL && typeof root.URL.revokeObjectURL === "function") {
+      try { root.URL.revokeObjectURL(maskEditor.objectUrl); } catch (_) { /* ignore */ }
+    }
+    if (maskEditor.image && typeof maskEditor.image.close === "function") {
+      try { maskEditor.image.close(); } catch (_) { /* ignore */ }
+    }
+    maskEditor = null;
+  }
+
+  function cancelMaskEditor() {
+    closeMaskEditor(); // discard without touching pendingMask
+  }
+
+  function finishMaskEditor() {
+    if (!maskEditor) return;
+    const canvas = maskEditor.canvas;
+    // toBlob feature-checked already; never crash if it still fails.
+    if (typeof canvas.toBlob !== "function") { closeMaskEditor(); return; }
+    let called = false;
+    try {
+      canvas.toBlob((blob) => {
+        called = true;
+        if (blob) {
+          pendingMask = blob;
+          refreshMaskUI();
+        }
+        closeMaskEditor();
+      }, "image/png");
+    } catch (_) {
+      if (!called) closeMaskEditor();
+    }
+  }
+
+  async function loadDrawableImage(blob) {
+    if (typeof createImageBitmap === "function") {
+      const bmp = await createImageBitmap(blob);
+      return {
+        image: bmp,
+        width: Number(bmp.width || bmp.naturalWidth || 0),
+        height: Number(bmp.height || bmp.naturalHeight || 0),
+        close() { if (bmp && typeof bmp.close === "function") bmp.close(); },
+      };
+    }
+    // Image + object URL fallback.
+    if (typeof Image === "function" && root && root.URL && typeof root.URL.createObjectURL === "function") {
+      const objectUrl = root.URL.createObjectURL(blob);
+      try {
+        const element = await new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = objectUrl;
+        });
+        return {
+          image: element,
+          width: Number(element.naturalWidth || element.width || 0),
+          height: Number(element.naturalHeight || element.height || 0),
+          objectUrl,
+          close() {},
+        };
+      } catch (err) {
+        if (root.URL && typeof root.URL.revokeObjectURL === "function") {
+          try { root.URL.revokeObjectURL(objectUrl); } catch (_) { /* ignore */ }
+        }
+        throw err;
+      }
+    }
+    throw new Error("image decode unavailable");
+  }
+
+  async function openMaskPainter() {
+    const file = pendingFile;
+    if (!file || !doc || !canvasMaskSupported()) return;
+    closeMaskEditor();
+
+    // Build overlay (dialog). Panel = full-width sheet on mobile, centered on desktop.
+    const rootEl = doc.createElement("div");
+    rootEl.id = "chatMaskEditor";
+    rootEl.className = "chatMaskEditor";
+    rootEl.setAttribute("role", "dialog");
+    rootEl.setAttribute("aria-modal", "true");
+    rootEl.setAttribute("aria-label", "วาดมาสก์");
+
+    const panel = doc.createElement("div");
+    panel.className = "chatMaskEditorPanel";
+
+    const hint = doc.createElement("p");
+    hint.className = "chatMaskEditorHint";
+    hint.textContent = "ระบายทับบริเวณที่ต้องการให้ AI แก้ไข";
+
+    const stage = doc.createElement("div");
+    stage.className = "chatMaskEditorStage";
+
+    const img = doc.createElement("img");
+    img.className = "chatMaskEditorImage";
+    img.alt = "ภาพที่เลือก";
+
+    const canvas = doc.createElement("canvas");
+    canvas.className = "chatMaskEditorCanvas";
+    // touch-action:none equivalent (also set in CSS); pointer events drive drawing.
+    if (canvas.style) canvas.style.touchAction = "none";
+
+    stage.appendChild(img);
+    stage.appendChild(canvas);
+
+    const controls = doc.createElement("div");
+    controls.className = "chatMaskEditorControls";
+
+    // brush size slider
+    const brushWrap = doc.createElement("label");
+    brushWrap.className = "chatMaskBrushWrap";
+    const brushLabel = doc.createElement("span");
+    brushLabel.className = "chatMaskBrushLabel";
+    brushLabel.textContent = "ขนาดแปรง";
+    const brush = doc.createElement("input");
+    brush.className = "chatMaskBrush";
+    brush.type = "range";
+    brush.min = "1";
+    brush.max = "96";
+    brush.step = "1";
+    brush.value = "16";
+    brushWrap.appendChild(brushLabel);
+    brushWrap.appendChild(brush);
+
+    // mode toggle: วาด (white) / ลบ (black)
+    const modeWrap = doc.createElement("div");
+    modeWrap.className = "chatMaskModeWrap";
+    const paintModeBtn = doc.createElement("button");
+    paintModeBtn.className = "chatMaskPaintMode";
+    paintModeBtn.type = "button";
+    paintModeBtn.textContent = "วาด";
+    const eraseModeBtn = doc.createElement("button");
+    eraseModeBtn.className = "chatMaskEraseMode";
+    eraseModeBtn.type = "button";
+    eraseModeBtn.textContent = "ลบ";
+    modeWrap.appendChild(paintModeBtn);
+    modeWrap.appendChild(eraseModeBtn);
+
+    // actions
+    const clearBtn = doc.createElement("button");
+    clearBtn.className = "chatMaskClear";
+    clearBtn.type = "button";
+    clearBtn.textContent = "ล้างทั้งหมด";
+    const cancelBtn = doc.createElement("button");
+    cancelBtn.className = "chatMaskCancel";
+    cancelBtn.type = "button";
+    cancelBtn.textContent = "ยกเลิก";
+    const doneBtn = doc.createElement("button");
+    doneBtn.className = "chatMaskDone";
+    doneBtn.type = "button";
+    doneBtn.textContent = "เสร็จ";
+
+    const actions = doc.createElement("div");
+    actions.className = "chatMaskEditorActions";
+    actions.appendChild(clearBtn);
+    actions.appendChild(cancelBtn);
+    actions.appendChild(doneBtn);
+
+    controls.appendChild(brushWrap);
+    controls.appendChild(modeWrap);
+    controls.appendChild(actions);
+
+    panel.appendChild(hint);
+    panel.appendChild(stage);
+    panel.appendChild(controls);
+    rootEl.appendChild(panel);
+
+    if (doc.body && typeof doc.body.appendChild === "function") doc.body.appendChild(rootEl);
+
+    // load the attached image
+    let drawable;
+    try {
+      drawable = await loadDrawableImage(file);
+    } catch (_) {
+      // maskEditor isn't set up yet; remove the overlay we just appended.
+      if (rootEl.parentElement && typeof rootEl.parentElement.removeChild === "function") {
+        try { rootEl.parentElement.removeChild(rootEl); } catch (_e) { /* ignore */ }
+      } else if (typeof rootEl.remove === "function") {
+        try { rootEl.remove(); } catch (_e) { /* ignore */ }
+      }
+      showNotice("เปิดภาพเพื่อวาดมาสก์ไม่สำเร็จ");
+      return;
+    }
+
+    // Session may have changed / overlay closed while awaiting decode.
+    if (!rootEl.parentElement) { try { drawable.close(); } catch (_) {} return; }
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      if (rootEl.parentElement && typeof rootEl.parentElement.removeChild === "function") {
+        try { rootEl.parentElement.removeChild(rootEl); } catch (_e) { /* ignore */ }
+      } else if (typeof rootEl.remove === "function") { try { rootEl.remove(); } catch (_e) { /* ignore */ } }
+      try { drawable.close(); } catch (_) {} return;
+    }
+
+    const naturalW = Math.max(1, Math.round(drawable.width || 1));
+    const naturalH = Math.max(1, Math.round(drawable.height || 1));
+    canvas.width = naturalW;   // internal resolution = image natural size
+    canvas.height = naturalH;  // CSS size set by stylesheet to displayed size
+
+    // object URL for the <img> beneath
+    let objectUrl = drawable.objectUrl || null;
+    if (!objectUrl && root && root.URL && typeof root.URL.createObjectURL === "function") {
+      try { objectUrl = root.URL.createObjectURL(file); } catch (_) { objectUrl = null; }
+    }
+    if (objectUrl) img.src = objectUrl;
+
+    maskEditor = {
+      root: rootEl, panel, canvas, ctx, img, stage,
+      brush: 16, mode: "paint", drawing: false, last: null,
+      image: drawable, objectUrl,
+    };
+
+    // start black = repaint nothing
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, naturalW, naturalH);
+
+    // Pointer Events (mouse + touch); pointer capture keeps strokes connected.
+    canvas.addEventListener("pointerdown", onMaskPointerDown);
+    canvas.addEventListener("pointermove", onMaskPointerMove);
+    canvas.addEventListener("pointerup", onMaskPointerUp);
+    canvas.addEventListener("pointercancel", onMaskPointerUp);
+    canvas.addEventListener("pointerleave", onMaskPointerUp);
+
+    brush.addEventListener("input", () => { if (maskEditor) maskEditor.brush = Number(brush.value) || 16; });
+    brush.addEventListener("change", () => { if (maskEditor) maskEditor.brush = Number(brush.value) || 16; });
+    paintModeBtn.addEventListener("click", () => { if (maskEditor) maskEditor.mode = "paint"; });
+    eraseModeBtn.addEventListener("click", () => { if (maskEditor) maskEditor.mode = "erase"; });
+    clearBtn.addEventListener("click", () => clearMaskCanvas());
+    cancelBtn.addEventListener("click", () => cancelMaskEditor());
+    doneBtn.addEventListener("click", () => finishMaskEditor());
+  }
+
   // Ruling: chat 3D jobs run the Hunyuan worker (/api/jobs). ComfyUI-only 3D
   // pipelines such as pixel3d-trellis cannot run there, so they stay out of
   // the chat picker; the desktop catalog is unchanged.
@@ -1740,6 +2126,10 @@
   function onModelPickerChange() {
     recordRecentSelection(currentPickerId()); // before render so panel sees updated recents
     refreshModelStrength();
+    // Changing model away from a mask preset clears any painted mask; it is
+    // simply not sent. (Mask is retained across switches back to a mask preset.)
+    if (pendingMask && !workflowConsumesMask(selectedPreset())) clearPendingMask();
+    else refreshMaskUI();
   }
 
   function onModelSearchInput() {
@@ -2008,7 +2398,7 @@
     form.append("fullBody", blob, filename || "chat-image.png");
   }
 
-  async function postGeneration(message, assistant, file, context) {
+  async function postGeneration(message, assistant, file, context, maskBlob) {
     // Capture the owning session; a switch mid-flight must discard this send.
     const sessionId = activeSessionId;
     // Never create a server job persisted to no session (null === null must
@@ -2037,6 +2427,12 @@
       } else {
         endpoint = "/api/generate-edit";
         form.append("presetId", message.presetId);
+        // Painted inpaint mask (PNG Blob, field `mask`, filename mask.png).
+        // Only for the /api/generate-edit branch; 3D never carries a mask.
+        // The server falls back to its own safe no-mask default otherwise.
+        if (maskBlob && workflowConsumesMask(preset)) {
+          form.append("mask", maskBlob, "mask.png");
+        }
       }
       form.append("params", JSON.stringify({
         prompt: context.prompt,
@@ -2080,7 +2476,7 @@
     }
   }
 
-  async function send(message, file, sessionId) {
+  async function send(message, file, sessionId, maskBlob) {
     if (!message || typeof message !== "object") return;
     // The owning session was captured at submit time; bound ALL work to it.
     // A queued send must never adopt whichever session is active when it runs,
@@ -2104,6 +2500,9 @@
       return;
     }
     if (file) sourceFiles.set(message.id, file);
+    // Painted inpaint mask snapshot captured at submit time; kept for retry.
+    const mask = maskBlob !== undefined ? maskBlob : (maskBlobs.get(message.id) || null);
+    if (mask) maskBlobs.set(message.id, mask);
     try {
       if (file) {
         const thumbnail = await createThumbnail(file);
@@ -2131,7 +2530,7 @@
       }
       // Re-check before calling postGeneration.
       if (!stillBound()) return;
-      await postGeneration(message, assistant, file, contextFor(message));
+      await postGeneration(message, assistant, file, contextFor(message), mask);
       // Re-check after the await; nothing may act for a session we left.
       if (!stillBound()) return;
     } catch (error) {
@@ -2220,7 +2619,8 @@
         sourceMessage,
         refreshedAssistant,
         sourceFiles.get(sourceMessage.id) || null,
-        contextFor(sourceMessage)
+        contextFor(sourceMessage),
+        maskBlobs.get(sourceMessage.id) || null
       );
     } catch (error) {
       // A failure in a session we already left must not touch this one.
@@ -2272,7 +2672,7 @@
     if (activeSessionId !== sessionId) return;
     // Pass the session captured at retry time; send re-verifies it is still
     // active and that the source message is still a member of it.
-    send(source, sourceFiles.get(source.id) || null, sessionId);
+    send(source, sourceFiles.get(source.id) || null, sessionId, maskBlobs.get(source.id) || null);
   }
 
   async function restore() {
@@ -2457,9 +2857,11 @@
   function refreshAttach(input) {
     void input;
     const button = byId("chatAttachButton");
-    if (!button || !button.classList) return;
-    if (pendingFile) button.classList.add("hasImage");
-    else button.classList.remove("hasImage");
+    if (button && button.classList) {
+      if (pendingFile) button.classList.add("hasImage");
+      else button.classList.remove("hasImage");
+    }
+    refreshMaskUI();
   }
 
   function showAttachPreview(file) {
@@ -2571,6 +2973,8 @@
     if (!input) return;
     const text = String(input.value || "").trim();
     const file = pendingFile;
+    // Snapshot the painted inpaint mask at submit time (like file/sessionId).
+    const mask = pendingMask;
     // Prompt-less sends are valid when an image is attached (e.g. the 3D flow).
     if (!text && !file) return;
 
@@ -2599,16 +3003,18 @@
       const sessionId = activeSessionId;
       input.value = "";
       pendingFile = null;
+      pendingMask = null;   // mask consumed by this send; indicator clears
       const attach = byId("chatAttach");
       if (attach) {
         attach.value = "";
         showAttachPreview(null);
         refreshAttach(attach);
       }
+      refreshMaskUI();   // pending mask consumed; indicator clears
 
       const handler = typeof api.send === "function" ? api.send : onSend;
       if (typeof handler === "function" && sessionId !== null && sessionId !== undefined && sessionId !== "") {
-        const run = () => handler(msg, file, sessionId);
+        const run = () => handler(msg, file, sessionId, mask);
         creationChain = creationChain.then(run, run).catch(() => {});
       }
     } finally {
@@ -2692,8 +3098,17 @@
       pendingFile = null;
       attach.value = "";
       showAttachPreview(null);
+      clearPendingMask();   // removing the attachment clears any painted mask
       refreshAttach(attach);
     });
+    // Mask painter: only shown when a mask preset + attachment + canvas support.
+    const maskPaint = byId("chatMaskPaint");
+    if (maskPaint && typeof maskPaint.addEventListener === "function") {
+      maskPaint.addEventListener("click", (event) => {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        void openMaskPainter();
+      });
+    }
     const translate = byId("chatTranslate");
     if (translate) translate.addEventListener("click", () => translatePrompt(input));
     bindSettingsToggle();
@@ -2708,6 +3123,7 @@
     attach.addEventListener("change", () => {
       const file = attach.files && attach.files[0] ? attach.files[0] : null;
       pendingFile = null;
+      clearPendingMask();   // replacing/removing the attachment clears any painted mask
       if (!file) {
         showAttachPreview(null);
         refreshAttach(attach);
@@ -2743,6 +3159,8 @@
       event.preventDefault();
       submitComposer();
     });
+
+    refreshMaskUI(); // initial hidden state for the mask painter
   }
 
   const api = {
@@ -2765,6 +3183,7 @@
     getActiveSessionId() { return activeSessionId; },
     getProfile() { return profileName; },
     getAttachment() { return pendingFile; },
+    getPendingMask() { return pendingMask; },
   };
   if (root) root.ChatUI = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

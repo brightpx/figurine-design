@@ -271,6 +271,8 @@ const ELEMENT_IDS = [
   "chatModelButton", "chatModelPanel", "chatModelSearch", "chatModelList",
   // Global cross-session queue pill.
   "chatQueuePill",
+  // Inpaint mask painter.
+  "chatMaskPaint", "chatMaskIndicator",
 ];
 
 function makeEls() {
@@ -286,6 +288,53 @@ const flush = async (n) => {
   const count = n || 8;
   for (let i = 0; i < count; i++) await new Promise((r) => setImmediate(r));
 };
+
+// ---- Minimal canvas 2d stubs for the inpaint mask painter -----------------
+function makeCtx2d(canvas) {
+  return {
+    canvas,
+    calls: [],
+    fillStyle: "#000000",
+    strokeStyle: "#000000",
+    lineWidth: 1,
+    lineCap: "butt",
+    lineJoin: "miter",
+    globalAlpha: 1,
+    _record(name, args) { this.calls.push({ name, args, fillStyle: this.fillStyle, strokeStyle: this.strokeStyle, lineWidth: this.lineWidth }); },
+    clearRect(...a) { this._record("clearRect", a); },
+    fillRect(...a) { this._record("fillRect", a); },
+    beginPath() { this._record("beginPath", []); },
+    moveTo(...a) { this._record("moveTo", a); },
+    lineTo(...a) { this._record("lineTo", a); },
+    stroke() { this._record("stroke", []); },
+    arc(...a) { this._record("arc", a); },
+    fill() { this._record("fill", []); },
+    drawImage(...a) { this._record("drawImage", a); },
+    setTransform(...a) { this._record("setTransform", a); },
+    save() { this._record("save", []); },
+    restore() { this._record("restore", []); },
+  };
+}
+
+function canvasEl() {
+  const el = fakeEl("canvas");
+  el.width = 0;
+  el.height = 0;
+  el._rect = null;
+  const ctx = makeCtx2d(el);
+  el._ctx = ctx;
+  el.getContext = (type) => (type === "2d" ? ctx : null);
+  el.toBlob = (cb, type) => {
+    el.lastBlobType = type;
+    const blob = new Blob(["mask-png"], { type: "image/png" });
+    if (typeof cb === "function") cb(blob);
+  };
+  el.toDataURL = () => "";
+  el.setPointerCapture = (id) => { el.capturedPointer = id; };
+  el.releasePointerCapture = (id) => { if (el.capturedPointer === id) el.capturedPointer = null; };
+  el.getBoundingClientRect = () => el._rect || { left: 0, top: 0, width: el.width || 1, height: el.height || 1, right: el.width || 1, bottom: el.height || 1 };
+  return el;
+}
 
 function bubbleTexts(host) {
   const out = [];
@@ -332,7 +381,7 @@ function boot(options) {
     },
     document: {
       getElementById: (id) => els[id] || null,
-      createElement: (tag) => fakeEl(tag),
+      createElement: (tag) => (String(tag).toLowerCase() === "canvas" ? canvasEl() : fakeEl(tag)),
       querySelector: () => null,
       querySelectorAll: () => [],
       body: fakeEl("body"),
@@ -362,6 +411,8 @@ function boot(options) {
     console,
     FormData,
     Blob,
+    // Mask painter decodes the attached image without a real browser Image.
+    createImageBitmap: async () => ({ width: 100, height: 100, close() {} }),
   };
   vm.runInNewContext(js, sandbox);
   return { els, store, timers, chatApi, calls, sandbox, windowListeners, docListeners };
@@ -2117,6 +2168,253 @@ function boot(options) {
     box.store.set(ACTIVE_SESSION_KEY, "\"s2\"");
     await reloadChat(box);
     assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s1", "string JSON treated as {}");
+  }
+
+  // ================= Inpaint mask painter (Part 2) =================
+  const MASK_PRESET = {
+    id: "lustify-sdxl-inpaint", name: "LUSTIFY SDXL Inpaint", category: "edit-images",
+    mediaType: "image", unsupported: false,
+    workflow: {
+      "2": { class_type: "LoadImage", _meta: { title: "Load Image" }, inputs: { image: "x" } },
+      "3": { class_type: "LoadImage", _meta: { title: "Inpaint Mask" }, inputs: { image: "x" } },
+      "12": { class_type: "KSampler", _meta: { title: "KSampler" }, inputs: { denoise: 1 } },
+    },
+  };
+  const NON_MASK_PRESET = {
+    id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images",
+    mediaType: "image", unsupported: false,
+  };
+  const MASK_PRESETS = [MASK_PRESET, NON_MASK_PRESET];
+  const maskIsClass = (c, cls) => String(c.className || "").split(/\s+/).includes(cls);
+
+  function attachImage(box, name) {
+    const blob = new Blob(["img"], { type: "image/png" });
+    blob.name = name || "pic.png";
+    box.els.chatAttach.files = [blob];
+    box.els.chatAttach.listeners.change();
+  }
+  function findEditor(box) {
+    const body = box.sandbox.document.body;
+    return (body.children || []).find((c) =>
+      c.id === "chatMaskEditor" || maskIsClass(c, "chatMaskEditor")) || null;
+  }
+
+  // Painter button visibility rules.
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: MASK_PRESETS });
+    await flush(10);
+    const maskBtn = box.els.chatMaskPaint;
+    assert.ok(maskBtn, "chatMaskPaint button exists");
+
+    // hidden without attachment, even on a mask preset
+    box.els.chatModelPicker.value = "lustify-sdxl-inpaint";
+    box.els.chatModelPicker.listeners.change();
+    await flush(4);
+    assert.equal(maskBtn.hidden, true, "painter hidden without attachment");
+
+    // hidden with attachment on a non-mask preset
+    box.els.chatModelPicker.value = "krea2-turbo";
+    box.els.chatModelPicker.listeners.change();
+    attachImage(box);
+    await flush(4);
+    assert.equal(maskBtn.hidden, true, "painter hidden with non-mask preset");
+
+    // visible with attachment + lustify (mask) preset
+    box.els.chatModelPicker.value = "lustify-sdxl-inpaint";
+    box.els.chatModelPicker.listeners.change();
+    await flush(4);
+    assert.equal(maskBtn.hidden, false, "painter visible with attachment + lustify preset");
+
+    // removing the attachment hides it again + clears any mask
+    box.els.chatAttachRemove.listeners.click({ preventDefault() {}, stopPropagation() {} });
+    await flush(4);
+    assert.equal(maskBtn.hidden, true, "painter hidden after removing attachment");
+  }
+
+  // Painter hidden when canvas/toBlob is unavailable; send proceeds without mask.
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: MASK_PRESETS });
+    await flush(10);
+    // strip canvas support
+    box.sandbox.document.createElement = (tag) => fakeEl(tag);
+    box.els.chatModelPicker.value = "lustify-sdxl-inpaint";
+    box.els.chatModelPicker.listeners.change();
+    attachImage(box);
+    await flush(4);
+    assert.equal(box.els.chatMaskPaint.hidden, true, "painter hidden/disabled without canvas.toBlob");
+    // sending proceeds without mask, never crashes
+    box.els.chatPrompt.value = "fix this";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(10);
+    const edit = box.calls.find((c) => c.url === "/api/generate-edit");
+    assert.ok(edit, "edit request still sent without canvas support");
+    assert.ok(!(edit.opts.body instanceof FormData) || !edit.opts.body.has("mask"), "no mask appended");
+  }
+
+  // Open painter, paint, done -> pending mask + chip; send -> FormData.mask.
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: MASK_PRESETS });
+    await flush(10);
+    box.els.chatModelPicker.value = "lustify-sdxl-inpaint";
+    box.els.chatModelPicker.listeners.change();
+    attachImage(box, "photo.png");
+    await flush(4);
+
+    // open editor
+    box.els.chatMaskPaint.listeners.click({ preventDefault() {}, stopPropagation() {} });
+    await flush(8);
+    const editor = findEditor(box);
+    assert.ok(editor, "mask editor overlay opened");
+    assert.equal(String(editor.getAttribute("role") || ""), "dialog", "editor is a dialog");
+
+    const canvas = editor.querySelector(".chatMaskEditorCanvas");
+    assert.ok(canvas, "editor canvas present");
+    assert.equal(canvas.width, 100, "canvas internal width = image natural width");
+    assert.equal(canvas.height, 100, "canvas internal height = image natural height");
+    const img = editor.querySelector(".chatMaskEditorImage");
+    assert.ok(img, "attached image shown beneath canvas");
+    const hint = editor.querySelector(".chatMaskEditorHint");
+    assert.ok(hint && String(hint.textContent).includes("ระบายทับบริเวณที่ต้องการให้ AI แก้ไข"), "hint text shown");
+    // controls
+    assert.ok(editor.querySelector(".chatMaskBrush"), "brush size slider");
+    assert.ok(editor.querySelector(".chatMaskPaintMode"), "draw (วาด) mode toggle");
+    assert.ok(editor.querySelector(".chatMaskEraseMode"), "erase (ลบ) mode toggle");
+    assert.ok(editor.querySelector(".chatMaskClear"), "clear (ล้างทั้งหมด)");
+    assert.ok(editor.querySelector(".chatMaskCancel"), "cancel (ยกเลิก)");
+    assert.ok(editor.querySelector(".chatMaskDone"), "done (เสร็จ)");
+    // canvas starts cleared to black
+    assert.ok(canvas._ctx.calls.some((c) => c.name === "fillRect" && c.fillStyle === "#000000"),
+      "canvas starts cleared to black");
+
+    // pointer strokes with stub rect: CSS 50px, natural 100px -> scale 2
+    const ctx = canvas._ctx;
+    canvas._rect = { left: 0, top: 0, width: 50, height: 50 };
+    const strokeBefore = ctx.calls.filter((c) => c.name === "stroke").length;
+    canvas.listeners.pointerdown({ clientX: 5, clientY: 5, pointerId: 7, preventDefault() {} });
+    canvas.listeners.pointermove({ clientX: 15, clientY: 15, pointerId: 7, preventDefault() {} });
+    canvas.listeners.pointerup({ clientX: 15, clientY: 15, pointerId: 7, preventDefault() {} });
+    assert.ok(ctx.calls.filter((c) => c.name === "stroke").length > strokeBefore, "stroke drawn on pointer move");
+    // coordinates scaled by canvas.width/rect.width (5->10, 15->30 at scale 2)
+    assert.ok(ctx.calls.some((c) => c.name === "lineTo" && c.args[0] === 30 && c.args[1] === 30),
+      "drawing coordinates scaled by canvas.width/rect.width");
+    // white stroke in วาด mode
+    assert.ok(ctx.calls.some((c) => c.name === "stroke" && c.strokeStyle === "#ffffff"), "white stroke in paint mode");
+    assert.equal(canvas.capturedPointer, null, "pointer capture released on up");
+
+    // ลบ (erase) mode paints black
+    editor.querySelector(".chatMaskEraseMode").listeners.click({ preventDefault() {} });
+    canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 8, preventDefault() {} });
+    canvas.listeners.pointermove({ clientX: 20, clientY: 20, pointerId: 8, preventDefault() {} });
+    canvas.listeners.pointerup({ clientX: 20, clientY: 20, pointerId: 8, preventDefault() {} });
+    assert.ok(ctx.calls.some((c) => c.name === "stroke" && c.strokeStyle === "#000000"), "black stroke in erase mode");
+
+    // ล้างทั้งหมด resets canvas to black
+    const clearBefore = ctx.calls.filter((c) => c.name === "fillRect").length;
+    editor.querySelector(".chatMaskClear").listeners.click({ preventDefault() {} });
+    assert.ok(ctx.calls.filter((c) => c.name === "fillRect").length > clearBefore, "clear paints over canvas");
+    const lastClear = ctx.calls.filter((c) => c.name === "fillRect").pop();
+    assert.equal(lastClear.fillStyle, "#000000", "clear resets canvas to black");
+
+    // เสร็จ: export PNG -> pending mask + chip indicator
+    editor.querySelector(".chatMaskDone").listeners.click({ preventDefault() {} });
+    await flush(6);
+    assert.equal(canvas.lastBlobType, "image/png", "toBlob image/png");
+    const pendingMask = box.sandbox.window.ChatUI.getPendingMask();
+    assert.ok(pendingMask, "pending mask blob set after done");
+    assert.ok(!findEditor(box), "editor closed after done");
+    assert.equal(box.els.chatMaskIndicator.hidden, false, "chip shows มีมาสก์ indicator");
+
+    // send -> FormData contains mask (mask.png) on the edit request
+    box.els.chatPrompt.value = "repaint here";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(10);
+    const edit = box.calls.find((c) => c.url === "/api/generate-edit");
+    assert.ok(edit, "mask-preset send uses /api/generate-edit");
+    assert.ok(edit.opts.body instanceof FormData, "edit uses multipart FormData");
+    assert.ok(edit.opts.body.has("mask"), "FormData contains mask entry");
+    const sentMask = edit.opts.body.get("mask");
+    assert.ok(sentMask, "mask blob present");
+    assert.equal(sentMask.name, "mask.png", "mask filename mask.png");
+    assert.ok(edit.opts.body.has("fullBody"), "source still attached");
+    assert.equal(box.sandbox.window.ChatUI.getPendingMask(), null, "pending mask cleared after send");
+  }
+
+  // Cancel discards without mask; nothing sent later.
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: MASK_PRESETS });
+    await flush(10);
+    box.els.chatModelPicker.value = "lustify-sdxl-inpaint";
+    box.els.chatModelPicker.listeners.change();
+    attachImage(box);
+    await flush(4);
+    box.els.chatMaskPaint.listeners.click({ preventDefault() {} });
+    await flush(8);
+    const editor = findEditor(box);
+    const canvas = editor.querySelector(".chatMaskEditorCanvas");
+    canvas.listeners.pointerdown({ clientX: 5, clientY: 5, pointerId: 1, preventDefault() {} });
+    canvas.listeners.pointermove({ clientX: 25, clientY: 25, pointerId: 1, preventDefault() {} });
+    canvas.listeners.pointerup({ clientX: 25, clientY: 25, pointerId: 1, preventDefault() {} });
+    // cancel
+    editor.querySelector(".chatMaskCancel").listeners.click({ preventDefault() {} });
+    await flush(4);
+    assert.ok(!findEditor(box), "editor closed on cancel");
+    assert.equal(box.sandbox.window.ChatUI.getPendingMask(), null, "cancel discards without mask");
+    assert.equal(box.els.chatMaskIndicator.hidden, true, "no มีมาสก์ indicator after cancel");
+    // send without mask
+    box.els.chatPrompt.value = "no mask";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(10);
+    const edit = box.calls.find((c) => c.url === "/api/generate-edit");
+    assert.ok(edit && !edit.opts.body.has("mask"), "no mask sent after cancel");
+  }
+
+  // Changing model away from a mask preset clears the pending mask (not sent).
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: MASK_PRESETS });
+    await flush(10);
+    box.els.chatModelPicker.value = "lustify-sdxl-inpaint";
+    box.els.chatModelPicker.listeners.change();
+    attachImage(box);
+    await flush(4);
+    box.els.chatMaskPaint.listeners.click({ preventDefault() {} });
+    await flush(8);
+    findEditor(box).querySelector(".chatMaskDone").listeners.click({ preventDefault() {} });
+    await flush(6);
+    assert.ok(box.sandbox.window.ChatUI.getPendingMask(), "mask painted");
+    // switch to a non-mask preset
+    box.els.chatModelPicker.value = "krea2-turbo";
+    box.els.chatModelPicker.listeners.change();
+    await flush(4);
+    assert.equal(box.sandbox.window.ChatUI.getPendingMask(), null, "mask cleared on non-mask preset");
+    assert.equal(box.els.chatMaskIndicator.hidden, true, "indicator hidden after preset change");
+  }
+
+  // Removing or replacing the attachment clears the pending mask.
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: MASK_PRESETS });
+    await flush(10);
+    box.els.chatModelPicker.value = "lustify-sdxl-inpaint";
+    box.els.chatModelPicker.listeners.change();
+    attachImage(box, "a.png");
+    await flush(4);
+    box.els.chatMaskPaint.listeners.click({ preventDefault() {} });
+    await flush(8);
+    findEditor(box).querySelector(".chatMaskDone").listeners.click({ preventDefault() {} });
+    await flush(6);
+    assert.ok(box.sandbox.window.ChatUI.getPendingMask(), "mask painted");
+    // replace attachment
+    attachImage(box, "b.png");
+    await flush(4);
+    assert.equal(box.sandbox.window.ChatUI.getPendingMask(), null, "replacing attachment clears mask");
+    // paint again then remove attachment
+    box.els.chatMaskPaint.listeners.click({ preventDefault() {} });
+    await flush(8);
+    findEditor(box).querySelector(".chatMaskDone").listeners.click({ preventDefault() {} });
+    await flush(6);
+    assert.ok(box.sandbox.window.ChatUI.getPendingMask(), "mask painted again");
+    box.els.chatAttachRemove.listeners.click({ preventDefault() {}, stopPropagation() {} });
+    await flush(4);
+    assert.equal(box.sandbox.window.ChatUI.getPendingMask(), null, "removing attachment clears mask");
   }
 
   console.log("figurine-chat-flow tests PASS");

@@ -18,7 +18,7 @@ Evidence bar (no generation smokes):
 
 ## `settingName` / `nodeTitle` / `nodeInput` — what is actually consumed (audit finding)
 
-- **`settingName`, `nodeTitle`, `nodeInput` are NOT read at runtime anywhere** (not in `server.js`, `comfy.js`, `public/index.html`, `public/chat.js`, `worker/`; only referenced in tests as metadata + in `worker/build_preset_catalog.js` generation). 
+- **`settingName`, `nodeTitle`, `nodeInput` are NOT read at runtime anywhere** (not in `server.js`, `comfy.js`, `public/index.html`, `public/chat.js`, `worker/`; only referenced in tests as metadata + in `worker/build_preset_catalog.js` generation).
 - On **PC**, param keys are derived from **`setting.label`** via `settingKey()`, not `settingName`. Known maps: `Inference Steps`→`steps`, `Steps`→`steps`, `CFG Scale`→`cfg`, `Seed`, `Prompt`, `Resolution`, `Width`, `Height`, `Upscale Factor`→`upscaleFactor`, else alnum-lowercased. A `Safety Check` slider is rendered with value **0** (`s.label==="Safety Check"` → `input.value=0`) regardless of `defaultValue`.
 - Server **`imageParams`**: passes through `steps`, `cfg`, `denoise`; `denoise` clamped 0.1–1 (`clampDenoise`); special only `qwen-image-21` (not in scope). Server **`editParams`**: passthrough + `denoise` clamp; specials `qwen-image-21-edit` → `{...params, prompt + " <image1>", steps:4, cfg:1|2.5}`; `qwen-image-21-edit-25` → `{...params, prompt + " <image1>", steps:25, cfg:1|2.5}`; `pickCfg` accepts only `1`/`2.5`, else preset default. Nothing in scope is forced to a wrong value; the forced values equal the preset defaults.
 - Chat **`postGeneration`**: edit (`category==="edit-images"`) → `/api/generate-edit` with `{prompt, resolution, ...}` + `vividness` for `qwen-image-21-edit` + `cfg` for `isQwenEdit` (qwen-image-21-edit/25, `1|2.5`); **no `steps`/`denoise`/`inferenceSteps` sent** → workflow values used. Only non-edit `sdxl` gets `steps:20` (not in scope). Edit presets always upload the source (`/api/generate-edit`); chat requires an attached/context image (`sourceBlob`).
@@ -88,5 +88,48 @@ Effective runtime keys that reach `comfy.buildWorkflow` are `prompt`, `resolutio
 - `faceswaphd` breakage (ReActorFaceSwap missing + dangling `25.input_image→8`): now **`unsupported:true`** with Thai reason; chat picker + PC tab exclude it; server `/api/generate-*` 404; no sampler changes.
 - **Pre-existing test `tests/chat-context.test.js` standalone failure** (`realvisxl-v5`, `presetStrength` `actual:''`); not in `npm test`; not chased.
 - **Pre-existing environmental `tests/glb-import.test.js` failure** in `npm test` on this machine: Python trimesh `_ArrayMemoryError: Unable to allocate 120 MiB` (RAM pressure; fails identically on clean HEAD; `&&` chain stops). Not caused by these changes; not chased. All other `npm test` tests pass.
-- `worker/build_preset_catalog.js` regenerates `preset-catalog.json` from `vendor/...`; it would overwrite these manual edits; regeneration not run. 
-- No new workflows, no new deps, no model downloads. `settingName`... 
+- `worker/build_preset_catalog.js` regenerates `preset-catalog.json` from `vendor/...`; it would overwrite these manual edits; regeneration not run.
+- No new workflows, no new deps, no model downloads. `settingName`...
+
+## LUSTIFY chat mask follow-up
+
+### Part 1 — safe default when no mask is provided (`server.js`, `POST /api/generate-edit`)
+
+- **No-mask branch on mask-consuming presets** (workflow has a `LoadImage` whose `_meta.title` matches `/mask/i`; `hasMaskNode`, same detection as `comfy.buildWorkflow`): previously generated a **full-WHITE** mask at source dims = full repaint (chat sends only the source image). Now generates a **full-BLACK** mask at source dimensions. **Black = repaint nothing**; white regions in an explicit mask still repaint at full strength. Helper renamed `ensureWhiteMask` → **`ensureBlackMask`** (venv-Pillow `Image.new('L',(w,h),0)`; clear name + comment), and exported from `server.js`. Error string `white mask failed` → `black mask failed`.
+- **`params.denoise = 0.6` when defaulting** in the no-mask branch, **only if the caller didn't already provide a finite denoise**. The existing `clampDenoise` path in `editParams` still runs first (drops non-finite, clamps 0.1–1; top-level `body.denoise` merged), so a caller-supplied finite denoise wins; `0.6` flows to `comfy.buildWorkflow` (`KSampler.denoise`, clamp 0.1–1). Net effect: **no-mask runs behave like denoise-0.6 img2img anchored to the source** instead of a full repaint (black mask keeps the source latent + partial noising). Workflow itself unchanged (`KSampler.denoise=1` in catalog; `lustify-sdxl-inpaint` pin in `edit-presets-defaults` still holds).
+- **Explicit mask uploads unchanged** (`mask` field; PC path already uploads a mask file; chat now can too): mask staged separately as `edit-*-mask.*`, **denoise NOT forced** → stays unset → workflow `KSampler.denoise=1` for white-region inpaint; caller-supplied finite denoise still honored + clamped.
+- **Non-mask presets unchanged**: no `maskImage` added; no forced denoise; `hasMaskNode=false`.
+- Comment block at `/api/generate-edit` rewritten to match.
+- `comfy.js` untouched — `buildWorkflow` already wires `maskImage` to the `/mask/i` LoadImage and applies `denoise`. **No wiring bug found; no minimal fix needed.**
+- Tests (`tests/lustify-sdxl-inpaint.test.js`, existing generate-edit API pattern; real server + `comfy.ensure` stubbed + temp `DATA_DIR` + model probe): (a) no-mask `lustify-sdxl-inpaint` → 202, job `params.maskImage` + `params.denoise===0.6`, staged default mask **fully black at source dims** (PIL pixel-check in ComfyUI venv python, `max==min==0`, w/h == source); no-mask + caller `denoise:0.35` → preserved `0.35`; (b) explicit `mask` upload → `params.denoise===undefined` (workflow 1), `maskImage` set, source separate; (c) non-mask `upscale` → no `maskImage`, no forced denoise. Full `npm test` green.
+
+### Part 2 — mask painter in chat (`public/chat.js`, `public/chat.html`, `public/chat.css`)
+
+- **Conditions** (`refreshMaskUI`): **"วาดมาสก์"** button `#chatMaskPaint` (in `.chatAttachPreviewWrap` beside the attachment preview) shown only when **a source image is attached** AND **selected preset consumes a mask** (`workflowConsumesMask`: `LoadImage` + `_meta.title` `/mask/i`, mirroring server `comfy.buildWorkflow`; presets payload already includes `workflow`) AND **canvas support** (`canvasMaskSupported`: `doc.createElement('canvas')` + `getContext('2d')` + `typeof canvas.toBlob==='function'`, try/catch). Otherwise hidden/disabled; sending proceeds without a mask (Part 1 default); **never crashes**.
+- **Editor** (`openMaskPainter`, dynamic `#chatMaskEditor` dialog, `role=dialog`, appended to `body`): attached image shown at **container width** (`.chatMaskEditorImage` `width:100%`); **`<canvas>` absolutely stacked on top** (`.chatMaskEditorCanvas` `position:absolute;inset:0;width:100%;height:100%`); **internal resolution = image natural size** (`canvas.width/height = naturalWidth/Height`, decoded via `createImageBitmap` or `Image`+objectURL); **CSS size = displayed size**; **drawing coordinates scaled** `(clientX-rect.left)*(canvas.width/rect.width)`, `(clientY-rect.top)*(canvas.height/rect.height)`. Hint 「ระบายทับบริเวณที่ต้องการให้ AI แก้ไข」. Canvas starts **cleared to black**; **white strokes = repaint region** (ComfyUI convention). Canvas `opacity:.55` for visibility only — exported pixels unaffected.
+- **Controls**: brush-size `<input type=range class=chatMaskBrush>`; mode toggle **วาด** (white) / **ลบ** (black erase); **ล้างทั้งหมด** (clear `fillRect` black); **ยกเลิก** (cancel, discard, no change to pending mask); **เสร็จ** (done).
+- **Pointer Events** `pointerdown`/`pointermove`/`pointerup` (+`pointercancel`/`pointerleave`) + `setPointerCapture`/`releasePointerCapture`, `touch-action:none`; round caps/joins; single-tap dot; **mouse + touch**.
+- **On เสร็จ**: `canvas.toBlob(cb,"image/png")` → **pending mask Blob** (`pendingMask`); attachment chip shows **"มีมาสก์"** (`#chatMaskIndicator`); editor closes.
+- **Clearing**: **removing or replacing the attachment** clears pending mask; new session (`resetComposerDraft`) clears pending mask + `maskBlobs`; after submit, pending mask is consumed/cleared.
+- **Changing model away from a mask preset clears the pending mask** (`onModelPickerChange`; `workflowConsumesMask` false → `clearPendingMask`); it is simply not sent. (Mask kept if switching back before send.) *(Documented choice.)*
+- **Send threading**: `pendingMask` **snapshot at submit time** in `submitComposer` (like `file`/`sessionId`) → **`send(message,file,sessionId,maskBlob)`** → **`postGeneration(message,assistant,file,context,maskBlob)`**. **Edit branch only** (`/api/generate-edit`, never `/api/jobs` model3d): `form.append("mask", maskBlob, "mask.png")` **when a mask is present and preset consumes a mask**. Server already accepts `mask` (`upload.fields` fullBody+mask). **3D/uploadGen/non-mask unaffected.** Pending mask snapshot retained per source message (`maskBlobs`) for **retry** (`retryMessage`) and **post-download continuation** (`continueAfterDownload`). No mask → server Part-1 safe default. **Existing send/guard flows unchanged when no mask painted.**
+- **CSS** (`public/chat.css`, consistent with chat overlays; `z-index:60` above messages + sidebar/lightbox; **mobile ≤767px full-width sheet** usable at 390px incl. `env(safe-area-inset-*)`, **desktop centered panel**).
+- **No new deps. PC page (`index.html`) unchanged** (its mask file picker already works). No `comfy.js` change.
+
+### Tests (Part 2, `tests/chat-flow.test.js` VM harness, extended minimally with canvas 2d + `toBlob`/`setPointerCapture`/`getBoundingClientRect` stubs + `createImageBitmap` + `#chatMaskPaint`/`#chatMaskIndicator`)
+
+- **Painter hidden** without attachment OR non-mask preset; **visible** with attachment + `lustify-sdxl-inpaint`.
+- **Painter hidden/disabled when canvas/toBlob unavailable**; send proceeds without mask; no crash.
+- **Open + pointer strokes** (down/move/up, stub rect, scale check `canvas.width/rect.width`, pointer capture set+released), white in วาด / black in ลบ; **ล้างทั้งหมด** resets canvas to black; **เสร็จ** → `toBlob` `image/png` → pending mask + chip; **send → FormData `mask` (`mask.png`)** + `fullBody` on `/api/generate-edit`; pending cleared after send.
+- **ยกเลิก** discards without mask; no mask sent.
+- **Model→non-mask clears** pending mask.
+- **Removing/replacing attachment clears** pending mask.
+- **Existing scenarios stay green** (send/guard flows unchanged when no mask painted); full `npm test` green; `tests/chat-ui.test.js` PASS.
+
+### Deferred / notes
+
+- `retryMessage`/`continueAfterDownload` re-use the painted mask via `maskBlobs`; not separately UI-tested in VM.
+- HEIC source: painter image decode may fail in browser → `showNotice`, no crash; server still converts HEIC source.
+- Mask preview transparency uses CSS opacity only; exported mask is pure black+white.
+- No automated visual/screenshot test at 390px; layout via CSS only.
+- `docs/superpowers/qwen-rapid-nvfp4-report.md` historical `ensureWhiteMask`/full-white references updated to `ensureBlackMask`/black + denoise 0.6.

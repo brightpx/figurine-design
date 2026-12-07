@@ -48,7 +48,7 @@ Path note: the catalog stores the checkpoint at `D:\figurine-models\checkpoint\<
 
 - Server: `/api/generate-edit` now accepts optional `mask` file field (`upload.fields` fullBody+mask). Source and mask are staged separately (`edit-*-source.*`, `edit-*-mask.*`) and recorded as `inputImage`/`maskImage` job params. Existing single-image requests are unchanged.
 - PC: second image setting (`inpaintMask` type → file input named `extra`) is forwarded as the `mask` field (`public/index.html runImageGeneration`).
-- Chat (single image): when a mask-consuming preset gets no mask upload, the server generates a **full-white mask at source dimensions** via venv Pillow (`ensureWhiteMask` in `server.js`) → whole image is repainted. This is the documented chat behaviour.
+- Chat (single image): when a mask-consuming preset gets no mask upload, the server generates a **full-black mask at source dimensions** via venv Pillow (`ensureBlackMask` in `server.js`, renamed from `ensureWhiteMask`) and defaults `denoise` to `0.6` → source-anchored img2img, not a full repaint. (Historical note: originally full-white → whole image repainted; superseded by the LUSTIFY chat mask follow-up.)
 - `comfy.js buildWorkflow`: a `LoadImage` whose title contains "mask" receives `opts.maskImage`, never the source.
 - Legacy broken `inpaint` preset remains `unsupported` — not revived.
 
@@ -76,7 +76,7 @@ HF API (`?blobs=true`) sizes match disk exactly for all four files; stale 1-byte
 - `preset-catalog.json` — two new presets (Rapid now `unsupported:true` + Thai reason; LUSTIFY supported)
 - `model-catalog.json` — 4 new D: entries (base64 `<type>::<name>` ids)
 - `comfy.js` — EditPlus prompt injection; mask-aware `LoadImage` injection; `PrimitiveInt` resolution override
-- `server.js` — optional `mask` upload on `/api/generate-edit`, separate staging, full-white default mask, Rapid `editParams` (steps 4 / cfg pick, no `<image1>`)
+- `server.js` — optional `mask` upload on `/api/generate-edit`, separate staging, full-black default mask + denoise 0.6, Rapid `editParams` (steps 4 / cfg pick, no `<image1>`)
 - `public/index.html` — PC forwards `extra` input as `mask`
 - `public/chat.js` — `isQwenEdit()` includes Rapid (cfg choice)
 - `public/chat-context.js` — LUSTIFY picker strength line

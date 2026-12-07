@@ -306,6 +306,69 @@ body {
 .chatAttachPreviewWrap[hidden] { display: none; }
 .chatAttachPreview { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); box-shadow: var(--shadow); }
 .chatAttachRemove { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 50%; background: #fff; color: #b3261e; font-size: 1.1rem; line-height: 1; cursor: pointer; }
+/* Inpaint mask painter */
+.chatMaskPaint {
+  min-height: 32px; padding: 0.3rem 0.7rem; flex: none;
+  border: 1px solid var(--accent); border-radius: 10px; background: #fff;
+  color: var(--accent); font: inherit; font-size: 0.74rem; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.chatMaskPaint:hover { background: #e7f2ff; }
+.chatMaskPaint[hidden] { display: none; }
+.chatMaskPaint:disabled { opacity: 0.5; cursor: default; }
+.chatMaskIndicator {
+  display: inline-flex; align-items: center; padding: 0.15rem 0.55rem; border-radius: 999px;
+  background: rgba(10,132,255,.12); border: 1px solid rgba(10,132,255,.25);
+  color: var(--accent); font-size: 0.68rem; font-weight: 700; white-space: nowrap;
+}
+.chatMaskIndicator[hidden] { display: none; }
+
+/* Mask editor overlay: above messages; full-width sheet on mobile, centered panel on desktop. */
+.chatMaskEditor {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; align-items: center; justify-content: center;
+  padding: 1rem; background: rgba(10, 16, 26, 0.55);
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  animation: fadeIn 0.18s ease-out;
+}
+.chatMaskEditor[hidden] { display: none; }
+.chatMaskEditorPanel {
+  display: flex; flex-direction: column; gap: 0.6rem;
+  width: min(640px, 100%); max-height: 92vh; overflow-y: auto;
+  background: #fff; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 18px; box-shadow: 0 20px 60px rgba(0,0,0,.4); padding: 0.9rem;
+}
+.chatMaskEditorHint { margin: 0; font-size: 0.82rem; color: var(--muted); text-align: center; }
+/* attached image at container width; canvas absolutely stacked on top, same CSS size */
+.chatMaskEditorStage { position: relative; width: 100%; line-height: 0; border-radius: 12px; overflow: hidden; background: #000; }
+.chatMaskEditorImage { display: block; width: 100%; height: auto; }
+.chatMaskEditorCanvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  touch-action: none; cursor: crosshair; opacity: 0.55; border-radius: 12px;
+}
+.chatMaskEditorControls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.chatMaskBrushWrap { display: flex; align-items: center; gap: 0.4rem; font-size: 0.74rem; color: var(--muted); flex: 1; min-width: 8rem; }
+.chatMaskBrush { flex: 1; min-width: 4rem; accent-color: var(--accent, #0a84ff); }
+.chatMaskModeWrap { display: flex; gap: 0.3rem; }
+.chatMaskModeWrap button, .chatMaskEditorActions button {
+  min-height: 40px; padding: 0.4rem 0.8rem; border: 1px solid var(--line); border-radius: 10px;
+  background: #fff; color: var(--ink); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.chatMaskEditorActions { display: flex; gap: 0.4rem; margin-left: auto; }
+.chatMaskEditorActions .chatMaskDone { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; border-color: transparent; }
+.chatMaskEditorActions .chatMaskCancel { color: #b3261e; }
+.chatMaskEditorActions .chatMaskClear { color: var(--muted); }
+
+@media (max-width: 767px) {
+  /* full-width sheet, usable at 390px; touch drawing */
+  .chatMaskEditor { padding: 0; align-items: stretch; }
+  .chatMaskEditorPanel {
+    width: 100%; max-height: 100dvh; height: 100dvh; border-radius: 0; border: 0;
+    padding: calc(0.9rem + env(safe-area-inset-top)) 0.75rem calc(0.9rem + env(safe-area-inset-bottom));
+  }
+  .chatMaskEditorCanvas { touch-action: none; }
+  .chatMaskEditorActions { width: 100%; margin-left: 0; justify-content: space-between; }
+  .chatMaskEditorActions button { flex: 1; }
+}
 #chatComposer {
   display: flex; align-items: flex-end; gap: 0.5rem; padding: 0.7rem 0.9rem calc(0.5rem + env(safe-area-inset-bottom));
   border-top: 1px solid var(--line); background: var(--glass);
