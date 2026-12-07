@@ -252,9 +252,10 @@ function buildWorkflow(preset, opts) {
   return wf;
 }
 
-// Model loading (~3min) plus ~60s per step at 1024x1024, scaled by the
-// workflow's actual resolution/batch. Measured Krea 2 Turbo runs took >6min
-// for 8 steps on the Arc 130T, so 8 steps get 11min and 20 steps get 23min.
+// Cold load (ComfyUI boot + large model loads under RAM pressure, 10min)
+// plus ~60s per step at 1024x1024, scaled by the workflow's actual
+// resolution/batch. Large BF16 models can legitimately take >9min for early
+// steps on this box, so 8 steps get 18min and 20 steps get 30min (cfg1).
 function generationTimeoutMs(preset, opts = {}) {
   const allowedResolutions = new Set([512, 768, 1024, 1536]);
   const resParts = String(opts.resolution ?? "").split("x").map((s) => Number(s.trim()));
@@ -298,8 +299,8 @@ function generationTimeoutMs(preset, opts = {}) {
   const cfg = Number.isFinite(cfgNumber) && cfgNumber > 0 ? cfgNumber : workflowCfg;
   const passes = cfg > 1 ? 2 : 1;
   const scale = (width * height * batch) / (1024 * 1024);
-  const raw = 180000 + steps * passes * 60000 * scale;
-  return Math.min(45 * 60 * 1000, Math.max(10 * 60 * 1000, Math.ceil(raw / 1000) * 1000));
+  const raw = 600000 + steps * passes * 60000 * scale;
+  return Math.min(90 * 60 * 1000, Math.max(10 * 60 * 1000, Math.ceil(raw / 1000) * 1000));
 }
 
 // Stall-based generation timeout. A fixed total deadline punishes slow-but-
@@ -308,12 +309,12 @@ function generationTimeoutMs(preset, opts = {}) {
 // - First-step allowance: from prompt submit, `budgetMs` to reach the first
 //   progress advance (ComfyUI boot + model loads can take minutes cold).
 // - Stall detection: once any advance is observed, abort if no advance for
-//   `stallMs = clamp(round(budgetMs/3), 180_000, 600_000)`; each advance
+//   `stallMs = clamp(round(budgetMs/3), 180_000, 900_000)`; each advance
 //   resets the stall clock. Advance = value/max/prompt_id change in progress().
 // - Hard cap: absolute abort at submit + HARD_CAP_MS regardless of advances.
-const HARD_CAP_MS = 2700000; // 45 min absolute ceiling
+const HARD_CAP_MS = 5400000; // 90 min absolute ceiling
 const STALL_MIN_MS = 180000;
-const STALL_MAX_MS = 600000;
+const STALL_MAX_MS = 900000;
 
 function stallMsForBudget(budgetMs) {
   const budget = Number.isFinite(budgetMs) ? budgetMs : 0;

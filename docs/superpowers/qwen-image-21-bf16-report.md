@@ -161,3 +161,19 @@ Human decision (2026-12-07, after this task): **delete LUSTIFY entirely — pres
 ## Realistic model highlight
 
 Chat custom model dropdown only (PC page native `<select>` unchanged — option coloring is unreliable cross-browser, out of scope): the three models proven most realistic in outfit-edit tests (suit-test images 156/157/158) — `qwen-image-21-edit-25`, `flux2-klein-4b-edit`, `flux-kontext` — get a soft-green tinted row (`.chatModelItem.isRealistic`, hover/active variants keep the selected ✓ visible) plus a small green pill tag with dot `สมจริง` (`.chatModelRealTag`, textContent only). Single source of truth in `public/chat-context.js`: exported `REALISTIC_MODEL_IDS` + `isRealisticModel(id)` (exactly these three ids; BF16/Krea/etc. out of scope). `public/chat.js` `appendModelItem` feature-checks `ChatContext.isRealisticModel` — Recent-section items use the same render path and are highlighted too. Tag is `flex:none`; strength tag on realistic rows shrinks (`flex:1 1 auto; min-width:0`) so name/strength ellipsis and the 390px panel clamp are preserved. Tests: `tests/chat-ui.test.js` pins (exact ids/helper + CSS classes) and `tests/chat-flow.test.js` scenario D7 (three ids tagged, `krea2-noct` control untagged); `chat-context` standalone keeps only its pre-existing `realvisxl-v5` failure.
+
+## Timeout extension
+
+Human request 2026-12-07 after a BF16 edit job (`qwen-image-21-edit-bf16`, 1024, 25 steps) hit the first-step timeout at 1680s (old budget: 180s load + 25×60s×1.0). Stall-based logic unchanged — only the numbers grow (BF16 14GB model under RAM pressure legitimately takes >9min for early steps).
+
+| Value | Old | New |
+|---|---|---|
+| `generationTimeoutMs` load/base term | 180000 (180s) | 600000 (10 min) |
+| `generationTimeoutMs` upper clamp | 45 min | 90 min |
+| `generationTimeoutMs` floor | 10 min | 10 min (unchanged) |
+| `HARD_CAP_MS` (comfy.js) | 2700000 (45 min) | 5400000 (90 min) |
+| `STALL_MAX_MS` | 600000 (10 min) | 900000 (15 min) |
+| `STALL_MIN_MS` | 180000 (3 min) | 180000 (unchanged) |
+| jobs.js `timeoutFor` preset branch | 45 min | 90 min (aligned with comfy hard cap) |
+
+BF16 edit case (25 steps, cfg1, 1024²): budget 1680s → **2100s** (600s + 25×60s×1.0); stall = clamp(2100/3 = 700s, 180s, 900s) = **700s**. hunyuan-xpu branch and `RUN_TIMEOUT_MS` default in jobs.js unchanged. No generation smokes submitted for this change (unit-verified; user retries their job).

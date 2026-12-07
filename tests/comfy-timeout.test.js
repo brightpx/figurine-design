@@ -5,8 +5,8 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 
-// 1. Timeout scales with steps and resolution (hand-derived: 180s model load
-//    + 60s per step at 1024x1024, 10min floor / 45min ceiling).
+// 1. Timeout scales with steps and resolution (hand-derived: 600s cold load
+//    + 60s per step at 1024x1024, 10min floor / 90min ceiling).
 const preset = {
   workflow: {
     6: { class_type: "EmptyLatentImage", inputs: { width: 1024, height: 1024, batch_size: 1 } },
@@ -22,33 +22,38 @@ const sd3 = {
     6: { class_type: "EmptySD3LatentImage", inputs: { width: 512, height: 512, batch_size: 1 } },
   },
 };
-assert.equal(require("../comfy").generationTimeoutMs(sd3, { steps: 8 }), 600000,
-  "Z-Image's EmptySD3LatentImage must scale the timeout like other latent nodes");
-assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 8 }), 660000);
+assert.equal(require("../comfy").generationTimeoutMs(sd3, { steps: 8 }), 720000,
+  "Z-Image's EmptySD3LatentImage must scale the timeout like other latent nodes"); // 600s load + 8 steps x 60s x 0.25 (512px) = 720s
+assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 8 }), 1080000); // 600s + 8 x 60s x 1 = 1080s
 const preset20 = {
   workflow: {
     1: { class_type: "EmptySD3LatentImage", inputs: { width: 1024, height: 1024, batch_size: 1 } },
     2: { class_type: "KSampler", inputs: { steps: 20, cfg: 7 } },
   },
 };
-assert.equal(require("../comfy").generationTimeoutMs(preset20, { resolution: 1536 }), 2700000,
-  "a 20-step 1536px chat job must not be timed as 8 steps at 1024px");
-assert.equal(require("../comfy").generationTimeoutMs(preset20, {}), 2580000,
-  "cfg > 1 runs two passes per step, so the timeout must double-count steps");
-assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 8, cfg: 2.5 }), 1140000,
-  "opts.cfg must be counted like workflow cfg");
+assert.equal(require("../comfy").generationTimeoutMs(preset20, { resolution: 1536 }), 5400000,
+  "a 20-step 1536px chat job must not be timed as 8 steps at 1024px"); // 600s + 20 x 2 passes x 60s x 2.25 = 6000s, clamped to 90min ceiling
+assert.equal(require("../comfy").generationTimeoutMs(preset20, {}), 3000000,
+  "cfg > 1 runs two passes per step, so the timeout must double-count steps"); // 600s + 20 x 2 x 60s x 1 = 3000s
+assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 8, cfg: 2.5 }), 1560000,
+  "opts.cfg must be counted like workflow cfg"); // 600s + 8 x 2 x 60s x 1 = 1560s
 // Regression (2026-12-05): edit-25 at 512px/cfg2.5 needs ~640s but the old
-// formula allowed only the 600s floor. 180s load + 25 steps x 2 passes x
-// 60s x 0.25 scale = 930s.
+// formula allowed only the 600s floor. 600s load + 25 steps x 2 passes x
+// 60s x 0.25 scale = 1350s.
 const edit25 = {
   workflow: {
     7: { class_type: "KSampler", inputs: { steps: 25, cfg: 2.5 } },
   },
 };
-assert.equal(require("../comfy").generationTimeoutMs(edit25, { resolution: 512, steps: 25, cfg: 2.5 }), 930000,
+assert.equal(require("../comfy").generationTimeoutMs(edit25, { resolution: 512, steps: 25, cfg: 2.5 }), 1350000,
   "edit-25 cfg 2.5 at 512px must get the doubled sampling budget");
-assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 20 }), 1380000);
-assert.equal(require("../comfy").generationTimeoutMs(big, { steps: 8 }), 2100000);
+assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 20 }), 1800000); // 600s + 20 x 60s x 1 = 1800s
+assert.equal(require("../comfy").generationTimeoutMs(big, { steps: 8 }), 2520000); // 600s + 8 x 60s x 4 (2048px) = 2520s
+// BF16 edit case (2026-12-07): 25 steps, cfg1 (single pass), 1024x1024 ->
+// 600s load + 25 x 60s x 1 = 2100s first-step budget (was 1680s, which timed
+// out a slow-but-legit cold BF16 load); stall = clamp(2100s/3, 180s, 900s) = 700s.
+assert.equal(require("../comfy").generationTimeoutMs(preset, { steps: 25, resolution: 1024, cfg: 1 }), 2100000,
+  "BF16-like 25-step 1024px cfg1 budget must be 2100s");
 
 // 2. Real sampler progress is parsed from ComfyUI's websocket messages.
 {
@@ -69,20 +74,33 @@ assert.equal(require("../comfy").generationTimeoutMs(big, { steps: 8 }), 2100000
 }
 
 // 4. Stall-based timeout state machine (pure helper).
-//    stallMs = clamp(round(budget/3), 180_000, 600_000); hard cap = 2700_000ms
+//    stallMs = clamp(round(budget/3), 180_000, 900_000); hard cap = 5400_000ms
 //    absolute from submit. First-step allowance = budgetMs from submit until
 //    the first progress advance; afterwards abort only on stall or hard cap.
-const HARD_CAP_MS = 2700000;
+const HARD_CAP_MS = 5400000;
 const stall = require("../comfy");
 assert.equal(typeof stall.timeoutState, "function", "timeoutState must be exported");
 
-// stallMs scaling: 900s budget -> 300s stall; floor 180s; ceiling 600s.
+// stallMs scaling: 900s budget -> 300s stall; floor 180s; ceiling 900s.
 assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 900000, lastAdvanceAt: 0, now: 1 }).stallMs, 300000);
 assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 600000, lastAdvanceAt: 0, now: 1 }).stallMs, 200000);
-assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 2700000, lastAdvanceAt: 0, now: 1 }).stallMs, 600000);
+assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 2700000, lastAdvanceAt: 0, now: 1 }).stallMs, 900000); // 2700s/3 = 900s, at ceiling
+assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 5400000, lastAdvanceAt: 0, now: 1 }).stallMs, 900000); // 5400s/3 = 1800s, clamped to 900s ceiling
 assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 1000, lastAdvanceAt: 0, now: 1 }).stallMs, 180000);
-assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 99999999, lastAdvanceAt: 0, now: 1 }).stallMs, 600000);
+assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 99999999, lastAdvanceAt: 0, now: 1 }).stallMs, 900000);
 assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 900000, lastAdvanceAt: 0, now: 1 }).hardCapMs, HARD_CAP_MS);
+
+// BF16-like case: 2100s budget -> 700s stall; first-step deadline at submit+2100s.
+{
+  const bf16BudgetMs = 2100000; // 600s load + 25 steps x 60s x 1 (1024px, cfg1)
+  const at = stall.timeoutState({ submittedAt: 0, budgetMs: bf16BudgetMs, lastAdvanceAt: 0, now: 1 });
+  assert.equal(at.stallMs, 700000, "BF16 edit stall = clamp(2100s/3, 180s, 900s) = 700s");
+  assert.equal(at.firstStepDeadlineAt, 2100000);
+  assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: bf16BudgetMs, lastAdvanceAt: null, now: bf16BudgetMs - 1 }).abort, false);
+  const firstStep = stall.timeoutState({ submittedAt: 0, budgetMs: bf16BudgetMs, lastAdvanceAt: null, now: bf16BudgetMs });
+  assert.equal(firstStep.abort, true);
+  assert.equal(firstStep.cause, "first-step");
+}
 
 // (a) no progress ever -> abort at first-step budget.
 {
@@ -105,7 +123,7 @@ assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 900000, lastAdvanceA
 // (b) progress advances every stallMs/2 -> no abort until hard cap.
 {
   const budgetMs = 900000;
-  const stallMs = 300000; // hand-derived: clamp(round(900000/3), 180000, 600000)
+  const stallMs = 300000; // hand-derived: clamp(round(900000/3), 180000, 900000)
   const half = stallMs / 2;
   let lastAdvanceAt = 0;
   let sawAbortBeforeCap = false;
@@ -151,7 +169,7 @@ assert.equal(stall.timeoutState({ submittedAt: 0, budgetMs: 900000, lastAdvanceA
 {
   const budgetMs = 900000;
   const s = stall.timeoutState({ submittedAt: 0, budgetMs, lastAdvanceAt: HARD_CAP_MS - 1000, now: HARD_CAP_MS });
-  assert.equal(s.abort, true, "absolute hard cap at submit + 2700_000ms");
+  assert.equal(s.abort, true, "absolute hard cap at submit + 5400_000ms");
   assert.equal(s.cause, "hard-cap");
   assert.equal(s.elapsedMs, HARD_CAP_MS);
   // hard cap wins even over a stall in progress

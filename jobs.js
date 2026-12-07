@@ -83,8 +83,10 @@ function appendLog(job, note) {
 function timeoutFor(job) {
   if (job && job.engine === "hunyuan-xpu") return 45 * 60 * 1000;
   // ComfyUI image jobs (preset-based) can load large XPU models and sample
-  // for longer than the worker's 20-minute default.
-  if (job && job.preset) return 45 * 60 * 1000;
+  // for longer than the worker's 20-minute default. Aligned with comfy.js
+  // HARD_CAP_MS (90 min) so applyTimeout cannot fail a still-running preset
+  // job before comfy's own hard cap.
+  if (job && job.preset) return 90 * 60 * 1000;
   return RUN_TIMEOUT_MS;
 }
 
