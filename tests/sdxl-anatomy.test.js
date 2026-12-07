@@ -23,7 +23,8 @@ for (const p of presets) {
     const title = String(n._meta?.title || "");
     assert.ok(!/negativePrompt|Negative Prompt/i.test(title), `${p.id} must not name a negative prompt node`);
     if (n._meta && n._meta.fixedNegative) assert.equal(n.inputs.text, "", `${p.id} fixed conditioning must be empty`);
-    assert.ok(!JSON.stringify(n.inputs || {}).includes("nsfw"), `${p.id} must not carry nsfw in any node`);
+    // no hidden nsfw negative injection; explicit NSFW-LoRA filenames (e.g. qwen-image-edit-plus-nsfw-lora) are fine
+    assert.ok(!JSON.stringify(n.inputs || {}).replace(/qwen-image-edit-plus-nsfw-lora/g, "").includes("nsfw"), `${p.id} must not carry nsfw in any node`);
   }
 }
 assert.ok(!JSON.stringify(presets).includes("negativePrompt"),

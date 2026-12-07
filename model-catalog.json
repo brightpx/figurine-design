@@ -834,5 +834,60 @@
     "preset": "Qwen Edit Rapid NVFP4",
     "gb": 0.25,
     "root": "D:\\figurine-models"
+  },
+  {
+    "id": "bG9yYTo6d2tyaXNkaXlhbnRvL2ZsdXhrb250ZXh0ZGV2bG9yYS9KRDNzX051ZGlmeV9Lb250ZXh0LnNhZmV0ZW5zb3Jz",
+    "name": "wkrisdiyanto/fluxkontextdevlora/JD3s_Nudify_Kontext.safetensors",
+    "type": "lora",
+    "backend": "comfyui",
+    "repoId": "wkrisdiyanto/fluxkontextdevlora",
+    "filename": "JD3s_Nudify_Kontext.safetensors",
+    "preset": "Flux Kontext NSFW LoRA",
+    "gb": 0.32,
+    "root": "D:\\figurine-models"
+  },
+  {
+    "id": "dW5ldDo6Q29tZnktT3JnL1F3ZW4tSW1hZ2UtRWRpdC9zcGxpdF9maWxlcy9kaWZmdXNpb25fbW9kZWxzL3F3ZW5faW1hZ2VfZWRpdF8yNTExX2ludDhfY29udnJvdC5zYWZldGVuc29ycw==",
+    "name": "Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Qwen-Image-Edit",
+    "filename": "split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors",
+    "preset": "Qwen-Image-Edit-2511 NSFW",
+    "gb": 19.09,
+    "root": "D:\\figurine-models"
+  },
+  {
+    "id": "Y2xpcDo6Q29tZnktT3JnL0h1bnl1YW5WaWRlb18xLjVfcmVwYWNrYWdlZC9zcGxpdF9maWxlcy90ZXh0X2VuY29kZXJzL3F3ZW5fMi41X3ZsXzdiX2ZwOF9zY2FsZWQuc2FmZXRlbnNvcnM=",
+    "name": "Comfy-Org/HunyuanVideo_1.5_repackaged/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "type": "clip",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/HunyuanVideo_1.5_repackaged",
+    "filename": "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "preset": "Qwen-Image-Edit-2511 NSFW",
+    "gb": 8.74,
+    "root": "D:\\figurine-models"
+  },
+  {
+    "id": "dmFlOjpDb21meS1PcmcvUXdlbi1JbWFnZV9Db21meVVJL3NwbGl0X2ZpbGVzL3ZhZS9xd2VuX2ltYWdlX3ZhZS5zYWZldGVuc29ycw==",
+    "name": "Comfy-Org/Qwen-Image_ComfyUI/split_files/vae/qwen_image_vae.safetensors",
+    "type": "vae",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Qwen-Image_ComfyUI",
+    "filename": "split_files/vae/qwen_image_vae.safetensors",
+    "preset": "Qwen-Image-Edit-2511 NSFW",
+    "gb": 0.24,
+    "root": "D:\\figurine-models"
+  },
+  {
+    "id": "bG9yYTo6U2NvdHR6aWxsYVN5c3RlbXMvcXdlbi1pbWFnZS1lZGl0LXBsdXMtbnNmdy1sb3JhL3F3ZW4taW1hZ2UtZWRpdC1wbHVzLW5zZnctbG9yYS5zYWZldGVuc29ycw==",
+    "name": "ScottzillaSystems/qwen-image-edit-plus-nsfw-lora/qwen-image-edit-plus-nsfw-lora.safetensors",
+    "type": "lora",
+    "backend": "comfyui",
+    "repoId": "ScottzillaSystems/qwen-image-edit-plus-nsfw-lora",
+    "filename": "qwen-image-edit-plus-nsfw-lora.safetensors",
+    "preset": "Qwen-Image-Edit-2511 NSFW",
+    "gb": 0.55,
+    "root": "D:\\figurine-models"
   }
 ]

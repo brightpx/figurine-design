@@ -11253,5 +11253,854 @@
     },
     "unsupported": true,
     "unsupportedReason": "ยังใช้บน Intel Arc XPU ไม่ได้: โมเดล NVFP4 นี้สร้างมาสำหรับ NVIDIA Blackwell/CUDA — ตัวโหลด GGUF ที่ติดตั้งอยู่ปฏิเสธไฟล์ text encoder (สถาปัตยกรรม 'qwen2': Unexpected text model architecture type in GGUF file) และไม่มีตัวถอดรหัส NVFP4 สำหรับ XPU จึงรันจริงไม่สำเร็จเมื่อทดสอบที่ 512x512"
+  },
+  {
+    "id": "flux-kontext-nsfw",
+    "name": "Flux Kontext NSFW LoRA",
+    "category": "edit-images",
+    "mediaType": "image",
+    "description": "Flux Kontext edit + JD3 Nudify Kontext NSFW LoRA (strength 1.0, chained after Turbo Alpha). Base sampler/guidance/steps unchanged.",
+    "extendedDescription": "Edit images by describing a change. Add a reference image, then describe changes to the image. Set FAST mode for simple edits and fast generation times. Select QUALITY for more detailed edits and longer generation times Adds the JD3s_Nudify_Kontext NSFW LoRA (strength 1.0) after the Turbo Alpha loader; sampler/guidance/steps unchanged from Flux Kontext.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 6,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "boolean",
+        "label": "Use resolution of reference image(s)",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "nodeTitle": "use_original_resolution",
+        "nodeInput": "switch"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image (left)",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "left_image",
+        "nodeInput": "image"
+      },
+      {
+        "type": "boolean",
+        "label": "Use Second Reference Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": false,
+        "nodeTitle": "use_second_image",
+        "nodeInput": "switch"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image (right)",
+        "displayed": true,
+        "modifiable": true,
+        "optional": true,
+        "defaultValue": "",
+        "nodeTitle": "right_image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [
+      {
+        "name": "Fast",
+        "settings": []
+      },
+      {
+        "name": "Quality",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": true,
+            "modifiable": true,
+            "defaultValue": 20,
+            "settingName": "inferenceSteps"
+          }
+        ]
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Comfy-Org/flux1-kontext-dev_ComfyUI/split_files/diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors"
+      },
+      {
+        "type": "lora",
+        "model": "alimama-creative/FLUX.1-Turbo-Alpha/diffusion_pytorch_model.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "comfyanonymous/flux_text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "comfyanonymous/flux_text_encoders/clip_l.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Lumina_Image_2.0_Repackaged/split_files/vae/ae.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
+      },
+      {
+        "type": "nsfwdetector",
+        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
+      },
+      {
+        "type": "lora",
+        "model": "wkrisdiyanto/fluxkontextdevlora/JD3s_Nudify_Kontext.safetensors"
+      }
+    ],
+    "workflow": {
+      "1": {
+        "inputs": {
+          "sampler_name": "euler"
+        },
+        "class_type": "KSamplerSelect",
+        "_meta": {
+          "title": "KSamplerSelect"
+        }
+      },
+      "2": {
+        "inputs": {
+          "noise_seed": 543530871310725
+        },
+        "class_type": "RandomNoise",
+        "_meta": {
+          "title": "RandomNoise"
+        }
+      },
+      "3": {
+        "inputs": {
+          "vae_name": "Comfy-Org---Lumina_Image_2.0_Repackaged\\split_files\\vae\\ae.safetensors"
+        },
+        "class_type": "VAELoader",
+        "_meta": {
+          "title": "Load VAE"
+        }
+      },
+      "4": {
+        "inputs": {
+          "clip_name1": "comfyanonymous---flux_text_encoders\\t5xxl_fp8_e4m3fn_scaled.safetensors",
+          "clip_name2": "comfyanonymous---flux_text_encoders\\clip_l.safetensors",
+          "type": "flux",
+          "device": "default"
+        },
+        "class_type": "DualCLIPLoader",
+        "_meta": {
+          "title": "DualCLIPLoader"
+        }
+      },
+      "6": {
+        "inputs": {
+          "scheduler": "beta",
+          "steps": 6,
+          "denoise": 1,
+          "model": [
+            "20",
+            0
+          ]
+        },
+        "class_type": "BasicScheduler",
+        "_meta": {
+          "title": "BasicScheduler"
+        }
+      },
+      "7": {
+        "inputs": {
+          "guidance": 2.5,
+          "conditioning": [
+            "17",
+            0
+          ]
+        },
+        "class_type": "FluxGuidance",
+        "_meta": {
+          "title": "FluxGuidance"
+        }
+      },
+      "9": {
+        "inputs": {
+          "pixels": [
+            "26",
+            0
+          ],
+          "vae": [
+            "3",
+            0
+          ]
+        },
+        "class_type": "VAEEncode",
+        "_meta": {
+          "title": "VAE Encode"
+        }
+      },
+      "10": {
+        "inputs": {
+          "samples": [
+            "14",
+            0
+          ],
+          "vae": [
+            "3",
+            0
+          ]
+        },
+        "class_type": "VAEDecode",
+        "_meta": {
+          "title": "VAE Decode"
+        }
+      },
+      "11": {
+        "inputs": {
+          "model": [
+            "100",
+            0
+          ],
+          "conditioning": [
+            "12",
+            0
+          ]
+        },
+        "class_type": "BasicGuider",
+        "_meta": {
+          "title": "BasicGuider"
+        }
+      },
+      "12": {
+        "inputs": {
+          "conditioning": [
+            "7",
+            0
+          ],
+          "latent": [
+            "9",
+            0
+          ]
+        },
+        "class_type": "ReferenceLatent",
+        "_meta": {
+          "title": "ReferenceLatent"
+        }
+      },
+      "13": {
+        "inputs": {
+          "filename_prefix": "AIPG_Image",
+          "images": [
+            "98",
+            0
+          ]
+        },
+        "class_type": "SaveImage",
+        "_meta": {
+          "title": "Save Image"
+        }
+      },
+      "14": {
+        "inputs": {
+          "noise": [
+            "2",
+            0
+          ],
+          "guider": [
+            "11",
+            0
+          ],
+          "sampler": [
+            "1",
+            0
+          ],
+          "sigmas": [
+            "6",
+            0
+          ],
+          "latent_image": [
+            "28",
+            0
+          ]
+        },
+        "class_type": "SamplerCustomAdvanced",
+        "_meta": {
+          "title": "SamplerCustomAdvanced"
+        }
+      },
+      "15": {
+        "inputs": {
+          "width": [
+            "38",
+            0
+          ],
+          "height": [
+            "38",
+            1
+          ],
+          "batch_size": 1
+        },
+        "class_type": "EmptySD3LatentImage",
+        "_meta": {
+          "title": "EmptySD3LatentImage"
+        }
+      },
+      "17": {
+        "inputs": {
+          "text": "make the banana blue but keep all other elements in the image, while adjusting to the new aspect ratio",
+          "clip": [
+            "20",
+            1
+          ]
+        },
+        "class_type": "CLIPTextEncode",
+        "_meta": {
+          "title": "prompt"
+        }
+      },
+      "19": {
+        "inputs": {
+          "unet_name": "Comfy-Org---flux1-kontext-dev_ComfyUI\\split_files\\diffusion_models\\flux1-dev-kontext_fp8_scaled.safetensors",
+          "weight_dtype": "default"
+        },
+        "class_type": "UNETLoader",
+        "_meta": {
+          "title": "Load Diffusion Model"
+        }
+      },
+      "20": {
+        "inputs": {
+          "lora_name": "alimama-creative---FLUX.1-Turbo-Alpha\\diffusion_pytorch_model.safetensors",
+          "strength_model": 1,
+          "strength_clip": 1,
+          "model": [
+            "19",
+            0
+          ],
+          "clip": [
+            "4",
+            0
+          ]
+        },
+        "class_type": "LoraLoader",
+        "_meta": {
+          "title": "Load LoRA"
+        }
+      },
+      "21": {
+        "inputs": {
+          "image": [
+            "23",
+            0
+          ]
+        },
+        "class_type": "GetImageSize",
+        "_meta": {
+          "title": "Get Image Size"
+        }
+      },
+      "22": {
+        "inputs": {
+          "image": "bc9b95d56518f5a1bae581992072b01c58749feb5c37d6198a7da377e58dc7a3.png"
+        },
+        "class_type": "LoadImage",
+        "_meta": {
+          "title": "right_image"
+        }
+      },
+      "23": {
+        "inputs": {
+          "image": "8f09dd33db9f459fe997ce469b3d249b668a6ff510d765fa04a1332415ab4e22.jpeg"
+        },
+        "class_type": "LoadImage",
+        "_meta": {
+          "title": "left_image"
+        }
+      },
+      "24": {
+        "inputs": {
+          "direction": "right",
+          "match_image_size": true,
+          "spacing_width": 0,
+          "spacing_color": "white",
+          "image1": [
+            "23",
+            0
+          ],
+          "image2": [
+            "22",
+            0
+          ]
+        },
+        "class_type": "ImageStitch",
+        "_meta": {
+          "title": "Image Stitch"
+        }
+      },
+      "25": {
+        "inputs": {
+          "switch": false,
+          "on_false": [
+            "23",
+            0
+          ],
+          "on_true": [
+            "24",
+            0
+          ]
+        },
+        "class_type": "InversionDemoLazySwitch",
+        "_meta": {
+          "title": "use_second_image"
+        }
+      },
+      "26": {
+        "inputs": {
+          "image": [
+            "25",
+            0
+          ]
+        },
+        "class_type": "FluxKontextImageScale",
+        "_meta": {
+          "title": "FluxKontextImageScale"
+        }
+      },
+      "27": {
+        "inputs": {
+          "width": [
+            "34",
+            0
+          ],
+          "height": [
+            "35",
+            0
+          ],
+          "batch_size": 1
+        },
+        "class_type": "EmptySD3LatentImage",
+        "_meta": {
+          "title": "EmptySD3LatentImage"
+        }
+      },
+      "28": {
+        "inputs": {
+          "switch": true,
+          "on_false": [
+            "27",
+            0
+          ],
+          "on_true": [
+            "15",
+            0
+          ]
+        },
+        "class_type": "InversionDemoLazySwitch",
+        "_meta": {
+          "title": "use_original_resolution"
+        }
+      },
+      "34": {
+        "inputs": {
+          "a": 1024,
+          "b": 0,
+          "operation": "add"
+        },
+        "class_type": "IntMathOperation",
+        "_meta": {
+          "title": "width"
+        }
+      },
+      "35": {
+        "inputs": {
+          "a": 1024,
+          "b": 0,
+          "operation": "add"
+        },
+        "class_type": "IntMathOperation",
+        "_meta": {
+          "title": "height"
+        }
+      },
+      "38": {
+        "inputs": {
+          "image": [
+            "26",
+            0
+          ]
+        },
+        "class_type": "GetImageSize",
+        "_meta": {
+          "title": "Get Image Size"
+        }
+      },
+      "98": {
+        "inputs": {
+          "threshold": [
+            "99",
+            0
+          ],
+          "cuda": false,
+          "image": [
+            "10",
+            0
+          ]
+        },
+        "class_type": "SafetyChecker",
+        "_meta": {
+          "title": "Intercept NSFW Outputs"
+        }
+      },
+      "99": {
+        "inputs": {
+          "op": "Sub",
+          "a": 1,
+          "b": 0.5
+        },
+        "class_type": "CM_FloatBinaryOperation",
+        "_meta": {
+          "title": "SafetyCheckerStrength"
+        }
+      },
+      "100": {
+        "inputs": {
+          "model": [
+            "20",
+            0
+          ],
+          "lora_name": "wkrisdiyanto---fluxkontextdevlora\\JD3s_Nudify_Kontext.safetensors",
+          "strength_model": 1
+        },
+        "class_type": "LoraLoaderModelOnly",
+        "_meta": {
+          "title": "Load JD3 NSFW LoRA"
+        }
+      }
+    },
+    "uploadImage": true,
+    "unsupported": false,
+    "unsupportedReason": null
+  },
+  {
+    "id": "qwen-image-2511-edit-nsfw",
+    "name": "Qwen-Image-Edit-2511 NSFW",
+    "category": "edit-images",
+    "mediaType": "image",
+    "description": "Qwen-Image-Edit-2511 int8 + MCNL NSFW LoRA (strength 1.0). Official Comfy-Org template parameters: 40 steps, cfg 4, euler/simple. Models downloaded to D:; unsupported on this XPU (smoke crashed in load_unet).",
+    "extendedDescription": "Edit an image with Qwen-Image-Edit-2511 (int8_convrot, 20.5 GB on D:) + ScottzillaSystems MCNL multi-concept NSFW LoRA (strength 1.0). Official Comfy-Org template image_qwen_image_edit_2511.json (turbo off): 40 steps, cfg 4, euler, simple. Negative ConditioningZeroOut. All four models are downloaded to D:; unsupported on this XPU (smoke crashed in load_unet).",
+    "settings": [
+      {
+        "type": "image",
+        "label": "Input Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      },
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 40,
+        "settingName": "steps"
+      },
+      {
+        "type": "number",
+        "label": "CFG",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 4,
+        "settingName": "cfg"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "1024x1024",
+        "settingName": "resolution"
+      },
+      {
+        "type": "boolean",
+        "label": "Show Preview",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": true,
+        "settingName": "showPreview"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0,
+        "displayed": true,
+        "modifiable": true
+      }
+    ],
+    "variants": [],
+    "requiredModels": [
+      {
+        "type": "unet",
+        "model": "Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors"
+      },
+      {
+        "type": "clip",
+        "model": "Comfy-Org/HunyuanVideo_1.5_repackaged/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"
+      },
+      {
+        "type": "vae",
+        "model": "Comfy-Org/Qwen-Image_ComfyUI/split_files/vae/qwen_image_vae.safetensors"
+      },
+      {
+        "type": "lora",
+        "model": "ScottzillaSystems/qwen-image-edit-plus-nsfw-lora/qwen-image-edit-plus-nsfw-lora.safetensors"
+      }
+    ],
+    "uploadImage": true,
+    "unsupported": true,
+    "unsupportedReason": "ยังใช้บน Intel Arc XPU ไม่ได้: ขณะโหลดโมเดล qwen_image_edit_2511_int8_convrot.safetensors ComfyUI หยุดทำงาน (Windows fatal exception: access violation — torch storage.py __getitem__ / comfy utils.load_torch_file / sd.load_diffusion_model / nodes.load_unet) แอป retry หนึ่งครั้งแล้วยังล้มเหลว (ComfyUI crashed mid-generation; fetch failed) ทั้งที่ไฟล์โหลดครบ sha256 verified — โมเดลใหญ่ ~19GB+encoder ~8.7GB เกินหน่วยความจำ/ไม่รองรับบนเครื่องนี้ ไฟล์โมเดล + catalog คงไว้",
+    "workflow": {
+      "1": {
+        "class_type": "UNETLoader",
+        "_meta": {
+          "title": "Load Diffusion Model"
+        },
+        "inputs": {
+          "unet_name": "Comfy-Org---Qwen-Image-Edit\\split_files\\diffusion_models\\qwen_image_edit_2511_int8_convrot.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "2": {
+        "class_type": "LoraLoaderModelOnly",
+        "_meta": {
+          "title": "Load MCNL NSFW LoRA"
+        },
+        "inputs": {
+          "model": [
+            "1",
+            0
+          ],
+          "lora_name": "ScottzillaSystems---qwen-image-edit-plus-nsfw-lora\\qwen-image-edit-plus-nsfw-lora.safetensors",
+          "strength_model": 1
+        }
+      },
+      "3": {
+        "class_type": "CLIPLoader",
+        "_meta": {
+          "title": "Load CLIP"
+        },
+        "inputs": {
+          "clip_name": "Comfy-Org---HunyuanVideo_1.5_repackaged\\split_files\\text_encoders\\qwen_2.5_vl_7b_fp8_scaled.safetensors",
+          "type": "qwen_image",
+          "device": "default"
+        }
+      },
+      "4": {
+        "class_type": "VAELoader",
+        "_meta": {
+          "title": "Load VAE"
+        },
+        "inputs": {
+          "vae_name": "Comfy-Org---Qwen-Image_ComfyUI\\split_files\\vae\\qwen_image_vae.safetensors"
+        }
+      },
+      "5": {
+        "class_type": "LoadImage",
+        "_meta": {
+          "title": "Load Image"
+        },
+        "inputs": {
+          "image": ""
+        }
+      },
+      "6": {
+        "class_type": "FluxKontextImageScale",
+        "_meta": {
+          "title": "Scale Source"
+        },
+        "inputs": {
+          "image": [
+            "5",
+            0
+          ]
+        }
+      },
+      "7": {
+        "class_type": "VAEEncode",
+        "_meta": {
+          "title": "VAE Encode"
+        },
+        "inputs": {
+          "pixels": [
+            "6",
+            0
+          ],
+          "vae": [
+            "4",
+            0
+          ]
+        }
+      },
+      "8": {
+        "class_type": "TextEncodeQwenImageEditPlus",
+        "_meta": {
+          "title": "Text Encode Qwen Image Edit Plus"
+        },
+        "inputs": {
+          "clip": [
+            "3",
+            0
+          ],
+          "vae": [
+            "4",
+            0
+          ],
+          "image1": [
+            "5",
+            0
+          ],
+          "prompt": ""
+        }
+      },
+      "9": {
+        "class_type": "ConditioningZeroOut",
+        "_meta": {
+          "title": "Negative"
+        },
+        "inputs": {
+          "conditioning": [
+            "8",
+            0
+          ]
+        }
+      },
+      "10": {
+        "class_type": "KSampler",
+        "_meta": {
+          "title": "KSampler"
+        },
+        "inputs": {
+          "seed": 0,
+          "steps": 40,
+          "cfg": 4,
+          "sampler_name": "euler",
+          "scheduler": "simple",
+          "denoise": 1,
+          "model": [
+            "2",
+            0
+          ],
+          "positive": [
+            "8",
+            0
+          ],
+          "negative": [
+            "9",
+            0
+          ],
+          "latent_image": [
+            "7",
+            0
+          ]
+        }
+      },
+      "11": {
+        "class_type": "VAEDecode",
+        "_meta": {
+          "title": "VAE Decode"
+        },
+        "inputs": {
+          "samples": [
+            "10",
+            0
+          ],
+          "vae": [
+            "4",
+            0
+          ]
+        }
+      },
+      "12": {
+        "class_type": "SaveImage",
+        "_meta": {
+          "title": "Save Image"
+        },
+        "inputs": {
+          "filename_prefix": "AIPG_Image",
+          "images": [
+            "11",
+            0
+          ]
+        }
+      }
+    }
   }
 ]
