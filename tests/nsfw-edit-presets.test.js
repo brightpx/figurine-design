@@ -50,29 +50,51 @@ async function main() {
   assert.equal(fk.mediaType, "image");
   assert.equal(fk.uploadImage, true);
   assert.notEqual(fk.unsupported, true);
-  // settings identical to flux-kontext
+  // settings = flux-kontext cloned + inferenceSteps 20 (JD3 recipe); rest identical
   const base = byId("flux-kontext");
-  assert.deepEqual(fk.settings, base.settings, "settings identical to flux-kontext");
-  // requiredModels = flux-kontext's + JD3
-  assert.deepEqual(fk.requiredModels, [...base.requiredModels, { type: "lora", model: JD3_NAME }], "requiredModels = flux-kontext + JD3");
-  // LoraLoaderModelOnly JD3 strength 1.0 chained after existing Turbo Alpha loader; Turbo Alpha unchanged; sampler/guidance/steps unchanged
-  const turbo = ofType(fk.workflow, "LoraLoader").find((n) => /Turbo-Alpha/i.test(String(n.inputs.lora_name)));
-  assert.ok(turbo, "existing Turbo Alpha LoraLoader kept");
-  assert.equal(turbo.inputs.strength_model, 1); assert.equal(turbo.inputs.strength_clip, 1);
+  assert.deepEqual(fk.settings,
+    base.settings.map((s) => (s.settingName === "inferenceSteps" ? { ...s, defaultValue: 20 } : s)),
+    "settings cloned; inferenceSteps 20 per JD3 recipe");
+  // requiredModels = flux-kontext's MINUS Turbo Alpha + JD3 (JD3 LoRA trained for base FLUX.1-Kontext-dev, not Turbo)
+  assert.deepEqual(fk.requiredModels, [
+    ...base.requiredModels.filter((m) => !/FLUX\.1-Turbo-Alpha/i.test(m.model)),
+    { type: "lora", model: JD3_NAME },
+  ], "requiredModels = flux-kontext minus Turbo Alpha + JD3");
+  // JD3 LoRA chained after UNET; NO Turbo Alpha anywhere.
+  // Recipe source: JD3GEN/JD3_Nudify_Kontext_LoRa README "Basic Workflow" (pastebin.com/vYnttdEF,
+  //  FLUX.1-Kontext-dev + JD3s_Nudify_Kontext strength 1; NO Turbo):
+  //  KSampler steps=20 cfg=1 euler/simple denoise=1 + FluxGuidance 2.5; (KSampler classic in source;
+  //  app keeps flux-kontext BasicScheduler+SamplerCustomAdvanced+BasicGuider structure unchanged apart from LoRA removal)
+  // scheduler beta→simple; steps 6→20 per JD3 native recipe.
+  assert.ok(!nodes(fk.workflow).some((n) => /Turbo-Alpha/i.test(JSON.stringify(n))), "no Turbo Alpha LoRA anywhere in NSFW preset");
   const jd3Nodes = ofType(fk.workflow, "LoraLoaderModelOnly").filter((n) => String(n.inputs.lora_name || "").includes("JD3s_Nudify_Kontext"));
   assert.equal(jd3Nodes.length, 1, "one JD3 LoraLoaderModelOnly");
   assert.equal(jd3Nodes[0].inputs.lora_name, JD3_COMFY);
   assert.equal(jd3Nodes[0].inputs.strength_model, 1.0, "JD3 strength 1.0");
-  // chained after Turbo Alpha (model input references Turbo Alpha output or base feeding it)
   assert.ok(Array.isArray(jd3Nodes[0].inputs.model), "JD3 model input linked");
-  const turboId = Object.keys(fk.workflow).find((k) => fk.workflow[k] === turbo);
-  assert.equal(jd3Nodes[0].inputs.model[0], turboId, "JD3 chained after Turbo Alpha");
-  // sampler/guidance/steps unchanged vs flux-kontext
+  const unetId = Object.keys(fk.workflow).find((k) => fk.workflow[k].class_type === "UNETLoader");
+  assert.equal(jd3Nodes[0].inputs.model[0], unetId, "JD3 chained after UNETLoader (no Turbo)");
+  // sampler/guidance recipe for JD3 native (replaces Turbo-tuned flux-kontext 6/beta/2.5-turbo combo)
   const ks = ofType(fk.workflow, "BasicScheduler")[0].inputs;
-  const ksBase = ofType(base.workflow, "BasicScheduler")[0].inputs;
-  assert.equal(ks.scheduler, ksBase.scheduler); assert.equal(ks.steps, ksBase.steps); assert.equal(ks.denoise, ksBase.denoise);
-  assert.equal(ofType(fk.workflow, "KSamplerSelect")[0].inputs.sampler_name, ofType(base.workflow, "KSamplerSelect")[0].inputs.sampler_name);
-  assert.equal(ofType(fk.workflow, "FluxGuidance")[0].inputs.guidance, ofType(base.workflow, "FluxGuidance")[0].inputs.guidance);
+  assert.equal(ks.scheduler, "simple", "scheduler simple (JD3 native; was beta turbo)");
+  assert.equal(ks.steps, 20, "steps 20 (JD3 native; was 6 turbo)");
+  assert.equal(ks.denoise, 1);
+  assert.equal(ofType(fk.workflow, "KSamplerSelect")[0].inputs.sampler_name, "euler");
+  assert.equal(ofType(fk.workflow, "FluxGuidance")[0].inputs.guidance, 2.5, "FluxGuidance 2.5 per JD3 template");
+  // CLIP path: Turbo removed → CLIPTextEncode taps CLIP loader output directly (no LoRA clip in between)
+  const clipLoaderId = Object.keys(fk.workflow).find((k) => fk.workflow[k].class_type === "DualCLIPLoader");
+  const positive = ofType(fk.workflow, "CLIPTextEncode")[0];
+  assert.deepEqual(positive.inputs.clip, [clipLoaderId, 0], "CLIPTextEncode ← CLIP loader output (no Turbo)");
+  // KSampler model path: BasicGuider ← JD3 ← UNETLoader
+  const guider = ofType(fk.workflow, "BasicGuider")[0];
+  assert.equal(guider.inputs.model[0], jd3Nodes[0] === undefined ? "" : Object.keys(fk.workflow).find((k) => fk.workflow[k] === jd3Nodes[0]),
+    "BasicGuider ← JD3");
+  const jd3Id = Object.keys(fk.workflow).find((k) => fk.workflow[k].class_type === "LoraLoaderModelOnly");
+  assert.equal(guider.inputs.model[0], jd3Id, "BasicGuider ← JD3 id");
+  const schedId = Object.keys(fk.workflow).find((k) => fk.workflow[k].class_type === "BasicScheduler");
+  // scheduler also reads JD3 model
+  assert.equal(ks.model[0], jd3Id, "BasicScheduler ← JD3");
+  void schedId;
   // chat strength entry (Thai)
   const chatContext = require("../public/chat-context");
   assert.ok(chatContext.presetStrength(FK_NSFW).length > 0, "MODEL_STRENGTHS flux-kontext-nsfw (Thai)");

@@ -39,15 +39,15 @@ const SUPPORTED = [
   },
   {
     id: "flux-kontext-nsfw",
-    modelClass: "flux1-dev-kontext (distilled reference edit) + alimama FLUX.1-Turbo-Alpha LoRA + JD3 NSFW model-only LoRA",
-    requiredNodes: ["UNETLoader", "DualCLIPLoader", "VAELoader", "LoraLoader", "LoraLoaderModelOnly",
+    modelClass: "flux1-dev-kontext (base FLUX.1-Kontext-dev, NO Turbo) + JD3 NSFW model-only LoRA (native recipe)",
+    requiredNodes: ["UNETLoader", "DualCLIPLoader", "VAELoader", "LoraLoaderModelOnly",
       "FluxGuidance", "BasicScheduler", "KSamplerSelect", "SamplerCustomAdvanced",
       "BasicGuider", "ReferenceLatent", "VAEEncode", "VAEDecode", "CLIPTextEncode", "LoadImage", "SaveImage"],
-    loaders: ["UNETLoader", "DualCLIPLoader", "VAELoader", "LoraLoader", "LoraLoaderModelOnly"],
+    loaders: ["UNETLoader", "DualCLIPLoader", "VAELoader", "LoraLoaderModelOnly"],
     loraStrength: 1,
     guidance: 2.5,
     checks: [
-      { name: "steps", setting: { name: "inferenceSteps" }, node: "BasicScheduler", field: "steps", value: 6 },
+      { name: "steps", setting: { name: "inferenceSteps" }, node: "BasicScheduler", field: "steps", value: 20 },
     ],
   },
   {
@@ -211,14 +211,33 @@ function main() {
     // SaveImage must be fed; no dangling output requirement in this app.
     assert.ok(hasType(wf, "SaveImage"), `${spec.id}: SaveImage output`);
 
-    // flux-kontext (+ nsfw clone): turbo LoRA actually in graph, strength 1, guidance 2.5, beta scheduler.
-    if (spec.id === "flux-kontext" || spec.id === "flux-kontext-nsfw") {
+    // flux-kontext: turbo LoRA actually in graph, strength 1, guidance 2.5, beta scheduler.
+    if (spec.id === "flux-kontext") {
       const lora = ofType(wf, "LoraLoader")[0];
       assert.match(lora.inputs.lora_name, /FLUX\.1-Turbo-Alpha/, "alimama Turbo Alpha LoRA");
       assert.equal(lora.inputs.strength_model, 1, "LoRA strength_model 1");
       assert.equal(lora.inputs.strength_clip, 1, "LoRA strength_clip 1");
       assert.equal(ofType(wf, "FluxGuidance")[0].inputs.guidance, spec.guidance, "FluxGuidance 2.5");
       assert.equal(ofType(wf, "BasicScheduler")[0].inputs.scheduler, "beta", "BasicScheduler beta");
+      assert.equal(ofType(wf, "KSamplerSelect")[0].inputs.sampler_name, "euler", "KSamplerSelect euler");
+      assert.ok(hasType(wf, "ReferenceLatent"), "Kontext reference latent");
+      const unet = ofType(wf, "UNETLoader")[0];
+      assert.match(unet.inputs.unet_name, /flux1-dev-kontext_fp8_scaled/, "flux1-dev-kontext fp8");
+    }
+
+    // flux-kontext-nsfw: JD3 NSFW LoRA native recipe (JD3GEN README + pastebin.com/vYnttdEF):
+    // base FLUX.1-Kontext-dev, NO Turbo Alpha; JD3 LoraLoaderModelOnly strength 1.0;
+    // FluxGuidance 2.5; BasicScheduler simple scheduler + 20 steps + euler + denoise1; steps=20.
+    if (spec.id === "flux-kontext-nsfw") {
+      assert.ok(!nodes(wf).some((n) => /Turbo-Alpha/i.test(JSON.stringify(n))), "no Turbo Alpha anywhere");
+      assert.ok(!hasType(wf, "LoraLoader"), "no LoraLoader (model+clip); only LoraLoaderModelOnly JD3");
+      const jd3 = ofType(wf, "LoraLoaderModelOnly").find((n) => /JD3s_Nudify_Kontext/.test(String(n.inputs.lora_name || "")));
+      assert.ok(jd3, "JD3 LoraLoaderModelOnly");
+      assert.equal(jd3.inputs.strength_model, 1, "JD3 strength_model 1.0");
+      assert.equal(ofType(wf, "FluxGuidance")[0].inputs.guidance, spec.guidance, "FluxGuidance 2.5");
+      assert.equal(ofType(wf, "BasicScheduler")[0].inputs.scheduler, "simple", "BasicScheduler simple");
+      assert.equal(ofType(wf, "BasicScheduler")[0].inputs.steps, 20, "steps 20");
+      assert.equal(ofType(wf, "BasicScheduler")[0].inputs.denoise, 1);
       assert.equal(ofType(wf, "KSamplerSelect")[0].inputs.sampler_name, "euler", "KSamplerSelect euler");
       assert.ok(hasType(wf, "ReferenceLatent"), "Kontext reference latent");
       const unet = ofType(wf, "UNETLoader")[0];

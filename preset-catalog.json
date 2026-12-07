@@ -11313,8 +11313,8 @@
     "name": "Flux Kontext NSFW LoRA",
     "category": "edit-images",
     "mediaType": "image",
-    "description": "Flux Kontext edit + JD3 Nudify Kontext NSFW LoRA (strength 1.0, chained after Turbo Alpha). Base sampler/guidance/steps unchanged.",
-    "extendedDescription": "Edit images by describing a change. Add a reference image, then describe changes to the image. Set FAST mode for simple edits and fast generation times. Select QUALITY for more detailed edits and longer generation times Adds the JD3s_Nudify_Kontext NSFW LoRA (strength 1.0) after the Turbo Alpha loader; sampler/guidance/steps unchanged from Flux Kontext.",
+    "description": "Flux Kontext edit + JD3 Nudify Kontext NSFW LoRA (strength 1.0) on base FLUX.1-Kontext-dev — NO Turbo; native recipe 20 steps, FluxGuidance 2.5, euler/simple.",
+    "extendedDescription": "Edit images by describing a change. Add a reference image, then describe changes to the image. Set FAST mode for simple edits and fast generation times. Select QUALITY for more detailed edits and longer generation times Adds the JD3s_Nudify_Kontext NSFW LoRA (strength 1.0); no Turbo Alpha; native recipe: 20 steps, FluxGuidance 2.5, euler + simple scheduler; base sampler/guidance kept otherwise. **English descriptive prompts work best with this LoRA** (training captions are English); name the piece of clothing to remove and repeat it in the `The rest of the image remains the same, only ...` block; keep face/hair/pose + background preservation; vertical 9:16 or 3:4 aspect ratio recommended.",
     "settings": [
       {
         "type": "string",
@@ -11337,7 +11337,7 @@
         "label": "Inference Steps",
         "displayed": true,
         "modifiable": true,
-        "defaultValue": 6,
+        "defaultValue": 20,
         "settingName": "inferenceSteps"
       },
       {
@@ -11423,10 +11423,6 @@
         "model": "Comfy-Org/flux1-kontext-dev_ComfyUI/split_files/diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors"
       },
       {
-        "type": "lora",
-        "model": "alimama-creative/FLUX.1-Turbo-Alpha/diffusion_pytorch_model.safetensors"
-      },
-      {
         "type": "clip",
         "model": "comfyanonymous/flux_text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors"
       },
@@ -11497,11 +11493,11 @@
       },
       "6": {
         "inputs": {
-          "scheduler": "beta",
-          "steps": 6,
+          "scheduler": "simple",
+          "steps": 20,
           "denoise": 1,
           "model": [
-            "20",
+            "100",
             0
           ]
         },
@@ -11649,8 +11645,8 @@
         "inputs": {
           "text": "make the banana blue but keep all other elements in the image, while adjusting to the new aspect ratio",
           "clip": [
-            "20",
-            1
+            "4",
+            0
           ]
         },
         "class_type": "CLIPTextEncode",
@@ -11666,25 +11662,6 @@
         "class_type": "UNETLoader",
         "_meta": {
           "title": "Load Diffusion Model"
-        }
-      },
-      "20": {
-        "inputs": {
-          "lora_name": "alimama-creative---FLUX.1-Turbo-Alpha\\diffusion_pytorch_model.safetensors",
-          "strength_model": 1,
-          "strength_clip": 1,
-          "model": [
-            "19",
-            0
-          ],
-          "clip": [
-            "4",
-            0
-          ]
-        },
-        "class_type": "LoraLoader",
-        "_meta": {
-          "title": "Load LoRA"
         }
       },
       "21": {
@@ -11865,7 +11842,7 @@
       "100": {
         "inputs": {
           "model": [
-            "20",
+            "19",
             0
           ],
           "lora_name": "wkrisdiyanto---fluxkontextdevlora\\JD3s_Nudify_Kontext.safetensors",
