@@ -98,18 +98,6 @@ const SUPPORTED = [
     ],
   },
   {
-    id: "krea2-noct-edit",
-    modelClass: "Krea 2 Noct distilled img2img (traditional re-noising, no reference conditioning)",
-    requiredNodes: ["UNETLoader", "CLIPLoader", "VAELoader", "KSampler", "VAEEncode", "VAEDecode",
-      "ConditioningZeroOut", "CLIPTextEncode", "LoadImage", "SaveImage", "ImageScaleToTotalPixels"],
-    loaders: ["UNETLoader", "CLIPLoader", "VAELoader"],
-    checks: [
-      { name: "steps", setting: { name: "steps" }, node: "KSampler", field: "steps", value: 8 },
-      { name: "cfg", node: "KSampler", field: "cfg", value: 1, workflowOnly: true },
-      { name: "denoise", setting: { name: "denoise", label: "Denoise" }, node: "KSampler", field: "denoise", value: 0.6 },
-    ],
-  },
-  {
     id: "sketchtophoto-hd",
     modelClass: "SDXL (Juggernaut XL) + Canny ControlNet img2img",
     requiredNodes: ["CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "EmptyLatentImage",
@@ -173,7 +161,7 @@ function main() {
   // Scope sanity: every edit-images preset is covered, nothing 3D.
   assert.deepEqual([...EDIT_IDS].sort(), [
     "colorize", "copyface", "flux-kontext", "flux2-klein-4b-edit", "flux2-klein-edit",
-    "inpaint", "krea2-noct-edit", "lustify-sdxl-inpaint", "outpaint", "qwen-image-21-edit",
+    "inpaint", "lustify-sdxl-inpaint", "outpaint", "qwen-image-21-edit",
     "qwen-image-21-edit-25", "qwen-image-21-edit-bf16", "qwen-image-21-edit-rapid-nvfp4",
     "sketchtophoto-hd", "upscale",
   ], "in-scope table must cover every edit-images preset in the task");
@@ -212,13 +200,6 @@ function main() {
       assert.ok(hasType(wf, "ReferenceLatent"), "Kontext reference latent");
       const unet = ofType(wf, "UNETLoader")[0];
       assert.match(unet.inputs.unet_name, /flux1-dev-kontext_fp8_scaled/, "flux1-dev-kontext fp8");
-    }
-
-    // krea2-noct-edit: euler/simple scheduler pinned too.
-    if (spec.id === "krea2-noct-edit") {
-      const ks = ofType(wf, "KSampler")[0].inputs;
-      assert.equal(ks.sampler_name, "euler");
-      assert.equal(ks.scheduler, "simple");
     }
 
     // sketchtophoto-hd: dpmpp_2m_sde / karras + 896² latent.

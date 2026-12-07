@@ -811,7 +811,7 @@ function editParams(presetId, params = {}) {
   // cfg 1 or 2.5 selectable, default 1; EditPlus takes images as separate
   // inputs so NO <image1> prompt suffix is added. No vividness wiring.
   if (presetId === "qwen-image-21-edit-rapid-nvfp4") return { ...params, steps: 4, cfg: pickCfg(1) };
-  // krea2-noct-edit and other img2img presets: clamp denoise; drop it when non-finite.
+  // Generic img2img presets: clamp denoise; drop it when non-finite.
   const out = { ...params };
   const denoise = clampDenoise(params.denoise);
   if (denoise === undefined) delete out.denoise;
