@@ -1376,7 +1376,6 @@ function boot(options) {
     { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
     { id: "hunyuan3d-21", name: "Hunyuan3D 2.1", category: "edit-images", mediaType: "model3d", unsupported: false },
     { id: "krea2-noct", name: "Krea 2 Noct", category: "create-images", mediaType: "image", unsupported: false },
-    { id: "lustify-sdxl-inpaint", name: "LUSTIFY SDXL Inpaint", category: "edit-images", mediaType: "image", unsupported: false },
     { id: "flux2-klein-4b-edit", name: "FLUX.2 Klein 4B Edit", category: "edit-images", mediaType: "image", unsupported: false },
   ];
   function collectModelItems(root) {
@@ -1416,7 +1415,7 @@ function boot(options) {
     assert.ok(items.length > 0, "panel must render model items");
     assert.ok(items.every((i) => i.getAttribute("role") === "option"), "items are role=option");
     assert.ok(items.every((i) => i.tagName === "BUTTON"), "items are buttons");
-    assert.ok(items.some((i) => i.getAttribute("data-preset-id") === "lustify-sdxl-inpaint"),
+    assert.ok(items.some((i) => i.getAttribute("data-preset-id") === "flux2-klein-4b-edit"),
       "an Image Edit preset must appear in the panel");
     const sectionNames = collectModelSections(list).map(sectionName);
     assert.ok(sectionNames.includes("Image Edit"), "Image Edit section header must render");
@@ -1484,19 +1483,19 @@ function boot(options) {
     const list = box.els.chatModelList;
     // change dispatched on the native select; strength line updated per existing behavior
     button.listeners.click({ preventDefault() {} });
-    search.value = "lustify";
+    search.value = "klein";
     search.listeners.input({});
-    const target = collectModelItems(list).find((i) => i.getAttribute("data-preset-id") === "lustify-sdxl-inpaint" && !i.hidden);
+    const target = collectModelItems(list).find((i) => i.getAttribute("data-preset-id") === "flux2-klein-4b-edit" && !i.hidden);
     assert.ok(target, "edit preset item found after searching noct");
     target.listeners.click({ preventDefault() {} });
-    assert.equal(picker.value, "lustify-sdxl-inpaint", "native select value updated");
+    assert.equal(picker.value, "flux2-klein-4b-edit", "native select value updated");
     assert.ok((picker.dispatched || []).some((ev) => ev && ev.type === "change" && ev.bubbles === true),
       "change dispatched (bubbles) on the native select");
-    assert.equal(box.els.chatModelStrength.textContent, require("../public/chat-context").presetStrength("lustify-sdxl-inpaint"),
+    assert.equal(box.els.chatModelStrength.textContent, require("../public/chat-context").presetStrength("flux2-klein-4b-edit"),
       "strength line updated per existing change behavior");
     assert.equal(panel.hidden, true, "panel closes on select");
     assert.equal(button.getAttribute("aria-expanded"), "false", "trigger collapsed after select");
-    assert.equal(button.textContent, "LUSTIFY SDXL Inpaint", "trigger label = selected preset name");
+    assert.equal(button.textContent, "FLUX.2 Klein 4B Edit", "trigger label = selected preset name");
     assert.equal(button.focused, true, "trigger refocused after select");
   }
 
@@ -1511,15 +1510,15 @@ function boot(options) {
     button.listeners.click({ preventDefault() {} });
     let sections = collectModelSections(list).map(sectionName);
     assert.ok(!sections.includes("ล่าสุด"), "no Recent section before any selection");
-    search.value = "lustify";
+    search.value = "klein";
     search.listeners.input({});
-    const target = collectModelItems(list).find((i) => i.getAttribute("data-preset-id") === "lustify-sdxl-inpaint" && !i.hidden);
+    const target = collectModelItems(list).find((i) => i.getAttribute("data-preset-id") === "flux2-klein-4b-edit" && !i.hidden);
     assert.ok(target, "edit preset item found");
     target.listeners.click({ preventDefault() {} });
     // localStorage updated
     const stored = JSON.parse(box.store.get("figurineRecentModels") || "[]");
     assert.ok(Array.isArray(stored), "figurineRecentModels is a JSON array");
-    assert.equal(stored[0], "lustify-sdxl-inpaint", "selected model recorded first");
+    assert.equal(stored[0], "flux2-klein-4b-edit", "selected model recorded first");
     assert.ok(stored.length <= 5, "recents capped at 5");
     // reopen -> Recent section first, item first
     button.listeners.click({ preventDefault() {} });
@@ -1530,7 +1529,7 @@ function boot(options) {
     const recentSection = sections.find((s) => sectionName(s) === "ล่าสุด");
     const recentItems = collectModelItems(recentSection);
     assert.ok(recentItems.length > 0, "Recent section has items");
-    assert.equal(recentItems[0].getAttribute("data-preset-id"), "lustify-sdxl-inpaint",
+    assert.equal(recentItems[0].getAttribute("data-preset-id"), "flux2-klein-4b-edit",
       "selected model listed first in Recent");
   }
 
@@ -1635,13 +1634,13 @@ function boot(options) {
   {
     const startedAt = new Date(Date.now() - 90_000).toISOString();
     const legacy = [
-      { id: "u1", role: "user", type: "text", text: "edit", presetId: "lustify-sdxl-inpaint", resolution: 1024 },
+      { id: "u1", role: "user", type: "text", text: "edit", presetId: "flux2-klein-4b-edit", resolution: 1024 },
       { id: "a1", role: "assistant", type: "image", status: "running", jobId: "j1", sourceMessageId: "u1" },
     ];
     const box = boot({
       profile: "Alice",
       legacy,
-      presets: [{ id: "lustify-sdxl-inpaint", name: "LUSTIFY SDXL Inpaint", category: "edit-images", mediaType: "image", unsupported: false }],
+      presets: [{ id: "flux2-klein-4b-edit", name: "FLUX.2 Klein 4B Edit", category: "edit-images", mediaType: "image", unsupported: false }],
       fetchExtra: (url) => {
         if (url === "/api/jobs/j1") return ok({ id: "j1", status: "running", startedAt });
         if (url.includes("/api/comfy/progress")) return ok({}); // no comfy progress

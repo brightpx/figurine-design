@@ -140,3 +140,20 @@ Encoding **UTF-8 / LF**; `git diff` checked — **no Thai mojibake**. No new npm
 - **Restart note**: I restarted the app server (mine). I did **not** assume hidden env; relied on repo `.env` `COMFY_TOKEN` + defaults (`PORT 3000`, `DATA_DIR repo/data`, `COMFY_*` defaults, `PLAYGROUND_MODELS` Playground); verified `missing=[]`. (Secrets in `.env` **not** read/printed/committed.) A pre-existing user session was on `:3000`; restart done only when idle; nothing of the user's was disturbed; my edits loaded. If your app server has custom env (`MODEL_PYTHON`, `DOWNLOAD_PARTS`, `COMFY_LOWVRAM`, `COMFY_URL`, `PLAYGROUND_MODELS`, `DATA_DIR`, `PORT`…), re-apply it on restart.
 - **SafetyChecker**: kept (safety 0 → bypassed by `comfy.buildWorkflow`, reconnects to image); negative `""`; cfg1. NSFW not relevant here.
 - **`unsupportedReason`**: left absent/`false`; nothing needed.
+
+## LUSTIFY removal
+
+Human decision (2026-12-07, after this task): **delete LUSTIFY entirely — preset, catalog entry, strength entry, tests, and model files on D:.** Reason: user judged results poor (inpaint left gray shirt on shoulders/sleeves outside mask; not good enough to keep).
+
+- **Freed bytes**: model file `lustifySDXLNSFW_v20-inpainting.safetensors` = **6,938,078,610 bytes** (6.94 GB); plus a 1-byte `.lock` sibling; **total freed 6,938,078,611**. Resolved `installedPath()` **before** catalog removal; **asserted resolved path under `D:\figurine-models`** (abort if not); nothing outside it touched; no other D: files touched; nothing under HF cache touched.
+- **Deleted paths** (exact):
+  - `D:\figurine-models\checkpoint\andro-flock---LUSTIFY-SDXL-NSFW-checkpoint-v2-0-INPAINTING\lustifySDXLNSFW_v20-inpainting.safetensors`
+  - `D:\figurine-models\checkpoint\andro-flock---LUSTIFY-SDXL-NSFW-checkpoint-v2-0-INPAINTING\lustifySDXLNSFW_v20-inpainting.safetensors.lock`
+  - `D:\figurine-models\checkpoint\andro-flock---LUSTIFY-SDXL-NSFW-checkpoint-v2-0-INPAINTING` (empty dir removed; `Test-Path` False)
+- **preset-catalog.json**: spliced out entire `lustify-sdxl-inpaint` object (line-splice; no whole-file reserialize; JSON parses; presets 45→44).
+- **model-catalog.json**: removed lustify checkpoint entry (type `checkpoint`, id base64 `checkpoint::andro-flock/LUSTIFY-SDXL-NSFW-checkpoint-v2-0-INPAINTING/lustifySDXLNSFW_v20-inpainting.safetensors`, root `D:\figurine-models`, gb 6.94); models 83.
+- **public/chat-context.js**: removed `lustify-sdxl-inpaint` MODEL_STRENGTHS entry.
+- **server.js**: generate-edit comment naming lustify as mask example reworded generic ("mask-consuming presets"). **Generic infra retained**: inpaint mask painter (chat), `mask` upload field, no-mask safe default (full-BLACK + denoise 0.6), `editParams` denoise clamp, `comfy.buildWorkflow` mask-LoadImage wiring — all dormant for future mask presets. NOT ripped out. (No krea2-noct-edit note here; that preset removal is separate.)
+- **Tests**: deleted `tests/lustify-sdxl-inpaint.test.js`; removed from `npm test` chain; `tests/edit-presets-defaults.test.js` removed lustify supported + enumeration + lustify pins; **chat painter Part-2 VM fixtures keep a LOCAL stub** `lustify-sdxl-inpaint` (mask-LoadImage workflow; no real catalog entry / no strength assertion on it); krea2/chat-flow example ids → `flux2-klein-4b-edit`; any presetStrength checks use real strength-map id `flux2-klein-4b-edit`.
+- **Verify**: `GET /api/presets/lustify-sdxl-inpaint/requirements` → **404**; `GET /api/models` no lustify; `Test-Path` file+dir = False; catalogs parse; `npm test` green (chat-ui standalone hang-after-PASS pre-existing; not in npm test); `tests/chat-flow.test.js` + `tests/chat-ui.test.js` targeted green. Encoding UTF-8/LF; no mojibake; surgical edits (no whole-file reserialize). Model files/catalog on C:/Playground + other D: entries untouched.
+- **Krea2-Noct-Edit removal** (separate prior commit `chore: remove Krea2 Noct Edit preset`): preset removed; `krea2-noct` T2I + shared models untouched; no model files deleted; one-line note appended to `docs/superpowers/edit-model-defaults-audit.md`.

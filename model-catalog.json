@@ -834,16 +834,5 @@
     "preset": "Qwen Edit Rapid NVFP4",
     "gb": 0.25,
     "root": "D:\\figurine-models"
-  },
-  {
-    "id": "Y2hlY2twb2ludDo6YW5kcm8tZmxvY2svTFVTVElGWS1TRFhMLU5TRlctY2hlY2twb2ludC12Mi0wLUlOUEFJTlRJTkcvbHVzdGlmeVNEWExOU0ZXX3YyMC1pbnBhaW50aW5nLnNhZmV0ZW5zb3Jz",
-    "name": "andro-flock/LUSTIFY-SDXL-NSFW-checkpoint-v2-0-INPAINTING/lustifySDXLNSFW_v20-inpainting.safetensors",
-    "type": "checkpoint",
-    "backend": "comfyui",
-    "repoId": "andro-flock/LUSTIFY-SDXL-NSFW-checkpoint-v2-0-INPAINTING",
-    "filename": "lustifySDXLNSFW_v20-inpainting.safetensors",
-    "preset": "LUSTIFY SDXL Inpaint",
-    "gb": 6.94,
-    "root": "D:\\figurine-models"
   }
 ]

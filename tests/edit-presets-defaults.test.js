@@ -116,18 +116,6 @@ const SUPPORTED = [
     loaders: ["UpscaleModelLoader"],
     checks: [],
   },
-  {
-    id: "lustify-sdxl-inpaint",
-    modelClass: "LUSTIFY v2.0 SDXL inpainting checkpoint (single-file)",
-    requiredNodes: ["CheckpointLoaderSimple", "LoadImage", "ImageScale", "ImageToMask",
-      "VAEEncodeForInpaint", "CLIPTextEncode", "KSampler", "VAEDecode", "SaveImage", "SafetyChecker"],
-    loaders: ["CheckpointLoaderSimple"],
-    checks: [
-      { name: "steps", setting: { name: "steps" }, node: "KSampler", field: "steps", value: 25 },
-      { name: "cfg", node: "KSampler", field: "cfg", value: 7, workflowOnly: true },
-      { name: "denoise", node: "KSampler", field: "denoise", value: 1, workflowOnly: true },
-    ],
-  },
 ];
 
 // Broken presets: cannot run as-is in the installed ComfyUI → honest unsupported.
@@ -161,7 +149,7 @@ function main() {
   // Scope sanity: every edit-images preset is covered, nothing 3D.
   assert.deepEqual([...EDIT_IDS].sort(), [
     "colorize", "copyface", "flux-kontext", "flux2-klein-4b-edit", "flux2-klein-edit",
-    "inpaint", "lustify-sdxl-inpaint", "outpaint", "qwen-image-21-edit",
+    "inpaint", "outpaint", "qwen-image-21-edit",
     "qwen-image-21-edit-25", "qwen-image-21-edit-bf16", "qwen-image-21-edit-rapid-nvfp4",
     "sketchtophoto-hd", "upscale",
   ], "in-scope table must cover every edit-images preset in the task");
@@ -259,7 +247,7 @@ function main() {
       const loads = ofType(built, "LoadImage");
       assert.ok(loads.length > 0, `${spec.id}: LoadImage kept`);
       // Mask-titled LoadImage (inpaint) receives the separate mask upload, never
-      // the source; with no maskImage opt it stays untouched (lustify test pins
+      // the source; with no maskImage opt it stays untouched (mask test pins
       // the with-mask path).
       const isMaskLoad = (n) => /mask/i.test(String((n._meta && n._meta.title) || ""));
       assert.ok(loads.filter((n) => !isMaskLoad(n)).every((n) => n.inputs.image === "zz-source.png"),

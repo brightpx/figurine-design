@@ -510,7 +510,7 @@ app.post("/api/generate-image", async (req, res) => {
 // Image-to-image edit: upload a source photo, run a ComfyUI edit workflow,
 // save the result like a normal generated image.
 // Optional inpaint mask upload (second image) for presets whose workflow has a
-// mask LoadImage (e.g. lustify-sdxl-inpaint); existing single-image requests
+// mask LoadImage (mask-consuming presets); existing single-image requests
 // are unchanged. Field name "mask"; PC's second image input ("extra") is
 // forwarded to it.
 app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 }, { name: "mask", maxCount: 1 }]), async (req, res) => {
