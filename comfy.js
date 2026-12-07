@@ -498,10 +498,14 @@ function isConnectionFailure(err) {
     /ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|socket hang up|UND_ERR_SOCKET/i.test(code + " " + msg);
 }
 
-async function withComfyRetry(fn, onRetry) {
+async function withComfyRetry(fn, onRetry, isCancelled) {
   try {
     return await fn();
   } catch (err) {
+    // A user-cancelled job must never resubmit: after an interrupt the
+    // prompt is gone from history, which looks exactly like a ComfyUI crash
+    // (connection failure) — the predicate wins over the retry heuristic.
+    if (typeof isCancelled === "function" && isCancelled()) throw err;
     if (!isConnectionFailure(err)) throw err;
     if (onRetry) await onRetry();
     return fn();
@@ -509,6 +513,7 @@ async function withComfyRetry(fn, onRetry) {
 }
 
 async function generate(preset, opts, onLog = () => {}) {
+  const isCancelled = opts && typeof opts.isCancelled === "function" ? opts.isCancelled : null;
   if (!(await ensure())) throw new Error("ComfyUI could not start from the installed AI Playground code");
   if (process.env.COMFY_FREE_BEFORE_GEN !== "0") {
     onLog(" emptying XPU cache before generation");
@@ -549,6 +554,13 @@ async function generate(preset, opts, onLog = () => {}) {
   let lastSeenProgress = null;
   let timeoutInfo = null;
   while (true) {
+    // User cancel: the server interrupts the prompt out-of-band; bail out of
+    // the poll loop promptly instead of waiting for history/timeout. The
+    // retry predicate in withComfyRetry keeps this from resubmitting.
+    if (isCancelled && isCancelled()) {
+      if (jobId) jobLog.logJob(jobId, `comfy_log_offset=end=${comfyLogSize()}`);
+      throw new Error("ComfyUI generation cancelled by user");
+    }
     // progress() is the source of truth; each advance resets the stall clock.
     const p = progress();
     if (progressAdvanced(lastSeenProgress, p)) {
@@ -628,7 +640,7 @@ async function generate(preset, opts, onLog = () => {}) {
     if (jobId) jobLog.logJob(jobId, "ComfyUI crashed mid-generation (connection lost); restarting ComfyUI and retrying once");
     stop();
     if (!(await ensure())) throw new Error("ComfyUI could not restart after crash");
-  });
+  }, isCancelled);
 }
 
 module.exports = {

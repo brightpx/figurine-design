@@ -43,6 +43,17 @@ function isValidId(id) {
 // queued jobs are picked up by the serial runner within ~2s
 const QUEUED_HINT = "ยังอยู่ในคิว — runner จะเริ่มทำอัตโนมัติในไม่กี่วินาที";
 
+// User-cancelled jobs settle as `failed` with this text (never a new status,
+// so every existing failed surface — chat retry, PC list — works unchanged).
+const CANCEL_TEXT = "ยกเลิกงานโดยผู้ใช้";
+// Job ids the user cancelled while running. The serial dispatcher runs one
+// job at a time, so interrupting ComfyUI here interrupts this job's prompt.
+// runImageJob consults this set to (a) pass an isCancelled predicate into
+// comfy.generate so the retry logic never resubmits, and (b) store the
+// cancel text as the final failure instead of the interrupt error. Entries
+// are cleared when the job settles.
+const cancelledJobIds = new Set();
+
 // queue hint for a job against a queueStats() snapshot.
 // position: 1-based position among QUEUED jobs sorted by createdAt; null when not queued.
 // remaining: number of jobs ahead of it in the queue —
@@ -823,6 +834,7 @@ function editParams(presetId, params = {}) {
 // the single active job, so ComfyUI never receives two workflows at once.
 async function runImageJob(job, preset = presetCatalog.get(job.preset), params = job.params || {}, kind = job.kind) {
   if (!preset || !preset.workflow) {
+    cancelledJobIds.delete(job.id);
     jobs.setStatus(job.id, "failed", `preset has no image workflow: ${job.preset || ""}`);
     jobLog.endJobLog(job.id, false);
     return jobs.getJob(job.id);
@@ -831,8 +843,27 @@ async function runImageJob(job, preset = presetCatalog.get(job.preset), params =
     preset: preset.id, prompt: params.prompt, resolution: params.resolution, engine: "xpu",
   });
   try {
-    const out = await comfy.generate(preset, { ...params, jobId: job.id },
+    // Cancelled while queued but picked up anyway (dispatcher race): never
+    // submit the workflow.
+    if (cancelledJobIds.has(job.id)) {
+      jobs.setStatus(job.id, "failed", CANCEL_TEXT);
+      jobLog.logJob(job.id, "ERROR: " + CANCEL_TEXT);
+      jobLog.endJobLog(job.id, false);
+      return jobs.getJob(job.id);
+    }
+    const out = await comfy.generate(preset, {
+      ...params, jobId: job.id,
+      isCancelled: () => cancelledJobIds.has(job.id),
+    },
       (msg) => jobs.setStatus(job.id, "running", msg));
+    // Cancelled mid-flight but ComfyUI still produced output: the user
+    // asked to stop, so settle failed instead of saving a done image.
+    if (cancelledJobIds.has(job.id)) {
+      jobs.setStatus(job.id, "failed", CANCEL_TEXT);
+      jobLog.logJob(job.id, "ERROR: " + CANCEL_TEXT);
+      jobLog.endJobLog(job.id, false);
+      return jobs.getJob(job.id);
+    }
     const video = kind !== "edit" && /\.(mp4|webm|gif|mov)$/i.test(out.filename);
     const outPath = path.join(jobs.jobDir(job.id),
       video ? "video." + out.filename.split(".").pop() : "image.png");
@@ -841,10 +872,14 @@ async function runImageJob(job, preset = presetCatalog.get(job.preset), params =
     jobs.setStatus(job.id, "done", `image saved: ${out.filename}`);
     jobLog.endJobLog(job.id, true);
   } catch (err) {
-    const msg = String(err && err.message ? err.message : err);
+    // A cancelled job reports the cancel text, never the interrupt/ComfyUI
+    // error that the interruption produced.
+    const msg = cancelledJobIds.has(job.id) ? CANCEL_TEXT : String(err && err.message ? err.message : err);
     jobs.setStatus(job.id, "failed", msg);
     jobLog.logJob(job.id, "ERROR: " + msg);
     jobLog.endJobLog(job.id, false);
+  } finally {
+    cancelledJobIds.delete(job.id);
   }
   return jobs.getJob(job.id);
 }
@@ -1102,6 +1137,33 @@ app.get("/api/jobs/:id", (req, res) => {
   if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
   const job = jobs.getJob(req.params.id);
   if (!job) return res.status(404).json({ error: "job not found" });
+  return res.json(withQueuedHint(job));
+});
+
+// Cancel a queued/running job from the chat generating bubble. Settled
+// (done/failed) jobs are returned unchanged — idempotent, never resurrects
+// or deletes files. Queued jobs fail immediately (the dispatcher only ever
+// takes queued jobs, so a failed job is never picked up); running jobs are
+// interrupted out-of-band and settle failed with the cancel text via
+// runImageJob. Response shape mirrors GET /api/jobs/:id.
+app.post("/api/jobs/:id/cancel", async (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+  const job = jobs.getJob(req.params.id);
+  if (!job) return res.status(404).json({ error: "job not found" });
+  if (job.status === "queued") {
+    jobs.setStatus(job.id, "failed", CANCEL_TEXT);
+    return res.json(withQueuedHint(jobs.getJob(job.id)));
+  }
+  if (job.status === "running") {
+    cancelledJobIds.add(job.id);
+    try {
+      await comfy.stopGeneration();
+    } catch {
+      // Interrupt is best-effort: the generate loop still settles failed
+      // with the cancel text via the isCancelled predicate.
+    }
+    return res.json(withQueuedHint(jobs.getJob(job.id)));
+  }
   return res.json(withQueuedHint(job));
 });
 

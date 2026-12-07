@@ -64,6 +64,92 @@ const scopedNone = await (await fetch(base + "/api/jobs?sessionId=no-such-sessio
 assert.deepEqual(scopedNone, [], "unknown sessionId yields an empty list");
 const detailD = await (await fetch(base + "/api/jobs/" + d.id)).json();
 assert.equal(detailD.params.sessionId, "sess-orphan-1", "job detail keeps params.sessionId");
+// --- POST /api/jobs/:id/cancel ----------------------------------------------
+{
+  const comfy = require("../comfy");
+  const origGenerate = comfy.generate;
+  const origStop = comfy.stopGeneration;
+  let genCalls = 0;
+  let stopCalls = 0;
+  let genOpts = null;
+  let cancelledAtStop = null;
+  let releaseGen = null;
+  comfy.generate = async (_preset, opts) => {
+    genCalls++;
+    genOpts = opts;
+    return new Promise((_resolve, reject) => {
+      releaseGen = () => reject(new TypeError("fetch failed: prompt interrupted"));
+    });
+  };
+  comfy.stopGeneration = async () => {
+    stopCalls++;
+    // Observe the predicate while the cancel is in flight (it clears when
+    // the job settles, which this rejection immediately triggers).
+    cancelledAtStop = genOpts && typeof genOpts.isCancelled === "function" ? genOpts.isCancelled() : null;
+    if (releaseGen) { const release = releaseGen; releaseGen = null; setImmediate(release); }
+    return { interrupted: true, freed: true };
+  };
+  try {
+    // (i) queued job: settles failed with the cancel text; never dispatched.
+    const qJob = jobs.createJob({ fullBodyPath: "q.png", kind: "image", preset: "qwen-image-21" });
+    const qRes = await fetch(base + "/api/jobs/" + qJob.id + "/cancel", { method: "POST" });
+    assert.equal(qRes.status, 200);
+    const qBody = await qRes.json();
+    assert.equal(qBody.status, "failed");
+    assert.ok((qBody.log || []).some((l) => String(l).includes("ยกเลิกงานโดยผู้ใช้")) || String(qBody.error || "").includes("ยกเลิกงานโดยผู้ใช้"),
+      "queued cancel must record the cancel text");
+    assert.equal(jobs.getJob(qJob.id).status, "failed");
+    assert.notEqual(jobs.nextQueued() && jobs.nextQueued().id, qJob.id,
+      "cancelled queued job must never be dispatched");
+    assert.equal(genCalls, 0, "cancelled queued job must never run");
+
+    // (ii) running job: ComfyUI interrupted, final error is the cancel text
+    // (not the interrupt error), and generate is not retried.
+    const rJob = jobs.createJob({ fullBodyPath: "r.png", kind: "image", preset: "qwen-image-21" });
+    jobs.setStatus(rJob.id, "running", "start");
+    const runPromise = server.runImageJob(jobs.getJob(rJob.id));
+    for (let i = 0; i < 20 && genCalls === 0; i++) await new Promise((r) => setImmediate(r));
+    assert.equal(genCalls, 1, "running job generate must be in flight");
+    assert.equal(typeof (genOpts && genOpts.isCancelled), "function",
+      "generate opts must carry the cancellation predicate");
+    const cRes = await fetch(base + "/api/jobs/" + rJob.id + "/cancel", { method: "POST" });
+    assert.equal(cRes.status, 200);
+    assert.equal(stopCalls, 1, "cancelling a running job must interrupt ComfyUI");
+    assert.equal(cancelledAtStop, true, "predicate must report the job as cancelled while cancelling");
+    await runPromise;
+    const settled = jobs.getJob(rJob.id);
+    assert.equal(settled.status, "failed");
+    assert.ok((settled.log || []).some((l) => String(l).includes("ยกเลิกงานโดยผู้ใช้")),
+      "final stored failure must be the cancel text, got: " + (settled.log || []).join(" | "));
+    assert.equal(genCalls, 1, "cancelled generate must not be retried");
+
+    // Retry predicate: a cancelled job never resubmits even when the failure
+    // is the connection-loss kind that normally restarts + retries once.
+    let retryCalls = 0;
+    await assert.rejects(comfy.withComfyRetry(async () => {
+      retryCalls++;
+      throw new TypeError("fetch failed");
+    }, async () => {}, () => true));
+    assert.equal(retryCalls, 1, "cancelled job must not retry after a connection failure");
+
+    // (iii) done job: unchanged 200.
+    const dJob2 = jobs.createJob({ fullBodyPath: "d2.png", kind: "image", preset: "qwen-image-21" });
+    jobs.setStatus(dJob2.id, "done", "image saved: x.png");
+    const dRes = await fetch(base + "/api/jobs/" + dJob2.id + "/cancel", { method: "POST" });
+    assert.equal(dRes.status, 200);
+    assert.equal((await dRes.json()).status, "done");
+
+    // (iv) invalid id 400 / unknown job 404.
+    const badRes = await fetch(base + "/api/jobs/not!valid/cancel", { method: "POST" });
+    assert.equal(badRes.status, 400);
+    assert.equal((await badRes.json()).error, "invalid id");
+    const unknownRes = await fetch(base + "/api/jobs/12345678-1234-4234-8234-123456789abc/cancel", { method: "POST" });
+    assert.equal(unknownRes.status, 404);
+  } finally {
+    comfy.generate = origGenerate;
+    comfy.stopGeneration = origStop;
+  }
+}
 } finally {
 await new Promise((r) => listener.close(r));
 }
