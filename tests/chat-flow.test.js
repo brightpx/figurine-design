@@ -1582,6 +1582,37 @@ function boot(options) {
     }
   }
 
+  // Scenario D7: realistic models get isRealistic class + สมจริง tag; control does not.
+  {
+    const realisticPresets = [
+      { id: "qwen-image-21-edit-25", name: "Qwen Edit 25", category: "edit-images", mediaType: "image", unsupported: false },
+      { id: "flux2-klein-4b-edit", name: "FLUX.2 Klein 4B Edit", category: "edit-images", mediaType: "image", unsupported: false },
+      { id: "flux-kontext", name: "Flux Kontext", category: "edit-images", mediaType: "image", unsupported: false },
+      { id: "krea2-noct", name: "Krea 2 Noct", category: "create-images", mediaType: "image", unsupported: false },
+    ];
+    const box = boot({ profile: "", presets: realisticPresets });
+    await flush(10);
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    assert.equal(box.els.chatModelPanel.hidden, false, "panel opens for realistic highlight check");
+    const items = collectModelItems(box.els.chatModelList);
+    const hasRealClass = (i) => (i.classList && typeof i.classList.contains === "function" && i.classList.contains("isRealistic")) ||
+      String(i.className || "").split(/\s+/).includes("isRealistic");
+    const realTagText = (i) => {
+      const tag = (i.children || []).find((c) => String(c.className || "").split(/\s+/).includes("chatModelRealTag"));
+      return tag ? String(tag.textContent || "") : "";
+    };
+    for (const id of ["qwen-image-21-edit-25", "flux2-klein-4b-edit", "flux-kontext"]) {
+      const found = items.filter((i) => i.getAttribute("data-preset-id") === id);
+      assert.ok(found.length > 0, `${id} must appear in the dropdown`);
+      assert.ok(found.every((i) => hasRealClass(i)), `${id} items must carry isRealistic class`);
+      assert.ok(found.every((i) => realTagText(i) === "สมจริง"), `${id} items must carry สมจริง tag`);
+    }
+    const control = items.filter((i) => i.getAttribute("data-preset-id") === "krea2-noct");
+    assert.ok(control.length > 0, "control krea2-noct must appear in the dropdown");
+    assert.ok(control.every((i) => !hasRealClass(i)), "control item must not carry isRealistic class");
+    assert.ok(control.every((i) => realTagText(i) === ""), "control item must not carry สมจริง tag");
+  }
+
   // Review fix (Important): pending edit + delete active + DELETE fails non-404
   // -> dirty restored + re-armed; hide-flush (or retry) PUTs edited messages.
   {

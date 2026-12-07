@@ -251,6 +251,24 @@ assert.ok(/\.chatModelItem[^}]*text-align:\s*left/.test(css), ".chatModelItem ro
 assert.ok(/\.chatModelItem:hover/.test(css) && /\.chatModelItem\.isActive/.test(css),
   "hover and keyboard-active highlight must be styled");
 assert.ok(/\.chatModelCheck/.test(css), "selected check must be styled");
+// Realistic-model highlight: single source of truth in chat-context, CSS classes pinned.
+{
+  const realisticApi = require("../public/chat-context");
+  assert.deepEqual(realisticApi.REALISTIC_MODEL_IDS,
+    ["qwen-image-21-edit-25", "flux2-klein-4b-edit", "flux-kontext"],
+    "REALISTIC_MODEL_IDS must be exactly the three proven ids");
+  assert.equal(typeof realisticApi.isRealisticModel, "function", "isRealisticModel helper exported");
+  assert.ok(realisticApi.isRealisticModel("qwen-image-21-edit-25"), "qwen-image-21-edit-25 is realistic");
+  assert.ok(realisticApi.isRealisticModel("flux2-klein-4b-edit"), "flux2-klein-4b-edit is realistic");
+  assert.ok(realisticApi.isRealisticModel("flux-kontext"), "flux-kontext is realistic");
+  assert.ok(!realisticApi.isRealisticModel("krea2-noct"), "control model is not realistic");
+  assert.ok(!realisticApi.isRealisticModel("qwen-image-21-edit-bf16"), "BF16 stays out of scope");
+  assert.ok(!realisticApi.isRealisticModel(""), "empty id is not realistic");
+}
+assert.ok(/\.chatModelItem\.isRealistic\s*\{/.test(css), ".chatModelItem.isRealistic tint must be styled");
+assert.ok(/\.chatModelRealTag\s*\{/.test(css), ".chatModelRealTag pill must be styled");
+assert.ok(js.includes("isRealisticModel") && js.includes("chatModelRealTag") && js.includes("สมจริง"),
+  "dropdown render must append the สมจริง tag for realistic models");
 assert.ok(/\.chatModelSelectHidden\s*\{[^}]*opacity:\s*0/.test(css) &&
   /\.chatModelSelectHidden\s*\{[^}]*pointer-events:\s*none/.test(css),
   "native select must be visually hidden without display:none");

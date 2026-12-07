@@ -1979,6 +1979,17 @@
     strengthEl.textContent = strength; // muted standout strength; may be empty
     item.appendChild(strengthEl);
 
+    const contextApi = root && root.ChatContext;
+    const isRealistic = contextApi && typeof contextApi.isRealisticModel === "function"
+      ? contextApi.isRealisticModel(id) : false;
+    if (isRealistic) {
+      item.classList.add("isRealistic");
+      const realTag = doc.createElement("span");
+      realTag.className = "chatModelRealTag";
+      realTag.textContent = "สมจริง";
+      item.appendChild(realTag);
+    }
+
     item.addEventListener("click", (event) => {
       if (event && typeof event.preventDefault === "function") event.preventDefault();
       selectModel(id);

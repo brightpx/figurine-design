@@ -170,7 +170,16 @@
     return MODEL_STRENGTHS[id] || "";
   }
 
-  const api = { buildContext, reconcileJobs, queueLabel, groupPresets, setPresets, presetStrength, MODEL_STRENGTHS };
+  // Models proven most realistic in outfit-edit tests (suit-test images
+  // 156/157/158); highlighted only in the chat model dropdown.
+  const REALISTIC_MODEL_IDS = ["qwen-image-21-edit-25", "flux2-klein-4b-edit", "flux-kontext"];
+
+  function isRealisticModel(id) {
+    const modelId = typeof id === "string" ? id : String(id || "");
+    return REALISTIC_MODEL_IDS.includes(modelId);
+  }
+
+  const api = { buildContext, reconcileJobs, queueLabel, groupPresets, setPresets, presetStrength, MODEL_STRENGTHS, REALISTIC_MODEL_IDS, isRealisticModel };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.ChatContext = api;
 })(typeof window !== "undefined" ? window : null);
