@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 
 const PRESET_ID = "lustify-sdxl-inpaint";
 const MODEL_NAME = "andro-flock/LUSTIFY-SDXL-NSFW-checkpoint-v2-0-INPAINTING/lustifySDXLNSFW_v20-inpainting.safetensors";
@@ -166,6 +167,24 @@ async function main() {
   console.log("figurine-lustify-sdxl-inpaint tests PASS");
 }
 
+// Pixel-check a generated mask PNG via Pillow in the ComfyUI venv (the same
+// interpreter server.js uses to build default masks).
+function assertMaskBlack(pngPath, expectW, expectH) {
+  const py = process.env.PLAYGROUND_PYTHON || process.env.COMFY_PYTHON ||
+    "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI\\.venv\\Scripts\\python.exe";
+  const script =
+    "import sys,json; from PIL import Image; im=Image.open(sys.argv[1]); " +
+    "l=im.convert('L'); w,h=l.size; px=list(l.getdata()); " +
+    "print(json.dumps({'w':w,'h':h,'max':max(px),'min':min(px)}))";
+  const r = spawnSync(py, ["-c", script, pngPath], { encoding: "utf8", windowsHide: true });
+  assert.equal(r.status, 0, `PIL pixel-check failed: ${r.stderr}`);
+  const info = JSON.parse(String(r.stdout || "").trim().split("\n").pop());
+  assert.equal(info.max, 0, `default mask must be fully black (max=${info.max})`);
+  assert.equal(info.min, 0, `default mask black min=0 (min=${info.min})`);
+  if (expectW != null) assert.equal(info.w, expectW, `mask width ${info.w} == source ${expectW}`);
+  if (expectH != null) assert.equal(info.h, expectH, `mask height ${info.h} == source ${expectH}`);
+}
+
 // ---- Mask upload plumbing (API) -----------------------------------------
 async function apiTest() {
   const tmp = path.join(os.tmpdir(), "fig-lustify-api-" + process.pid);
@@ -201,7 +220,10 @@ async function apiTest() {
     const req = await (await fetch(base + `/api/presets/${PRESET_ID}/requirements`)).json();
     assert.deepEqual(req.missing, [], "requirements missing=[] when checkpoint on disk");
 
-    // WITHOUT mask: full-white default mask generated; job queued
+    // WITHOUT mask: full-BLACK default mask generated + denoise 0.6; job queued.
+    // Black = repaint nothing; with denoise below 1 the source latent is kept,
+    // so a chat send with no painted mask behaves like source-anchored img2img
+    // (denoise 0.6) instead of a full repaint.
     const f1 = new FormData();
     f1.append("presetId", PRESET_ID);
     f1.append("fullBody", new Blob([PNG], { type: "image/png" }), "src.png");
@@ -212,17 +234,31 @@ async function apiTest() {
     const job1 = JSON.parse(r1body);
     const inputDir = path.join(tmp, "data", "comfy", "input");
     const staged1 = fs.readdirSync(inputDir);
-    assert.ok(staged1.some((n) => /mask/i.test(n)), `full-white mask staged, got ${staged1}`);
-    // generated white mask is a valid PNG + recorded in job params
-    const whiteName = staged1.find((n) => /mask/i.test(n) && n.endsWith(".png"));
-    assert.ok(whiteName, "white mask png");
+    assert.ok(staged1.some((n) => /mask/i.test(n)), `full-black mask staged, got ${staged1}`);
+    // generated black mask is a valid PNG + recorded in job params
+    const blackName = staged1.find((n) => /mask/i.test(n) && n.endsWith(".png"));
+    assert.ok(blackName, "black mask png");
     const jobs = require("../jobs");
     const rec1 = jobs.getJob(job1.id);
-    assert.ok(rec1 && rec1.params && rec1.params.maskImage === whiteName,
+    assert.ok(rec1 && rec1.params && rec1.params.maskImage === blackName,
       `job params carry maskImage=${rec1 && rec1.params && rec1.params.maskImage}`);
-    assert.ok(rec1.params.inputImage && rec1.params.inputImage !== whiteName, "source separate from mask");
+    assert.ok(rec1.params.inputImage && rec1.params.inputImage !== blackName, "source separate from mask");
+    // (a) no-mask on lustify-sdxl-inpaint: denoise defaulted to 0.6
+    assert.equal(rec1.params.denoise, 0.6, `no-mask denoise defaulted to 0.6, got ${rec1.params.denoise}`);
+    // generated default mask file is fully black at source dims (PIL pixel-check)
+    assertMaskBlack(path.join(inputDir, blackName), 1, 1);
 
-    // WITH mask file: mask staged separately, not source
+    // no-mask + caller-provided finite denoise: caller value wins (clamped), not 0.6
+    const f1b = new FormData();
+    f1b.append("presetId", PRESET_ID);
+    f1b.append("fullBody", new Blob([PNG], { type: "image/png" }), "src.png");
+    f1b.append("params", JSON.stringify({ prompt: "x", denoise: 0.35 }));
+    const r1b = await fetch(base + "/api/generate-edit", { method: "POST", body: f1b });
+    assert.equal(r1b.status, 202, `no-mask + denoise submit ok, got ${r1b.status}`);
+    const rec1b = jobs.getJob((await r1b.json()).id);
+    assert.equal(rec1b.params.denoise, 0.35, `caller denoise preserved, got ${rec1b.params.denoise}`);
+
+    // WITH mask file: mask staged separately, not source; denoise NOT forced to 0.6
     const f2 = new FormData();
     f2.append("presetId", PRESET_ID);
     f2.append("fullBody", new Blob([PNG], { type: "image/png" }), "src.png");
@@ -234,15 +270,30 @@ async function apiTest() {
     const staged2 = fs.readdirSync(inputDir);
     const masks = staged2.filter((n) => /mask/i.test(n));
     assert.ok(masks.length >= 1, `mask staged, got ${staged2}`);
+    // (b) explicit mask upload: denoise stays unset -> workflow KSampler denoise 1
+    const rec2 = jobs.getJob(JSON.parse(r2body).id);
+    assert.equal(rec2.params.denoise, undefined, `explicit mask denoise unset, got ${rec2.params.denoise}`);
+    assert.ok(rec2.params.maskImage, "explicit mask recorded");
 
-    // existing single-image preset unaffected: no mask field, no mask staged
-    const f3 = new FormData();
-    f3.append("presetId", "krea2-noct-edit");
-    f3.append("fullBody", new Blob([PNG], { type: "image/png" }), "src.png");
-    f3.append("params", JSON.stringify({ prompt: "x" }));
-    // krea2-noct-edit models likely missing -> 409; just assert it's NOT a mask error
-    const r3 = await fetch(base + "/api/generate-edit", { method: "POST", body: f3 });
-    assert.ok(r3.status === 409 || r3.status === 202, `single-image preset unchanged, got ${r3.status}`);
+    // (c) non-mask preset unchanged: no maskImage param added, no forced denoise.
+    const krea = require("../model-catalog").all().find((m) => m.name === "Comfy-Org/Real-ESRGAN_repackaged/RealESRGAN_x4plus.safetensors");
+    const upscaleProbe = require("../model-catalog").installedPath(krea);
+    const upscaleMade = !fs.existsSync(upscaleProbe);
+    if (upscaleMade) { fs.mkdirSync(path.dirname(upscaleProbe), { recursive: true }); fs.writeFileSync(upscaleProbe, "probe"); }
+    try {
+      const f3 = new FormData();
+      f3.append("presetId", "upscale");
+      f3.append("fullBody", new Blob([PNG], { type: "image/png" }), "src.png");
+      f3.append("params", JSON.stringify({ prompt: "x" }));
+      const r3 = await fetch(base + "/api/generate-edit", { method: "POST", body: f3 });
+      const r3body = await r3.text();
+      assert.equal(r3.status, 202, `non-mask preset submit ok, got ${r3.status} ${r3body}`);
+      const rec3 = jobs.getJob(JSON.parse(r3body).id);
+      assert.equal(rec3.params.maskImage, undefined, `non-mask preset no maskImage, got ${rec3.params.maskImage}`);
+      assert.equal(rec3.params.denoise, undefined, `non-mask preset no forced denoise, got ${rec3.params.denoise}`);
+    } finally {
+      if (upscaleMade) { try { fs.rmSync(upscaleProbe, { force: true }); } catch {} }
+    }
 
     console.log("figurine-lustify-sdxl-inpaint API mask tests PASS");
   } finally {

@@ -224,18 +224,21 @@ function cleanup(files) {
   }
 }
 
-// Full-white inpaint mask (value 1) at source dimensions via Pillow in the
-// ComfyUI venv. White = repaint region; used when no mask upload is provided.
-function ensureWhiteMask(sourcePath, outPath) {
+// Full-BLACK inpaint mask (value 0) at source dimensions via Pillow in the
+// ComfyUI venv. Black = repaint nothing; used when no mask upload is provided.
+// Paired with denoise below 1 (see /api/generate-edit) the source latent is
+// preserved, so a no-mask request behaves like source-anchored img2img instead
+// of a full repaint. White regions in an explicit upload still repaint.
+function ensureBlackMask(sourcePath, outPath) {
   const py = process.env.PLAYGROUND_PYTHON || process.env.COMFY_PYTHON ||
     "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI\\.venv\\Scripts\\python.exe";
   const script =
     "import sys; from PIL import Image; " +
     "src = Image.open(sys.argv[1]); w, h = src.size; " +
-    "Image.new('L', (w, h), 255).save(sys.argv[2])";
+    "Image.new('L', (w, h), 0).save(sys.argv[2])";
   const result = spawnSync(py, ["-c", script, sourcePath, outPath], { windowsHide: true, encoding: "utf8" });
   if (result.error || result.status !== 0 || !fs.existsSync(outPath)) {
-    throw new Error(`white mask failed: ${String(result.stderr || result.error || "").trim().slice(0, 300)}`);
+    throw new Error(`black mask failed: ${String(result.stderr || result.error || "").trim().slice(0, 300)}`);
   }
   return outPath;
 }
@@ -554,8 +557,12 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
     return res.status(500).json({ error: "cannot stage source image" });
   }
   // Inpaint mask: staged separately; never overwrites the source. With no
-  // mask upload on a mask-consuming preset, default to a full-white mask at
-  // source dims = full repaint (chat sends only the source image).
+  // mask upload on a mask-consuming preset, default to a full-BLACK mask at
+  // source dims = repaint nothing, and default denoise to 0.6 (unless the
+  // caller already gave a finite denoise, clamped above in editParams) so the
+  // source latent is preserved — source-anchored img2img, not a full repaint.
+  // An explicit mask upload keeps whatever denoise the caller gave (workflow
+  // denoise 1 otherwise); white mask regions still repaint at full strength.
   let maskName = null;
   const hasMaskNode = Object.values(preset.workflow).some((n) =>
     n.class_type === "LoadImage" && /mask/i.test(String((n._meta && n._meta.title) || "")));
@@ -569,8 +576,13 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
     catch { cleanup(staged); return res.status(500).json({ error: "cannot stage mask image" }); }
   } else if (hasMaskNode) {
     maskName = safeName("edit", "mask.png");
-    try { ensureWhiteMask(sourcePath, path.join(inputDir, maskName)); }
+    try { ensureBlackMask(sourcePath, path.join(inputDir, maskName)); }
     catch { cleanup(staged); return res.status(500).json({ error: "cannot generate default mask" }); }
+    // Safe chat default: only apply when the caller didn't already provide a
+    // finite denoise (editParams already dropped non-finite + clamped 0.1-1).
+    if (params.denoise === undefined || params.denoise === null || !Number.isFinite(Number(params.denoise))) {
+      params.denoise = 0.6;
+    }
   }
   cleanup(staged);
   let job;
@@ -1215,5 +1227,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  app, start, startQueue, startRunner, imageParams, editParams, normalizeImage, runImageJob,
+  app, start, startQueue, startRunner, imageParams, editParams, normalizeImage, runImageJob, ensureBlackMask,
 };
