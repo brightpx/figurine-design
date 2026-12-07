@@ -38,6 +38,19 @@ const SUPPORTED = [
     ],
   },
   {
+    id: "flux-kontext-nsfw",
+    modelClass: "flux1-dev-kontext (distilled reference edit) + alimama FLUX.1-Turbo-Alpha LoRA + JD3 NSFW model-only LoRA",
+    requiredNodes: ["UNETLoader", "DualCLIPLoader", "VAELoader", "LoraLoader", "LoraLoaderModelOnly",
+      "FluxGuidance", "BasicScheduler", "KSamplerSelect", "SamplerCustomAdvanced",
+      "BasicGuider", "ReferenceLatent", "VAEEncode", "VAEDecode", "CLIPTextEncode", "LoadImage", "SaveImage"],
+    loaders: ["UNETLoader", "DualCLIPLoader", "VAELoader", "LoraLoader", "LoraLoaderModelOnly"],
+    loraStrength: 1,
+    guidance: 2.5,
+    checks: [
+      { name: "steps", setting: { name: "inferenceSteps" }, node: "BasicScheduler", field: "steps", value: 6 },
+    ],
+  },
+  {
     id: "flux2-klein-edit",
     modelClass: "FLUX.2 Klein 4B distilled reference edit",
     requiredNodes: ["UNETLoader", "CLIPLoader", "VAELoader", "CFGGuider", "Flux2Scheduler",
@@ -118,6 +131,28 @@ const SUPPORTED = [
   },
 ];
 
+// Aspect-ratio contract (edit mode): every supported preset must size its
+// output latent from the INPUT image, never from a literal square canvas that
+// comfy.buildWorkflow's resolution override can force to 1024x1024.
+//   linked   — latent/scheduler width+height are [node, slot] links fed by
+//              GetImageSize on the (scaled) input; links survive resolution.
+//   budget   — TextEncodeQwenImage21.resolution is a pixel BUDGET; the latent
+//              comes from the encode node, sized from the input at that budget.
+//   scale-by — ImageUpscaleWithModel + ImageScaleBy preserve ratio by factor.
+const ASPECT = {
+  "flux-kontext": "linked",
+  "flux-kontext-nsfw": "linked",
+  "flux2-klein-edit": "linked",
+  "flux2-klein-4b-edit": "linked",
+  "qwen-image-21-edit": "budget",
+  "qwen-image-21-edit-25": "budget",
+  "qwen-image-21-edit-bf16": "budget",
+  "sketchtophoto-hd": "linked",
+  "upscale": "scale-by",
+};
+const LATENT_CLASSES = ["EmptyLatentImage", "EmptyFlux2LatentImage", "EmptySD3LatentImage",
+  "EmptyHiDreamO1LatentImage", "Flux2Scheduler"];
+
 // Broken presets: cannot run as-is in the installed ComfyUI → honest unsupported.
 const UNSUPPORTED = [
   { id: "inpaint", why: "KSampler/VAE reference nodes 11/12/9 + VAE node 4 are absent; no checkpoint/clip/vae loader" },
@@ -148,7 +183,7 @@ function findSetting(preset, { name, label, value }) {
 function main() {
   // Scope sanity: every edit-images preset is covered, nothing 3D.
   assert.deepEqual([...EDIT_IDS].sort(), [
-    "colorize", "copyface", "flux-kontext", "flux2-klein-4b-edit", "flux2-klein-edit",
+    "colorize", "copyface", "flux-kontext", "flux-kontext-nsfw", "flux2-klein-4b-edit", "flux2-klein-edit",
     "inpaint", "outpaint", "qwen-image-21-edit",
     "qwen-image-21-edit-25", "qwen-image-21-edit-bf16", "qwen-image-21-edit-rapid-nvfp4",
     "sketchtophoto-hd", "upscale",
@@ -176,8 +211,8 @@ function main() {
     // SaveImage must be fed; no dangling output requirement in this app.
     assert.ok(hasType(wf, "SaveImage"), `${spec.id}: SaveImage output`);
 
-    // flux-kontext: turbo LoRA actually in graph, strength 1, guidance 2.5, beta scheduler.
-    if (spec.id === "flux-kontext") {
+    // flux-kontext (+ nsfw clone): turbo LoRA actually in graph, strength 1, guidance 2.5, beta scheduler.
+    if (spec.id === "flux-kontext" || spec.id === "flux-kontext-nsfw") {
       const lora = ofType(wf, "LoraLoader")[0];
       assert.match(lora.inputs.lora_name, /FLUX\.1-Turbo-Alpha/, "alimama Turbo Alpha LoRA");
       assert.equal(lora.inputs.strength_model, 1, "LoRA strength_model 1");
@@ -190,14 +225,31 @@ function main() {
       assert.match(unet.inputs.unet_name, /flux1-dev-kontext_fp8_scaled/, "flux1-dev-kontext fp8");
     }
 
-    // sketchtophoto-hd: dpmpp_2m_sde / karras + 896² latent.
+    // sketchtophoto-hd: dpmpp_2m_sde / karras + latent sized from the scaled
+    // input (GetImageSize ← ImageScaleToTotalPixels ← LoadImage), same scaler
+    // output feeding Canny so canny map and latent canvas match.
     if (spec.id === "sketchtophoto-hd") {
       const ks = ofType(wf, "KSampler")[0].inputs;
       assert.equal(ks.sampler_name, "dpmpp_2m_sde");
       assert.equal(ks.scheduler, "karras");
       const latent = ofType(wf, "EmptyLatentImage")[0].inputs;
-      assert.equal(latent.width, 896);
-      assert.equal(latent.height, 896);
+      assert.ok(Array.isArray(latent.width) && Array.isArray(latent.height),
+        "sketchtophoto-hd: latent dims must be linked, not literal 896x896");
+      const scaler = ofType(wf, "ImageScaleToTotalPixels")[0];
+      assert.ok(scaler, "sketchtophoto-hd: ImageScaleToTotalPixels node present");
+      assert.equal(scaler.inputs.megapixels, 1, "sketchtophoto-hd: scaler caps at ~1MP");
+      assert.equal(scaler.inputs.resolution_steps, 8, "sketchtophoto-hd: scaler rounds to SDXL multiple of 8");
+      const scalerId = Object.keys(wf).find((k) => wf[k] === scaler);
+      assert.deepEqual(scaler.inputs.image, [Object.keys(wf).find((k) => wf[k].class_type === "LoadImage"), 0],
+        "sketchtophoto-hd: scaler is fed by LoadImage");
+      const sizing = ofType(wf, "GetImageSize")[0];
+      assert.ok(sizing, "sketchtophoto-hd: GetImageSize node present");
+      const sizingId = Object.keys(wf).find((k) => wf[k] === sizing);
+      assert.deepEqual(sizing.inputs.image, [scalerId, 0], "sketchtophoto-hd: GetImageSize reads the scaled image");
+      assert.deepEqual(latent.width, [sizingId, 0], "sketchtophoto-hd: latent width links GetImageSize");
+      assert.deepEqual(latent.height, [sizingId, 1], "sketchtophoto-hd: latent height links GetImageSize");
+      assert.deepEqual(ofType(wf, "Canny")[0].inputs.image, [scalerId, 0],
+        "sketchtophoto-hd: Canny reads the same scaled image as the latent sizing");
       // Canny thresholds: setting defaults match workflow literals (not runtime-wired).
       const canny = ofType(wf, "Canny")[0].inputs;
       assert.equal(canny.low_threshold, 0.14);
@@ -298,6 +350,75 @@ function main() {
       if (orig && Array.isArray(orig.inputs.width)) {
         assert.ok(Array.isArray(n.inputs.width), `${spec.id}: linked width stays linked`);
       }
+    }
+
+    // ---- Aspect-ratio contract -------------------------------------------
+    // No supported preset may carry literal latent dims: comfy.buildWorkflow
+    // overwrites numeric width/height on latent/scheduler classes with the
+    // requested resolution (chat default is square), forcing a square output
+    // regardless of the input image.
+    const aspect = ASPECT[spec.id];
+    assert.ok(aspect, `${spec.id}: aspect sizing source must be pinned`);
+    const latentNodes = nodes(wf).filter((n) => LATENT_CLASSES.includes(n.class_type));
+    if (aspect === "linked") {
+      assert.ok(latentNodes.length > 0, `${spec.id}: linked preset needs a latent/scheduler node`);
+      for (const n of latentNodes) {
+        assert.ok(Array.isArray(n.inputs.width) && Array.isArray(n.inputs.height),
+          `${spec.id}: ${n.class_type} dims must be linked to the input image, got literal ${n.inputs.width}x${n.inputs.height}`);
+      }
+    } else if (aspect === "budget") {
+      assert.equal(latentNodes.length, 0, `${spec.id}: budget preset must not carry an EmptyLatent canvas`);
+      const enc = ofType(wf, "TextEncodeQwenImage21")[0];
+      assert.ok(enc && typeof enc.inputs.resolution === "number",
+        `${spec.id}: TextEncodeQwenImage21 resolution is a pixel budget`);
+      const encId = Object.keys(wf).find((k) => wf[k] === enc);
+      assert.deepEqual(ofType(wf, "KSampler")[0].inputs.latent_image, [encId, 2],
+        `${spec.id}: sampler latent must come from the encode node (input-sized)`);
+    } else if (aspect === "scale-by") {
+      assert.equal(latentNodes.length, 0, `${spec.id}: scale-by preset must not carry an EmptyLatent canvas`);
+      assert.ok(hasType(wf, "ImageScaleBy"), `${spec.id}: ImageScaleBy preserves input ratio by construction`);
+    }
+
+    // flux2-klein-4b-edit chain: latent + scheduler dims link GetImageSize on
+    // the ~1MP-scaled input (resolution_steps 16, mirroring flux2-klein-edit).
+    if (spec.id === "flux2-klein-4b-edit") {
+      const scaler = ofType(wf, "ImageScaleToTotalPixels")[0];
+      assert.ok(scaler, "flux2-klein-4b-edit: ImageScaleToTotalPixels node present");
+      assert.equal(scaler.inputs.resolution_steps, 16, "flux2-klein-4b-edit: scaler rounds to Flux multiple of 16");
+      const scalerId = Object.keys(wf).find((k) => wf[k] === scaler);
+      const sizing = ofType(wf, "GetImageSize")[0];
+      assert.ok(sizing, "flux2-klein-4b-edit: GetImageSize node present");
+      const sizingId = Object.keys(wf).find((k) => wf[k] === sizing);
+      assert.deepEqual(sizing.inputs.image, [scalerId, 0], "flux2-klein-4b-edit: GetImageSize reads the scaled image");
+      for (const cls of ["EmptyFlux2LatentImage", "Flux2Scheduler"]) {
+        const n = ofType(wf, cls)[0].inputs;
+        assert.deepEqual(n.width, [sizingId, 0], `flux2-klein-4b-edit: ${cls} width links GetImageSize`);
+        assert.deepEqual(n.height, [sizingId, 1], `flux2-klein-4b-edit: ${cls} height links GetImageSize`);
+      }
+    }
+
+    // Hostile square resolution ("1024x1024", the worst case a chat default
+    // can send) must not change any linked latent dims or budget semantics.
+    const hostile = comfy.buildWorkflow(p, { prompt: "x", inputImage: "s.png", resolution: "1024x1024", seed: 1 });
+    if (aspect === "linked") {
+      for (const n of nodes(hostile).filter((x) => LATENT_CLASSES.includes(x.class_type))) {
+        assert.ok(Array.isArray(n.inputs.width) && Array.isArray(n.inputs.height),
+          `${spec.id}: hostile 1024x1024 must not literalize ${n.class_type} dims`);
+      }
+      const beforeLinks = JSON.stringify(latentNodes.map((n) => [n.inputs.width, n.inputs.height]));
+      const afterLinks = JSON.stringify(nodes(hostile).filter((x) => LATENT_CLASSES.includes(x.class_type)).map((n) => [n.inputs.width, n.inputs.height]));
+      assert.equal(afterLinks, beforeLinks, `${spec.id}: hostile resolution must keep the exact input links`);
+    } else if (aspect === "budget") {
+      // Budget = sqrt(W*H) rounded to 32px step: 1024x1024 -> 1024,
+      // 512x768 -> round(sqrt(512*768)/32)*32 = 640. Aspect is preserved
+      // inside the encode node at any budget; no literal canvas exists.
+      assert.equal(ofType(hostile, "TextEncodeQwenImage21")[0].inputs.resolution, 1024,
+        `${spec.id}: hostile 1024x1024 maps to a 1024 pixel budget`);
+      const rect = comfy.buildWorkflow(p, { prompt: "x", inputImage: "s.png", resolution: "512x768", seed: 1 });
+      assert.equal(ofType(rect, "TextEncodeQwenImage21")[0].inputs.resolution, 640,
+        `${spec.id}: rectangular resolution maps to the equivalent square budget`);
+      assert.equal(nodes(rect).filter((x) => LATENT_CLASSES.includes(x.class_type)).length, 0,
+        `${spec.id}: no literal latent canvas may appear after buildWorkflow`);
     }
   }
 

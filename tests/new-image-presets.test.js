@@ -37,7 +37,8 @@ function main() {
   }
   const edit = presets.find((x) => x.id === "flux2-klein-4b-edit");
   assert.ok(edit && edit.uploadImage, "FLUX.2 Klein edit tab must accept an image");
-  assert.equal(Object.keys(edit.workflow).length, 18);
+  // 19 nodes: + GetImageSize sizing node (aspect-ratio fix, see edit-presets-defaults.test.js).
+  assert.equal(Object.keys(edit.workflow).length, 19);
   assert.ok(Object.values(edit.workflow).some((n) => n.class_type === "LoadImage"));
   const ewf = comfy.buildWorkflow(edit, {
     prompt: "make the bag blue", steps: 4, cfg: 1, seed: 42, inputImage: "edit-source.png",

@@ -2434,8 +2434,14 @@
       },
       "5": {
         "inputs": {
-          "width": 896,
-          "height": 896,
+          "width": [
+            "31",
+            0
+          ],
+          "height": [
+            "31",
+            1
+          ],
           "batch_size": 1
         },
         "class_type": "EmptyLatentImage",
@@ -2534,7 +2540,7 @@
           "low_threshold": 0.14,
           "high_threshold": 0.4,
           "image": [
-            "15",
+            "30",
             0
           ]
         },
@@ -2609,6 +2615,33 @@
         "class_type": "CM_FloatBinaryOperation",
         "_meta": {
           "title": "SafetyCheckerStrength"
+        }
+      },
+      "30": {
+        "inputs": {
+          "image": [
+            "15",
+            0
+          ],
+          "upscale_method": "nearest-exact",
+          "megapixels": 1,
+          "resolution_steps": 8
+        },
+        "class_type": "ImageScaleToTotalPixels",
+        "_meta": {
+          "title": "Scale Image to 1MP"
+        }
+      },
+      "31": {
+        "inputs": {
+          "image": [
+            "30",
+            0
+          ]
+        },
+        "class_type": "GetImageSize",
+        "_meta": {
+          "title": "Get Image Size"
         }
       }
     },
@@ -10686,7 +10719,7 @@
           ],
           "upscale_method": "nearest-exact",
           "megapixels": 1,
-          "resolution_steps": 1
+          "resolution_steps": 16
         }
       },
       "6": {
@@ -10751,8 +10784,14 @@
         "class_type": "Flux2Scheduler",
         "inputs": {
           "steps": 4,
-          "width": 1024,
-          "height": 1024
+          "width": [
+            "19",
+            0
+          ],
+          "height": [
+            "19",
+            1
+          ]
         }
       },
       "12": {
@@ -10776,8 +10815,14 @@
       "13": {
         "class_type": "EmptyFlux2LatentImage",
         "inputs": {
-          "width": 1024,
-          "height": 1024,
+          "width": [
+            "19",
+            0
+          ],
+          "height": [
+            "19",
+            1
+          ],
           "batch_size": 1
         }
       },
@@ -10839,6 +10884,15 @@
             0
           ],
           "filename_prefix": "AIPG_Image"
+        }
+      },
+      "19": {
+        "class_type": "GetImageSize",
+        "inputs": {
+          "image": [
+            "5",
+            0
+          ]
         }
       }
     },
