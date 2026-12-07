@@ -164,3 +164,62 @@ Stack (most recent call first):
 - (B) catalog 4 entries (type/filename/repoId/gb exact GiB/id/D:+type root), `qwen-image-2511-edit-nsfw` (name/category/uploadImage, **unsupported + Thai reason**, requiredModels exactly 4, UNET 2511/MCNL1.0/CLIP/VAE wiring, LoadImage→image1, ConditioningZeroOut, `TextEncodeQwenImageEditPlus`, KSampler **40/4/euler/simple/1**, decode+save, buildWorkflow inject + no `<image1>`, no `editParams` forcing, settings 40/4, NOT in `isQwenEdit`, **requirements `missing=[]`**).
 - `tests/sdxl-anatomy.test.js`: no-hidden-nsfw check now allows the explicit `qwen-image-edit-plus-nsfw-lora` filename (no behavior change).
 - **npm test green**; `tests/chat-flow.test.js` + `tests/chat-ui.test.js` standalone green (chat-ui hang-after-PASS pre-existing; not in npm test). (glb-import RAM flake re-run-once policy; not hit.)
+
+## Arc support attempts (2511 + NVFP4)
+
+Date: 2026-12-07 · Evidence-first, time-boxed direct ComfyUI probes (token auth, queue idle before each), fictional base only, benign prompts.
+
+**XPU-only constraint (hard, human):** the diffusion/UNET model must execute on `xpu:0`. No `--cpu` launch, no `device='cpu'` diffusion loader settings, no CPU-only GGUF paths, no dtype/device workarounds whose effect is "run on CPU". Standard ComfyUI weight offloading between steps is fine, as is the pre-existing house pattern of keeping the text encoder effectively CPU-resident for Qwen-family presets. Acceptance = ComfyUI log lines showing diffusion load/run on `xpu:0` + completed smoke; a CPU-executed completion does **not** count as supported. (This reframes probe B3 below: its completion leaned on CPU dequant and therefore is recorded as a precise negative finding, not a pass.)
+
+### A. `qwen-image-2511-edit-nsfw` — verdict: still UNSUPPORTED on XPU (load crash, both diffusion variants)
+
+Environment at probes: total RAM 32,250 MB; free RAM 17,865 MB (A1), 17,086 MB post-kill (A2), 23,550 MB after A2 crash / 24,250 MB after A3 — i.e. **not** the ~1 GB pressure of the original smoke. App queue idle (`/api/jobs/queue` queued=0 running=0) and Comfy queue idle before each probe. ComfyUI 0.37.4, torch 2.14.0+xpu, python 3.12.
+
+Probe sequence (each = preset's exact loader chain via `comfy.buildWorkflow`, steps forced to 1 to isolate load vs sampling; fictional base staged as `probe-fictional.jpg` in Comfy input dir):
+
+1. **A1 — int8_convrot retry** (`qwen_image_edit_2511_int8_convrot.safetensors`, 20,499,083,824 B, `weight_dtype=default`, steps=1, cfg=4): prompt `6cd9f342-ffa3-4d6b-b37f-0ae22a9adf0b`. VAE loaded (`loaded completely; 13148.00 MB usable, 242.03 MB loaded`), text encoder loaded (`loaded completely; 15067.14 MB usable, 7910.28 MB loaded, full load: True`), then ComfyUI died ~25 s in with the **identical** stack as the original smoke:
+
+   ```
+   Windows fatal exception: access violation
+     File "...torch\storage.py", line 480 in __getitem__
+     File "...ComfyUI\comfy\utils.py", line 173 in load_torch_file
+     File "...ComfyUI\comfy\sd.py", line 2400 in load_diffusion_model
+     File "...ComfyUI\nodes.py", line 1005 in load_unet
+   ```
+
+   Connection reset (`ECONNRESET`), `:49001` listener gone. **Not a sampling crash, not RAM pressure** — it dies reading the diffusion file's storage during `load_torch_file`, after CLIP/VAE loaded fine.
+
+2. **A2 — fp8mixed variant** (per dispatch): HF API (`Comfy-Org/Qwen-Image-Edit?blobs=true`) lists `split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors` at **20,533,762,817 B** (brief's 20,533,579,421 B was stale; HF-exact used). New model-catalog entry added (base64 `unet::` id, `root: D:\figurine-models`, gb 19.12 = 20,533,762,817/2³⁰), downloaded via app (`POST /api/models/download`, 16 parts + assembly; final size verified **20,533,762,817 B** exactly — D: free was 71.25 GB before). Preset swapped to fp8mixed (workflow `UNETLoader.unet_name` + `requiredModels[0]`; int8 catalog entry kept, now unused by this preset). Probe (steps=1, prompt `fa07656f-7734-4804-b4b1-2e1a33a5e823`): **identical crash** after the same `loaded completely; 15067.54 MB usable, 7910.28 MB loaded` text-encoder line — same `storage.py:480 → load_torch_file:173 → load_diffusion_model:2400 → load_unet:1005` access violation, ~50 s in. So the blocker is **not** convrot kernels (fp8mixed avoids them) and not file corruption (two independent downloads, byte-exact sizes).
+
+3. **A3 — weight_dtype mitigation** (one allowed try, direct probe only): fp8mixed with `UNETLoader.weight_dtype=fp8_e4m3fn` (object_info enum: `default|fp8_e4m3fn|fp8_e4m3fn_fast|fp8_e5m2`), steps=1 (prompt `72f2fbdf-a124-4f1c-9f06-175fc3e10c4a`): **identical crash** again (~45 s, same 4 stack frames). As predicted, dtype casting happens after the storage read that faults. No global launch-arg changes made.
+
+**Precise blocker:** `load_torch_file` reading the ~20.5 GB diffusion safetensors faults (`torch.storage.__getitem__`, access violation) on this ComfyUI 0.37.4 / torch 2.14.0+xpu build — both 20.5 GB variants, healthy RAM (18–24 GB free), other presets' ~13 GB diffusion files (Qwen-Image-2.1 BF16 13.25 GB, Krea2 int8 13.49 GB) load and run on XPU normally. File-size/storage-load threshold in this build is the differentiator; no XPU diffusion-load log line is ever reached, so per the XPU-only bar this cannot be counted (and no CPU-load fallback was attempted).
+
+**What would unblock:** a ComfyUI/torch-XPU fix for `load_torch_file` storage reads on >~16 GB files (or a smaller-than-~16 GB 2511 export, e.g. a more aggressive quant that keeps EditPlus conditioning intact), then re-run A1-style load probe and look for `xpu:0` diffusion load lines. Until then: preset stays `unsupported:true` (updated Thai reason names both variants + the weight_dtype probe), fp8mixed is the preset's diffusion file, int8 entry kept unused, all files remain on D:. `GET /api/presets/qwen-image-2511-edit-nsfw/requirements` → `missing: []`.
+
+### B. `qwen-image-21-edit-rapid-nvfp4` — verdict: still UNSUPPORTED on XPU (encoder gate + no XPU NVFP4 dequant)
+
+1. **B1/B1b — text-encoder probes** (`CLIPLoaderGGUF` → `CLIPTextEncode` → `PreviewAny`, prompts `83087390…` type `qwen_image`, `cb5abed4…` type `hunyuan_image`): both fail in ~4 s, verbatim:
+
+   ```
+   ValueError: Unexpected text model architecture type in GGUF file: 'qwen2'
+   ...ComfyUI-GGUF\nodes.py:251 load_clip → loader.py:471 gguf_clip_loader → loader.py:108 gguf_sd_loader
+   ```
+
+   The CLIP `type` param is irrelevant: `loader.py:94-108` reads `general.architecture` from the file header and raises before any type dispatch (`type_str` only exempts `{clip-vision, mmproj}`). GGUF header re-verified this session: text encoder `general.architecture=qwen2`, 338 tensors (196× NVFP4 type 40, 141× F16, 1× Q6_K), **0 vision/mmproj tensors** — even if the gate were lifted, the file cannot feed `TextEncodeQwenImageEditPlus.image1`. Object_info: `CLIPLoaderGGUF.type` enum (29 values incl. `qwen_image`) and `UnetLoaderGGUF` present with the NVFP4 diffusion enumerated.
+
+2. **B2 — loader update check:** installed `ComfyUI-GGUF` is already at upstream HEAD — `git ls-remote origin HEAD` = `6ea2651e7df66d7585f6ffee804b20e92fb38b8a` = local `HEAD` (clean tree), so `git pull` is a no-op and no restart-for-update was needed. Latest city96 still has `TXT_ARCH_LIST = {t5, t5encoder, llama, qwen2vl, qwen3, qwen3vl, gemma3}` (no `qwen2`) at `loader.py:13`. No third-party loader fork was installed (provenance/risk not justified: the encoder file lacks a vision tower regardless of loader).
+
+3. **B3 — diffusion-side isolation** (`UnetLoaderGGUF` NVFP4 + safetensors `qwen_2.5_vl_7b_fp8_scaled` encoder + `TextEncodeQwenImageEditPlus` + VAEEncode latent, steps=1, prompt `c84ccfda-bbaa-4165-94d6-4abbf98478ed`): the graph **completed** (`execution_success`, 627 s end-to-end incl. loads) and wrote `probe-nvfp4_00001_.png`. But the verbatim mechanism matters: 844 log lines `Falling back to numpy dequant for qtype: NVFP4` — city96 `dequant.py` has **no NVFP4 torch dequantizer** (no SYCL/XPU kernel; type 40 falls through `dequantize_functions` to `dequant.py:24-28` CPU `gguf.quants.dequantize` per forward). Mid-step free RAM fell to 5,588 MB (4,088 MB right after). Per the XPU-only constraint, a completion that depends on the CPU numpy dequant path does **not** count as "runs on Arc" — there is no XPU NVFP4 dequant kernel in this stack, and no `xpu:0` NVFP4 compute evidence of the required kind. (Diffusion header itself is fine: `general.architecture=qwen_image` ∈ `IMG_ARCH_LIST`, 846× type-40 tensors.)
+
+**Precise blockers:** (i) encoder: `qwen2` arch rejected by latest city96 + vision-less export — unfixable by preset edits; (ii) diffusion: NVFP4 (GGML type 40) has no torch/SYCL dequantizer in ComfyUI-GGUF — CPU-numpy fallback only, which the XPU-only rule excludes. Preset stays `unsupported:true` with updated Thai reason; files/catalog unchanged (requirements `missing: []`).
+
+**What would unblock:** a city96 (or successor) release adding `qwen2` (+ VL vision) text-encoder support **and** an XPU/SYCL NVFP4 dequant path, or a re-export of the Rapid text encoder as a VL-capable GGUF; then re-run B1/B3 probes looking for `xpu:0` lines. An app-level smoke was not run for either preset this session because no probe reached XPU diffusion execution (A-crashes at load; B-encoder gated, B-diffusion CPU-dequant only).
+
+### Files changed (this section)
+
+- `model-catalog.json` — new fp8mixed `unet` entry (D: root, gb 19.12, base64 id); int8 entry kept.
+- `preset-catalog.json` — 2511: diffusion → fp8mixed (workflow + requiredModels), description/extendedDescription + Thai unsupportedReason updated (both variants, XPU load blocker); Rapid: Thai unsupportedReason updated (encoder gate + vision-less + no XPU NVFP4 dequant). Both remain `unsupported:true`.
+- `tests/nsfw-edit-presets.test.js` — 2511 pins → fp8mixed (requiredModels/workflow/catalog gb 19.12), int8-kept assertion; `tests/qwen-rapid-nvfp4.test.js` — verdict comment refreshed (assertions unchanged: unsupported, Thai reason naming NVFP4/qwen2). `tests/edit-presets-defaults.test.js` pins unchanged (Rapid already in UNSUPPORTED table; 2511 remains covered by nsfw suite).
+- `docs/superpowers/qwen-rapid-nvfp4-report.md` — this section.
+- No `comfy.js`/`server.js` changes; no global ComfyUI launch-arg changes; ComfyUI-GGUF untouched (already upstream HEAD). Model files on D: unchanged except the new fp8mixed download (20,533,762,817 B). ComfyUI was restarted clean between probes (queue-idle kills of the `:49001` listener only); app server on `:3000` re-reads catalogs per request, no restart needed — verified via requirements endpoints.

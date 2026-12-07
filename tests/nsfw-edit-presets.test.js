@@ -2,7 +2,11 @@
 
 // tests/nsfw-edit-presets.test.js — two NSFW image-edit presets.
 // (A) flux-kontext-nsfw: clone flux-kontext + JD3 Nudify Kontext LoRA.
-// (B) qwen-image-2511-edit-nsfw: Qwen-Image-Edit-2511 int8 + MCNL NSFW LoRA.
+// (B) qwen-image-2511-edit-nsfw: Qwen-Image-Edit-2511 fp8mixed + MCNL NSFW LoRA.
+// Arc XPU re-probe (2026-12-07): BOTH int8_convrot and fp8mixed diffusion files
+// (~20.5GB) crash identically in load_torch_file (torch storage.__getitem__
+// access violation) — preset stays unsupported:true; fp8mixed is the preset's
+// diffusion file, int8_convrot catalog entry kept unused.
 // Official template for (B): Comfy-Org/workflow_templates
 //   templates/image_qwen_image_edit_2511.json  (KSampler turbo-off: steps=40, cfg=4, euler, simple, denoise=1)
 // Catalog entries reference exact HF repo/paths + byte-exact GiB; all 4 in (B) downloaded to D:.
@@ -112,16 +116,18 @@ async function main() {
   assert.equal(q.category, "edit-images");
   assert.equal(q.mediaType, "image");
   assert.equal(q.uploadImage, true);
-  // smoke failed on XPU (access violation in load_unet); unsupported=true + Thai reason; files + catalog kept
+  // smoke + re-probes failed on XPU (access violation in load_torch_file for both
+  // int8_convrot and fp8mixed); unsupported=true + Thai reason; files + catalog kept
   assert.equal(q.unsupported, true);
   assert.ok(typeof q.unsupportedReason === "string" && q.unsupportedReason.length > 0, "Thai unsupportedReason");
   // 4 new catalog entries, D: roots, byte-exact GiB
-  const E2511 = "Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors";
+  const E2511 = "Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors";
+  const E2511_INT8 = "Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors";
   const ENC = "Comfy-Org/HunyuanVideo_1.5_repackaged/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors";
   const VAE = "Comfy-Org/Qwen-Image_ComfyUI/split_files/vae/qwen_image_vae.safetensors";
   const MCNL = "ScottzillaSystems/qwen-image-edit-plus-nsfw-lora/qwen-image-edit-plus-nsfw-lora.safetensors";
   const expect = [
-    ["unet", E2511, "split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors", 19.09, "Comfy-Org/Qwen-Image-Edit", "split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors"],
+    ["unet", E2511, "split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors", 19.12, "Comfy-Org/Qwen-Image-Edit", "split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors"],
     ["clip", ENC, "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors", 8.74, "Comfy-Org/HunyuanVideo_1.5_repackaged", "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"],
     ["vae", VAE, "split_files/vae/qwen_image_vae.safetensors", 0.24, "Comfy-Org/Qwen-Image_ComfyUI", "split_files/vae/qwen_image_vae.safetensors"],
     ["lora", MCNL, "qwen-image-edit-plus-nsfw-lora.safetensors", 0.55, "ScottzillaSystems/qwen-image-edit-plus-nsfw-lora", "qwen-image-edit-plus-nsfw-lora.safetensors"],
@@ -137,7 +143,11 @@ async function main() {
   assert.deepEqual(q.requiredModels, expect.map(([type, name]) => ({ type, model: name })), "requiredModels = exactly the 4 new entries");
   // workflow: UNETLoader 2511 -> LoraLoaderModelOnly MCNL strength1 -> TextEncodeQwenImageEditPlus -> ConditioningZeroOut -> KSampler -> VAEDecode -> SaveImage
   const unet = ofType(q.workflow, "UNETLoader")[0];
-  assert.ok(String(unet.inputs.unet_name).includes("qwen_image_edit_2511_int8_convrot"), "2511 int8 unet");
+  assert.ok(String(unet.inputs.unet_name).includes("qwen_image_edit_2511_fp8mixed"), "2511 fp8mixed unet");
+  // int8_convrot catalog entry kept (unused by this preset; both variants crash on XPU load)
+  const int8Entry = modelByName(E2511_INT8);
+  assert.ok(int8Entry && int8Entry.gb === 19.09, "int8_convrot catalog entry kept");
+  assert.ok(!q.requiredModels.some((m) => m.model === E2511_INT8), "preset points at fp8mixed, not int8");
   const mcnl = ofType(q.workflow, "LoraLoaderModelOnly")[0];
   assert.equal(mcnl.inputs.strength_model, 1.0, "MCNL strength 1.0");
   assert.ok(String(mcnl.inputs.lora_name).includes("qwen-image-edit-plus-nsfw-lora"), "MCNL lora");

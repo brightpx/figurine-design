@@ -29,10 +29,13 @@ async function main() {
   assert.equal(preset.mediaType, "image");
   assert.equal(preset.uploadImage, true);
   assert.ok(Array.isArray(preset.variants) && preset.variants.length === 0, "no variants");
-  // Smoke verdict (2026-12-06, 512x512 via /api/generate-edit): ComfyUI failed in
-  // ~10s with "Unexpected text model architecture type in GGUF file: 'qwen2'" —
-  // the installed ComfyUI-GGUF rejects this NVFP4 text encoder, and NVFP4 has no
-  // XPU dequantizer here. Preset is kept (catalog/files) but honestly unsupported.
+  // Smoke verdict (2026-12-06, 512x512 via /api/generate-edit; re-verified
+  // 2026-12-07 with direct probes): ComfyUI fails in ~4s with "Unexpected text
+  // model architecture type in GGUF file: 'qwen2'" — latest city96 ComfyUI-GGUF
+  // (HEAD 6ea2651 = installed) rejects this text encoder (arch gate ignores the
+  // CLIP type param; file also has no vision tower), and NVFP4 diffusion has no
+  // torch/SYCL dequantizer in city96 (CPU numpy fallback only — per XPU-only
+  // constraint that does not count as Arc support). Preset kept, unsupported.
   assert.equal(preset.unsupported, true, "NVFP4 preset must be marked unsupported on XPU");
   assert.equal(typeof preset.unsupportedReason, "string", "Thai unsupported reason");
   assert.ok(/[\u0E00-\u0E7F]/.test(preset.unsupportedReason), "unsupportedReason must be Thai");

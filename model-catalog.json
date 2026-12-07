@@ -858,6 +858,17 @@
     "root": "D:\\figurine-models"
   },
   {
+    "id": "dW5ldDo6Q29tZnktT3JnL1F3ZW4tSW1hZ2UtRWRpdC9zcGxpdF9maWxlcy9kaWZmdXNpb25fbW9kZWxzL3F3ZW5faW1hZ2VfZWRpdF8yNTExX2ZwOG1peGVkLnNhZmV0ZW5zb3Jz",
+    "name": "Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Qwen-Image-Edit",
+    "filename": "split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors",
+    "preset": "Qwen-Image-Edit-2511 NSFW",
+    "gb": 19.12,
+    "root": "D:\\figurine-models"
+  },
+  {
     "id": "Y2xpcDo6Q29tZnktT3JnL0h1bnl1YW5WaWRlb18xLjVfcmVwYWNrYWdlZC9zcGxpdF9maWxlcy90ZXh0X2VuY29kZXJzL3F3ZW5fMi41X3ZsXzdiX2ZwOF9zY2FsZWQuc2FmZXRlbnNvcnM=",
     "name": "Comfy-Org/HunyuanVideo_1.5_repackaged/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
     "type": "clip",
