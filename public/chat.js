@@ -101,6 +101,71 @@
     return el && el.value === "2.5" ? 2.5 : 1;
   }
 
+  // ---- User-adjustable inference steps --------------------------------------
+  // Chat `Steps` control (#chatSteps), shown only when the selected preset
+  // exposes a steps setting. Mirrors PC `settingKey` derivation: settingName
+  // `steps`, settingName `inferenceSteps`, or label matching /inference steps/i.
+  // Choice is session-scoped + reset to the preset's default on model change
+  // (mirrors existing reset controls; nothing persisted to localStorage).
+  const STEPS_OPTIONS = [6, 8, 10, 12, 16, 20, 25, 30];
+
+  function presetStepsSetting(preset) {
+    const list = preset && Array.isArray(preset.settings) ? preset.settings : [];
+    return list.find((s) => s && typeof s === "object" && (
+      s.settingName === "steps" || s.settingName === "inferenceSteps" ||
+      /inference steps/i.test(String(s.label || "")) || /^steps$/i.test(String(s.label || ""))
+    )) || null;
+  }
+
+  function presetStepsDefault(preset) {
+    const st = presetStepsSetting(preset);
+    if (!st) return null;
+    const d = Number(st.defaultValue);
+    if (Number.isFinite(d) && d > 0) return d;
+    // workflow scheduler steps if discoverable client-side
+    const wf = (preset && preset.workflow && typeof preset.workflow === "object") ? preset.workflow : {};
+    for (const n of Object.values(wf)) {
+      if (!n || typeof n !== "object" || !n.inputs) continue;
+      if (n.class_type === "BasicScheduler" && n.inputs.steps != null) return Number(n.inputs.steps) || null;
+      if (n.class_type === "KSampler" && n.inputs.steps != null) return Number(n.inputs.steps) || null;
+      if (n.class_type === "Flux2Scheduler" && n.inputs.steps != null) return Number(n.inputs.steps) || null;
+    }
+    return null;
+  }
+
+  function currentStepsPreset() {
+    const id = currentPickerId();
+    return id ? (selectablePresetById.get(id) || localPreset(id)) : null;
+  }
+
+  function refreshStepsControl() {
+    const el = byId("chatSteps");
+    if (!el) return;
+    const preset = currentStepsPreset();
+    const st = presetStepsSetting(preset);
+    const visible = !!st;
+    el.hidden = !visible;
+    el.disabled = !visible;
+    const row = el.parentElement || null;
+    if (row) row.hidden = !visible;
+    if (!visible) return;
+    // On model change reset control to that preset's default.
+    const def = presetStepsDefault(preset);
+    const target = (def != null && Number.isFinite(Number(def))) ? Number(def) : (Number(el.value) || STEPS_OPTIONS[0]);
+    // ensure a matching <option> exists (options list covers the common set;
+    // add a per-preset default not among them rather than silently dropping it)
+    const children = Array.isArray(el.children) ? el.children : [];
+    const hasOption = children.some((o) => String(o && o.value) === String(target));
+    if (!hasOption && doc && typeof doc.createElement === "function") {
+      const opt = doc.createElement("option");
+      opt.value = String(target);
+      opt.textContent = String(target);
+      if (typeof el.appendChild === "function") el.appendChild(opt);
+      else if (typeof el.append === "function") el.append(opt);
+    }
+    el.value = String(target);
+  }
+
   function hasActiveJob() {
     return messages.some((m) => m && (m.status === "running" || m.status === "queued"));
   }
@@ -1841,6 +1906,7 @@
         ? String(contextApi.presetStrength(presetId) || "")
         : "";
     }
+    refreshStepsControl();   // steps visibility + reset-to-default per preset
     syncModelPickerUI();
   }
 
@@ -2489,6 +2555,10 @@
 
   async function postGeneration(message, assistant, file, context, maskBlob) {
     // Capture the owning session; a switch mid-flight must discard this send.
+    // User-adjustable inference steps: `message.steps`, captured at submit time,
+    // sent ONLY when set; otherwise omitted so workflow/template default applies.
+    const msgSteps = Number(message.steps);
+    const stepsFields = (Number.isFinite(msgSteps) && msgSteps > 0) ? { steps: msgSteps } : {};
     const sessionId = activeSessionId;
     // Never create a server job persisted to no session (null === null must
     // not slip through the stale checks below).
@@ -2529,6 +2599,7 @@
         sessionId,
         ...(message.presetId === "qwen-image-21-edit" ? { vividness: vividnessValue() } : {}),
         ...(isQwenEdit(message.presetId) ? { cfg: cfgValue() } : {}),
+        ...stepsFields,
       }));
       options = { method: "POST", body: form };
     } else {
@@ -2546,6 +2617,7 @@
           sessionId,
           ...(message.presetId === "sdxl" ? { steps: 20 } : {}),
           ...(message.presetId === "qwen-image-21-edit" ? { vividness: vividnessValue() } : {}),
+          ...stepsFields,
         }),
       };
     }
@@ -3240,6 +3312,23 @@
     // Prompt-less sends are valid when an image is attached (e.g. the 3D flow).
     if (!text && !file) return;
 
+    // Snapshot user-adjustable inference steps at SUBMIT time (a mid-flight
+    // model switch must not retarget). Sent ONLY when the selected preset
+    // exposes a steps setting; otherwise omitted (workflow default applies).
+    let stepsSnapshot = null;
+    const pickerForSteps = byId("chatModelPicker");
+    const presetIdForSteps = pickerForSteps ? String(pickerForSteps.value || "") : "";
+    const presetForSteps = presetIdForSteps ? (selectablePresetById.get(presetIdForSteps) || localPreset(presetIdForSteps)) : null;
+    if (presetStepsSetting(presetForSteps)) {
+      const stepsEl = byId("chatSteps");
+      const n = Number(stepsEl && stepsEl.value !== undefined && stepsEl.value !== "" ? stepsEl.value : NaN);
+      if (Number.isFinite(n) && n > 0) stepsSnapshot = n;
+      else {
+        const d = presetStepsDefault(presetForSteps);
+        if (d != null && Number.isFinite(Number(d)) && Number(d) > 0) stepsSnapshot = Number(d);
+      }
+    }
+
     const picker = byId("chatModelPicker");
     const resolution = byId("chatResolution");
     const resRaw = resolution ? String(resolution.value || "") : "";
@@ -3254,6 +3343,7 @@
       createdAt: Date.now(),
     };
     if (file) msg.fileName = file.name;
+    if (stepsSnapshot !== null) msg.steps = stepsSnapshot;   // captured at submit; bound to session+send
 
     try {
       append(msg);

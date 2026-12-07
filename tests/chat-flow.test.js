@@ -267,6 +267,8 @@ const ELEMENT_IDS = [
   "chatLightboxClose", "chatLightboxImage", "chatLightboxCaption", "chatSidebar",
   "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
   "chatSettings", "chatSettingsToggle", "chatProfileName",
+  // User-adjustable inference steps (presets exposing a steps setting).
+  "chatSteps",
   // Custom model dropdown panel.
   "chatModelButton", "chatModelPanel", "chatModelSearch", "chatModelList",
   // Global cross-session queue pill.
@@ -2729,6 +2731,109 @@ function boot(options) {
     assert.equal(persisted.status, "failed", "orphan-L2b: failed status persisted");
     assert.equal(persisted.error, "ไม่พบงานนี้บนเซิร์ฟเวอร์ สามารถลองสร้างใหม่ได้",
       "orphan-L2b: failed error persisted");
+  }
+
+
+  // ================= User-adjustable inference steps (per preset) =================
+  // (a) preset with a steps setting (flux-kontext-nsfw, inferenceSteps default 20):
+  //     control visible + preset default selected; user picks 8 -> sent params.steps===8 (generate-edit)
+  {
+    const preset = {
+      id: "flux-kontext-nsfw", name: "Flux Kontext NSFW LoRA", category: "edit-images",
+      mediaType: "image", unsupported: false,
+      settings: [
+        { type: "image", label: "Input Image", displayed: true, modifiable: true, defaultValue: "" },
+        { type: "string", label: "Prompt", displayed: true, modifiable: true, defaultValue: "" },
+        { type: "number", label: "Inference Steps", displayed: true, modifiable: true, defaultValue: 20, settingName: "inferenceSteps" },
+      ],
+    };
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
+    await flush(10);
+    const picker = box.els.chatModelPicker;
+    picker.value = "flux-kontext-nsfw";
+    picker.listeners.change();
+    await flush(4);
+    const stepsEl = box.els.chatSteps;
+    assert.ok(stepsEl, "chatSteps control exists");
+    assert.equal(stepsEl.hidden, false, "steps control visible for preset with steps setting");
+    assert.equal(stepsEl.disabled, false, "steps control enabled");
+    assert.equal(String(stepsEl.value), "20", "control reset to preset default 20");
+    // options [6,8,10,12,16,20,25,30]; shipped in chat.html (VM element is empty)
+    const shippedHtml = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "chat.html"), "utf8");
+    const m = shippedHtml.match(/<select id="chatSteps"[\s\S]*?<\/select>/);
+    assert.ok(m, "chatSteps <select> shipped in chat.html");
+    for (const v of ["6", "8", "10", "12", "16", "20", "25", "30"]) {
+      assert.ok(m[0].includes(`value="${v}"`), `option ${v} present in shipped HTML`);
+    }
+    // set 8 + send
+    stepsEl.value = "8";
+    if (stepsEl.listeners && stepsEl.listeners.change) stepsEl.listeners.change();
+    attachImage(box);
+    await flush(4);
+    box.els.chatPrompt.value = "change gray t-shirt to a navy blue swimsuit";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(15);
+    const edit = box.calls.find((c) => c.url === "/api/generate-edit");
+    assert.ok(edit, "generate-edit sent");
+    const params = JSON.parse(edit.opts.body.get("params"));
+    assert.equal(params.steps, 8, "captured request params.steps===8");
+  }
+
+  // (b) preset WITHOUT a steps setting: control hidden/disabled; no steps key sent
+  {
+    const preset = {
+      id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images",
+      mediaType: "image", unsupported: false,
+      settings: [{ type: "string", label: "Prompt", displayed: true, modifiable: true, defaultValue: "" }],
+    };
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
+    await flush(10);
+    const picker = box.els.chatModelPicker;
+    picker.value = "krea2-turbo";
+    picker.listeners.change();
+    await flush(4);
+    const stepsEl = box.els.chatSteps;
+    assert.ok(stepsEl, "chatSteps control exists");
+    assert.equal(stepsEl.hidden, true, "steps control hidden for preset without steps");
+    assert.equal(stepsEl.disabled, true, "steps control disabled");
+    box.els.chatPrompt.value = "a cat";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(15);
+    const gen = box.calls.find((c) => c.url === "/api/generate-image");
+    assert.ok(gen, "generate-image sent");
+    const body = JSON.parse(gen.opts.body);
+    assert.ok(!Object.hasOwn(body, "steps"), `no steps key sent; got ${JSON.stringify(body)}`);
+    // edit-images check with another no-steps preset? generate-image branch covered; no-steps edit no key
+  }
+
+  // (c) model switch resets control to new preset's default
+  {
+    const stepsPreset = {
+      id: "flux-kontext-nsfw", name: "Flux Kontext NSFW LoRA", category: "edit-images",
+      mediaType: "image", unsupported: false,
+      settings: [{ type: "number", label: "Inference Steps", displayed: true, modifiable: true, defaultValue: 20, settingName: "inferenceSteps" }],
+    };
+    const otherStepsPreset = {
+      id: "qwen-image-21", name: "Qwen-Image-2.1", category: "create-images",
+      mediaType: "image", unsupported: false,
+      settings: [{ type: "number", label: "Inference Steps", displayed: false, modifiable: true, defaultValue: 4, settingName: "steps" }],
+    };
+    const noStepsPreset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false, settings: [] };
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [stepsPreset, otherStepsPreset, noStepsPreset] });
+    await flush(10);
+    const picker = box.els.chatModelPicker;
+    const stepsEl = box.els.chatSteps;
+    picker.value = "flux-kontext-nsfw"; picker.listeners.change(); await flush(4);
+    assert.equal(String(stepsEl.value), "20");
+    stepsEl.value = "8"; // user picks 8
+    picker.value = "qwen-image-21"; picker.listeners.change(); await flush(4);
+    assert.equal(String(stepsEl.value), "4", "model switch resets to new preset's default");
+    picker.value = "flux-kontext-nsfw"; picker.listeners.change(); await flush(4);
+    assert.equal(String(stepsEl.value), "20");
+    picker.value = "krea2-turbo"; picker.listeners.change(); await flush(4);
+    assert.equal(stepsEl.hidden, true, "hidden for no-steps preset");
+    picker.value = "flux-kontext-nsfw"; picker.listeners.change(); await flush(4);
+    assert.equal(String(stepsEl.value), "20", "reset when switching back");
   }
 
   console.log("figurine-chat-flow tests PASS");

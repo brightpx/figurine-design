@@ -79,10 +79,11 @@ assert.ok(js.includes("preventHorizontalScroll"),
 for (const id of [
   "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
   "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
-  "chatSettings", "chatSettingsToggle",
+  "chatSettings", "chatSettingsToggle", "chatSteps",
 ]) {
   assert.ok(html.includes(`id="${id}"`), `chat shell must expose #${id}`);
 }
+assert.ok(html.includes('id="chatSteps"'), "chat must expose the Steps control");
 assert.ok(/accept="image\/\*[^"]*"/.test(html), "attach must be images only");
 for (const px of [512, 768, 1024, 1536]) {
   assert.ok(html.includes(`<option value="${px}"`), `resolution ${px} must be pinned`);
