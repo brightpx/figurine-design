@@ -2339,6 +2339,83 @@ function boot(options) {
     assert.equal(box.sandbox.window.ChatUI.getPendingMask(), null, "pending mask cleared after send");
   }
 
+  // Fix 1: brush size = DISPLAY px; effective stroke width scales by canvas.width/rect.width at stroke time.
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: MASK_PRESETS });
+    await flush(10);
+    box.els.chatModelPicker.value = "lustify-sdxl-inpaint";
+    box.els.chatModelPicker.listeners.change();
+    attachImage(box);
+    await flush(4);
+    box.els.chatMaskPaint.listeners.click({ preventDefault() {} });
+    await flush(8);
+    const editor = findEditor(box);
+    const canvas = editor.querySelector(".chatMaskEditorCanvas");
+    const ctx = canvas._ctx;
+    const brush = editor.querySelector(".chatMaskBrush");
+    assert.equal(brush.min, "2", "brush min 2 display px");
+    assert.equal(brush.max, "80", "brush max 80 display px");
+    // canvas natural 100, CSS displayed 50 -> scale 2; slider 10 display px -> 20 natural px stroke
+    canvas._rect = { left: 0, top: 0, width: 50, height: 50 };
+    brush.value = "10";
+    brush.listeners.input();
+    const strokeBefore = ctx.calls.filter((c) => c.name === "stroke").length;
+    canvas.listeners.pointerdown({ clientX: 5, clientY: 5, pointerId: 3, preventDefault() {} });
+    canvas.listeners.pointermove({ clientX: 15, clientY: 15, pointerId: 3, preventDefault() {} });
+    canvas.listeners.pointerup({ clientX: 15, clientY: 15, pointerId: 3, preventDefault() {} });
+    const strokes = ctx.calls.filter((c) => c.name === "stroke");
+    assert.ok(strokes.length > strokeBefore, "stroke drawn");
+    assert.ok(strokes.some((c) => c.lineWidth === 20),
+      `stroke width = slider(10 display px) * canvas.width(100)/rect.width(50)=20, got ${strokes.map((s) => s.lineWidth).join(",")}`);
+    // rect scaling recomputed at stroke time: change rect -> different width
+    canvas._rect = { left: 0, top: 0, width: 100, height: 100 }; // scale 1
+    const before2 = ctx.calls.filter((c) => c.name === "stroke").length;
+    canvas.listeners.pointerdown({ clientX: 5, clientY: 5, pointerId: 4, preventDefault() {} });
+    canvas.listeners.pointermove({ clientX: 15, clientY: 15, pointerId: 4, preventDefault() {} });
+    canvas.listeners.pointerup({ clientX: 15, clientY: 15, pointerId: 4, preventDefault() {} });
+    const strokes2 = ctx.calls.filter((c) => c.name === "stroke").slice(before2);
+    assert.ok(strokes2.some((c) => c.lineWidth === 10),
+      `stroke width recomputed at stroke time (scale 1 -> 10), got ${strokes2.map((s) => s.lineWidth).join(",")}`);
+  }
+
+  // Fix 2: toBlob callback null (or throw) after a prior paint -> pending mask cleared + notice shown.
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: MASK_PRESETS });
+    await flush(10);
+    box.els.chatModelPicker.value = "lustify-sdxl-inpaint";
+    box.els.chatModelPicker.listeners.change();
+    attachImage(box);
+    await flush(4);
+    // 1) prior successful paint
+    box.els.chatMaskPaint.listeners.click({ preventDefault() {} });
+    await flush(8);
+    findEditor(box).querySelector(".chatMaskDone").listeners.click({ preventDefault() {} });
+    await flush(6);
+    assert.ok(box.sandbox.window.ChatUI.getPendingMask(), "prior successful paint set pending mask");
+    // 2) reopen, paint, stub toBlob->null, done
+    box.els.chatMaskPaint.listeners.click({ preventDefault() {} });
+    await flush(8);
+    const editor = findEditor(box);
+    const canvas = editor.querySelector(".chatMaskEditorCanvas");
+    canvas.listeners.pointerdown({ clientX: 5, clientY: 5, pointerId: 1, preventDefault() {} });
+    canvas.listeners.pointermove({ clientX: 25, clientY: 25, pointerId: 1, preventDefault() {} });
+    canvas.listeners.pointerup({ clientX: 25, clientY: 25, pointerId: 1, preventDefault() {} });
+    canvas.toBlob = (cb) => cb(null); // stub toBlob -> null
+    const noteEl = fakeEl("p");
+    box.sandbox.document.querySelector = (sel) => (sel === ".chatNote" ? noteEl : null);
+    editor.querySelector(".chatMaskDone").listeners.click({ preventDefault() {} });
+    await flush(6);
+    assert.equal(box.sandbox.window.ChatUI.getPendingMask(), null, "toBlob null clears any previous pending mask");
+    assert.equal(box.els.chatMaskIndicator.hidden, true, "มีมาสก์ indicator hidden");
+    assert.ok(String(noteEl.textContent || "").length > 0, "notice shown that mask creation failed");
+    // send proceeds on Part-1 safe default (no mask appended)
+    box.els.chatPrompt.value = "x";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(10);
+    const edit = box.calls.find((c) => c.url === "/api/generate-edit");
+    assert.ok(edit && !edit.opts.body.has("mask"), "no mask sent after toBlob null; Part-1 default");
+  }
+
   // Cancel discards without mask; nothing sent later.
   {
     const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: MASK_PRESETS });

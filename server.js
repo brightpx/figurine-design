@@ -576,8 +576,13 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
     catch { cleanup(staged); return res.status(500).json({ error: "cannot stage mask image" }); }
   } else if (hasMaskNode) {
     maskName = safeName("edit", "mask.png");
-    try { ensureBlackMask(sourcePath, path.join(inputDir, maskName)); }
-    catch { cleanup(staged); return res.status(500).json({ error: "cannot generate default mask" }); }
+    const maskPath = path.join(inputDir, maskName);
+    try { ensureBlackMask(sourcePath, maskPath); }
+    catch {
+      // best-effort remove any partially written generated mask (not in `staged`)
+      try { fs.rmSync(maskPath, { force: true }); } catch { /* ignore */ }
+      cleanup(staged); return res.status(500).json({ error: "cannot generate default mask" });
+    }
     // Safe chat default: only apply when the caller didn't already provide a
     // finite denoise (editParams already dropped non-finite + clamped 0.1-1).
     if (params.denoise === undefined || params.denoise === null || !Number.isFinite(Number(params.denoise))) {

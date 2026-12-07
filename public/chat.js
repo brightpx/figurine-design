@@ -1418,6 +1418,9 @@
   // Canvas internal resolution = image natural size; CSS size = displayed size;
   // pointer coordinates are scaled by canvas.width/rect.width (and height).
   let maskEditor = null;
+  // Decode-window race token: incremented on open + on close; a stale async
+  // open (closed/reopened while `await loadDrawableImage`) must not wire up.
+  let maskEditorGeneration = 0;
 
   function refreshMaskUI() {
     const btn = byId("chatMaskPaint");
@@ -1457,14 +1460,26 @@
     return maskEditor && maskEditor.mode === "erase" ? "#000000" : "#ffffff";
   }
 
-  function maskBrushSize() {
+  // Brush slider is in DISPLAY pixels; effective stroke width on the
+  // natural-resolution canvas = sliderValue × (canvas.width / rect.width),
+  // recomputed at stroke time (rect/layout may change). rect width scaling
+  // mirrors pointer-coordinate scaling.
+  function maskBrushDisplayPx() {
     const v = maskEditor ? Number(maskEditor.brush) : NaN;
     return Number.isFinite(v) && v > 0 ? v : 16;
   }
 
+  function maskBrushScale(canvas) {
+    if (!canvas) return 1;
+    const rect = typeof canvas.getBoundingClientRect === "function"
+      ? canvas.getBoundingClientRect() : null;
+    const rectWidth = rect && rect.width ? rect.width : (canvas.width || 1);
+    return (canvas.width || 1) / rectWidth;
+  }
+
   function applyMaskStrokeStyle(ctx) {
     ctx.strokeStyle = maskStrokeColor();
-    ctx.lineWidth = maskBrushSize();
+    ctx.lineWidth = maskBrushDisplayPx() * maskBrushScale(ctx.canvas || null);
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
   }
@@ -1526,6 +1541,7 @@
   }
 
   function closeMaskEditor() {
+    maskEditorGeneration++; // bump even when no active editor (decode-window safe)
     if (!maskEditor) return;
     const rootEl = maskEditor.root;
     if (rootEl && rootEl.parentElement && typeof rootEl.parentElement.removeChild === "function") {
@@ -1550,20 +1566,26 @@
     if (!maskEditor) return;
     const canvas = maskEditor.canvas;
     // toBlob feature-checked already; never crash if it still fails.
-    if (typeof canvas.toBlob !== "function") { closeMaskEditor(); return; }
+    if (typeof canvas.toBlob !== "function") { maskExportFailed(); closeMaskEditor(); return; }
     let called = false;
+    const succeed = (blob) => {
+      called = true;
+      if (blob) { pendingMask = blob; refreshMaskUI(); }
+      else maskExportFailed();
+      closeMaskEditor();
+    };
     try {
-      canvas.toBlob((blob) => {
-        called = true;
-        if (blob) {
-          pendingMask = blob;
-          refreshMaskUI();
-        }
-        closeMaskEditor();
-      }, "image/png");
+      canvas.toBlob(succeed, "image/png");
     } catch (_) {
-      if (!called) closeMaskEditor();
+      if (!called) { called = true; maskExportFailed(); closeMaskEditor(); }
     }
+  }
+
+  // toBlob returned null / threw / unavailable: clear any previous pending
+  // mask and notify; sending then proceeds on the server Part-1 safe default.
+  function maskExportFailed() {
+    clearPendingMask();
+    showNotice("สร้างมาสก์ไม่สำเร็จ ลองใหม่อีกครั้ง หรือส่งโดยไม่ใช้มาสก์");
   }
 
   async function loadDrawableImage(blob) {
@@ -1650,8 +1672,8 @@
     const brush = doc.createElement("input");
     brush.className = "chatMaskBrush";
     brush.type = "range";
-    brush.min = "1";
-    brush.max = "96";
+    brush.min = "2";    // display pixels
+    brush.max = "80";   // display pixels; scaled to canvas resolution per stroke
     brush.step = "1";
     brush.value = "16";
     brushWrap.appendChild(brushLabel);
@@ -1703,6 +1725,9 @@
     if (doc.body && typeof doc.body.appendChild === "function") doc.body.appendChild(rootEl);
 
     // load the attached image
+    // Generation token captured on open; if a close/reopen happens during the
+    // await, token changes -> bail out (no wiring/appending) for this stale open.
+    const gen = ++maskEditorGeneration;
     let drawable;
     try {
       drawable = await loadDrawableImage(file);
@@ -1714,6 +1739,15 @@
         try { rootEl.remove(); } catch (_e) { /* ignore */ }
       }
       showNotice("เปิดภาพเพื่อวาดมาสก์ไม่สำเร็จ");
+      return;
+    }
+
+    // Stale async open (closed/reopened during decode): clean up + bail.
+    if (gen !== maskEditorGeneration) {
+      try { drawable.close(); } catch (_) {}
+      if (rootEl.parentElement && typeof rootEl.parentElement.removeChild === "function") {
+        try { rootEl.parentElement.removeChild(rootEl); } catch (_e) { /* ignore */ }
+      } else if (typeof rootEl.remove === "function") { try { rootEl.remove(); } catch (_e) { /* ignore */ } }
       return;
     }
 
@@ -2127,7 +2161,9 @@
     recordRecentSelection(currentPickerId()); // before render so panel sees updated recents
     refreshModelStrength();
     // Changing model away from a mask preset clears any painted mask; it is
-    // simply not sent. (Mask is retained across switches back to a mask preset.)
+    // simply not sent. Clearing is irreversible — switching back to a mask
+    // preset does NOT restore it; retention holds only across mask→mask
+    // switches (a still-set pendingMask stays while the preset consumes a mask).
     if (pendingMask && !workflowConsumesMask(selectedPreset())) clearPendingMask();
     else refreshMaskUI();
   }

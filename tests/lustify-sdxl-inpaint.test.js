@@ -258,6 +258,26 @@ async function apiTest() {
     const rec1b = jobs.getJob((await r1b.json()).id);
     assert.equal(rec1b.params.denoise, 0.35, `caller denoise preserved, got ${rec1b.params.denoise}`);
 
+    // caller denoise 0 (finite): clampDenoise clamps to 0.1, NOT defaulted to 0.6
+    const f1c = new FormData();
+    f1c.append("presetId", PRESET_ID);
+    f1c.append("fullBody", new Blob([PNG], { type: "image/png" }), "src.png");
+    f1c.append("params", JSON.stringify({ prompt: "x", denoise: 0 }));
+    const r1c = await fetch(base + "/api/generate-edit", { method: "POST", body: f1c });
+    assert.equal(r1c.status, 202, `no-mask + denoise 0 ok, got ${r1c.status}`);
+    const rec1c = jobs.getJob((await r1c.json()).id);
+    assert.equal(rec1c.params.denoise, 0.1, `caller denoise 0 clamped to 0.1 (not 0.6), got ${rec1c.params.denoise}`);
+
+    // non-finite caller denoise: editParams drops it -> no-mask default 0.6 applies
+    const f1d = new FormData();
+    f1d.append("presetId", PRESET_ID);
+    f1d.append("fullBody", new Blob([PNG], { type: "image/png" }), "src.png");
+    f1d.append("params", JSON.stringify({ prompt: "x", denoise: "not-a-number" }));
+    const r1d = await fetch(base + "/api/generate-edit", { method: "POST", body: f1d });
+    assert.equal(r1d.status, 202, `no-mask + non-finite denoise ok, got ${r1d.status}`);
+    const rec1d = jobs.getJob((await r1d.json()).id);
+    assert.equal(rec1d.params.denoise, 0.6, `non-finite caller denoise dropped -> default 0.6, got ${rec1d.params.denoise}`);
+
     // WITH mask file: mask staged separately, not source; denoise NOT forced to 0.6
     const f2 = new FormData();
     f2.append("presetId", PRESET_ID);
