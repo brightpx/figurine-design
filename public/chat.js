@@ -154,7 +154,7 @@
     const target = (def != null && Number.isFinite(Number(def))) ? Number(def) : (Number(el.value) || STEPS_OPTIONS[0]);
     // ensure a matching <option> exists (options list covers the common set;
     // add a per-preset default not among them rather than silently dropping it)
-    const children = Array.isArray(el.children) ? el.children : [];
+    const children = el.children ? Array.from(el.children) : [];
     const hasOption = children.some((o) => String(o && o.value) === String(target));
     if (!hasOption && doc && typeof doc.createElement === "function") {
       const opt = doc.createElement("option");
