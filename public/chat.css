@@ -214,7 +214,7 @@ body {
 .chatModelButton[aria-expanded="true"]::after { transform: rotate(180deg); }
 .chatModelPanel {
   position: absolute; top: calc(100% + 6px); left: 0;
-  width: min(380px, calc(100vw - 16px)); max-height: 62vh; overflow-y: auto;
+  width: min(420px, calc(100vw - 16px)); max-height: 62vh; overflow-y: auto;
   -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   background: #fff; color: var(--ink);
   border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
@@ -236,7 +236,7 @@ body {
 }
 .chatModelSection[hidden] { display: none; }
 .chatModelItem {
-  display: flex; align-items: center; gap: 0.5rem;
+  display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
   width: 100%; min-height: 44px; padding: 0.5rem 0.55rem;
   border: 1px solid transparent; border-radius: 12px; background: transparent;
   color: var(--ink); font: inherit; text-align: left; cursor: pointer;
@@ -245,14 +245,23 @@ body {
 .chatModelItem[hidden] { display: none; }
 .chatModelItem:hover, .chatModelItem.isActive { background: rgba(10, 132, 255, 0.08); border-color: rgba(10, 132, 255, 0.18); }
 .chatModelItem.isSelected { font-weight: 700; }
-.chatModelCheck { flex: none; width: 1.1rem; text-align: center; color: var(--accent); font-weight: 700; }
-.chatModelName { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chatModelStrengthTag { flex: none; max-width: 45%; font-size: 0.68rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Line 1: check + full name (wraps, no truncation) + สมจริง tag at right end. */
+.chatModelCheck { order: 1; flex: none; width: 1.1rem; text-align: center; color: var(--accent); font-weight: 700; }
+.chatModelName {
+  order: 2; flex: 1; min-width: 0; font-size: 0.8125rem; font-weight: 600;
+  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+}
+/* Line 2: strength/description, ~11px muted, ellipsis-truncated one line. */
+.chatModelStrengthTag {
+  order: 4; flex-basis: 100%; min-width: 0; max-width: 100%; margin-top: 0.1rem;
+  font-size: 0.6875rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chatModelStrengthTag:empty { display: none; }
 .chatModelItem.isRealistic { background: rgba(34, 197, 94, 0.10); }
 .chatModelItem.isRealistic:hover, .chatModelItem.isRealistic.isActive { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.30); }
-.chatModelItem.isRealistic .chatModelStrengthTag { flex: 1 1 auto; min-width: 0; }
+.chatModelItem.isRealistic .chatModelStrengthTag { flex-basis: 100%; min-width: 0; }
 .chatModelRealTag {
-  flex: none; display: inline-flex; align-items: center; white-space: nowrap;
+  order: 3; margin-left: auto; flex: none; display: inline-flex; align-items: center; white-space: nowrap;
   padding: 0.12rem 0.5rem; border-radius: 999px;
   background: rgba(34, 197, 94, 0.18); color: #15803d;
   font-size: 0.68rem; font-weight: 700; line-height: 1.4;

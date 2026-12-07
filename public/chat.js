@@ -2158,7 +2158,7 @@
     let wrapRect = null;
     try { wrapRect = wrap.getBoundingClientRect(); } catch (_) { wrapRect = null; }
     if (!wrapRect || typeof wrapRect.left !== "number") return; // CSS fallback
-    const width = Math.min(380, Math.max(0, innerWidth - 16)); // panel width
+    const width = Math.min(420, Math.max(0, innerWidth - 16)); // panel width
     panel.style.width = width + "px";
     const wrapLeft = Number(wrapRect.left) || 0;
     // viewport-left clamped within [8, innerWidth - 8 - width]; convert back relative to wrap.

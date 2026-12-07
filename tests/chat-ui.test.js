@@ -239,14 +239,37 @@ assert.ok(/\.chatModelPanel\s*\{[^}]*position:\s*absolute/.test(css), ".chatMode
 assert.ok(/\.chatModelPanel\s*\{[^}]*top:\s*calc\(100%\s*\+\s*6px\)/.test(css),
   ".chatModelPanel must sit just below the trigger");
 assert.ok(/\.chatModelPanel\s*\{[^}]*left:\s*0/.test(css), ".chatModelPanel must align left");
-assert.ok(/\.chatModelPanel\s*\{[^}]*width:\s*min\(380px\s*,\s*calc\(100vw\s*-\s*16px\)\)/.test(css),
-  ".chatModelPanel CSS fallback width must be min(380px, calc(100vw - 16px))");
+assert.ok(/\.chatModelPanel\s*\{[^}]*width:\s*min\(420px\s*,\s*calc\(100vw\s*-\s*16px\)\)/.test(css),
+  ".chatModelPanel CSS fallback width must be min(420px, calc(100vw - 16px))");
 assert.ok(/\.chatModelPanel\s*\{[^}]*max-height:\s*62vh/.test(css), ".chatModelPanel max-height must be 62vh");
 assert.ok(/\.chatModelPanel\s*\{[^}]*overflow-y:\s*auto/.test(css), ".chatModelPanel must scroll");
 assert.ok(/\.chatModelPanel\s*\{[^}]*background:\s*#fff/.test(css), ".chatModelPanel must be white (light theme)");
 assert.ok(/\.chatModelPanel\s*\{[^}]*border-radius:\s*16px/.test(css), ".chatModelPanel radius must be 16px");
 assert.ok(/\.chatModelPanel\s*\{[^}]*z-index:\s*40/.test(css), ".chatModelPanel z-index must be 40");
 assert.ok(/\.chatModelPanel\[hidden\][^}]*display:\s*none/.test(css), "hidden panel must not render");
+// ---- Full model names + two-line items --------------------------------------
+{
+  const nameRule = (css.match(/\.chatModelName\s*\{[^}]*\}/) || [""])[0];
+  assert.ok(/white-space:\s*normal/.test(nameRule), ".chatModelName white-space normal (no nowrap)");
+  assert.ok(!/white-space:\s*nowrap/.test(nameRule), ".chatModelName must not force single line");
+  assert.ok(!/overflow:\s*hidden/.test(nameRule), ".chatModelName no hidden overflow truncation");
+  assert.ok(!/text-overflow:\s*ellipsis/.test(nameRule), ".chatModelName no ellipsis truncation");
+  assert.ok(/font-size:\s*0\.8125rem|font-size:\s*13px/.test(nameRule), ".chatModelName ~13px font-size");
+  assert.ok(/font-weight:\s*600/.test(nameRule), ".chatModelName semibold");
+  assert.ok(/\.chatModelItem[^}]*flex-wrap:\s*wrap/.test(css) || /\.chatModelItem\s*\{[^}]*flex-wrap:\s*wrap/.test(css),
+    ".chatModelItem flex-wrap wrap for two-line layout");
+  const strengthRule = (css.match(/\.chatModelStrengthTag\s*\{[^}]*\}/) || [""])[0];
+  assert.ok(/flex-basis:\s*100%/.test(strengthRule) || /flex:\s*1\s+1\s+100%/.test(strengthRule),
+    "strength on second line (flex-basis 100%)");
+  assert.ok(/font-size:\s*0\.6875rem|font-size:\s*11px/.test(strengthRule), "strength ~11px");
+  assert.ok(/color:\s*var\(--muted\)/.test(strengthRule), "strength muted");
+  assert.ok(/text-overflow:\s*ellipsis/.test(strengthRule), "strength truncated ellipsis one line");
+  assert.ok(/white-space:\s*nowrap/.test(strengthRule), "strength one line");
+  // positionModelPanel width cap + CSS cap raised to 420
+  assert.ok(/Math\.min\(420\s*,/.test(js), "positionModelPanel cap 420 (was 380)");
+  assert.ok(/Math\.min\(420\s*,\s*Math\.max\(0,\s*innerWidth\s*-\s*16\)\)/.test(js),
+    "positionModelPanel innerWidth-16 clamp + 420 cap");
+}
 assert.ok(/\.chatModelItem\s*\{/.test(css), ".chatModelItem must be styled");
 assert.ok(/\.chatModelItem[^}]*text-align:\s*left/.test(css), ".chatModelItem rows must be full-width left");
 assert.ok(/\.chatModelItem:hover/.test(css) && /\.chatModelItem\.isActive/.test(css),
