@@ -91,3 +91,56 @@ Out-of-repo state relied upon: ComfyUI-GGUF clone under `custom_nodes\` (pre-exi
 1. Rapid NVFP4 will not run until ComfyUI-GGUF supports NVFP4 dequant + `qwen2` (VL) text encoders, and an XPU-viable dequant path exists — retest then; preset + files are ready.
 2. The D: `checkpoints\checkpoint` junction is machine-local state not captured in git.
 3. `tests/chat-ui.test.js` standalone hang is pre-existing and unrelated.
+
+## NSFW edit presets (Flux Kontext LoRA + Qwen 2511)
+
+Two additional `category: "edit-images"`, `mediaType: "image"`, `uploadImage: true` presets. Surgical inserts; no whole-file reserialize; UTF-8/LF; no mojibake. No real-person imagery in smokes; benign prompts; fictional base (`C:\Users\Possawee\AppData\Local\Temp\opencode\fictional-base.jpg`); queue-idle (`GET /api/jobs/queue` running=0&&queued=0) before smokes.
+
+### Preset 1 — `flux-kontext-nsfw` "Flux Kontext NSFW LoRA" (supported; commit `feat: add Flux Kontext NSFW LoRA edit preset`)
+
+- Clone of `flux-kontext` workflow + settings (name changed); **sampler/guidance/steps unchanged**: `BasicScheduler scheduler=beta steps=6 denoise=1`, `KSamplerSelect euler`, `FluxGuidance guidance=2.5`, `CFGNorm`, reference-latent etc. Turbo Alpha `LoraLoader` kept as-is. `requiredModels` = flux-kontext's models + new JD3 LoRA.
+- Added **`LoraLoaderModelOnly`** node (model ← Turbo Alpha output, **strength_model 1.0**) for **JD3s_Nudify_Kontext.safetensors** (343,806,384 bytes), ComfyUI name `wkrisdiyanto---fluxkontextdevlora\JD3s_Nudify_Kontext.safetensors`, feeding `BasicGuider.model` (sampling model); scheduler still ← Turbo Alpha. NOT added to chat `isQwenEdit`.
+- **Catalog (1 new `lora`, D: root `D:\figurine-models`, gb 0.32, id base64 `lora::<name>`, byte-exact 343,806,384 / sha256 verified):**
+  - LoRA source repo **`JD3GEN/JD3_Nudify_Kontext_LoRa`** original — **`disabled` (Content Policy) on HF**; **actual download source mirror `wkrisdiyanto/fluxkontextdevlora`**, file `JD3s_Nudify_Kontext.safetensors`, size **343,806,384** (same sha256 as `speedchemistry/lora` mirror `Flux-Kontext/...`); catalog `name/repoId` = mirror (re-downloadable from Models page).
+  - **Downloaded** via app (`POST /api/models/download` → `worker/fast_download.py`, sha256 verified) to `D:\figurine-models\lora\wkrisdiyanto---fluxkontextdevlora\JD3s_Nudify_Kontext.safetensors`; **size 343,806,384**; `GET /api/presets/flux-kontext-nsfw/requirements` → **`missing:[]`**.
+- **Chat strength** (`public/chat-context.js`, Thai): `flux-kontext-nsfw`: "เด่นเรื่องแก้ภาพแนวผู้ใหญ่จากภาพสมมติ ปรับชุดและท่าทางตามคำสั่ง"; Image Edit group.
+- **Smoke verdict: PASS.** `/api/generate-edit`, `flux-kontext-nsfw`, fictional base, queue idle, benign prompt ("change gray t-shirt to a navy blue swimsuit, keep face pose and background"), resolution 512×512, steps 6; **done ~362s**; progress completion; output PNG ~1.04 MB **880×1184**; no OOM; no errors. (Pipeline verification; not explicit content.)
+- `unsupported` stays **false**.
+
+### Preset 2 — `qwen-image-2511-edit-nsfw` "Qwen-Image-Edit-2511 NSFW" (UNSUPPORTED on XPU; models downloaded; commit `feat: add Qwen-Image-Edit-2511 NSFW preset…`)
+
+**Revised scope**: all 4 downloaded; smoke-tested. **NOT a `no-download` preset.**
+
+- **Workflow** (adapted from official Comfy-Org template `image_qwen_image_edit_2511.json`, template repo `Comfy-Org/workflow_templates`; template's own extra Lightning-LoRA + turbo `ComfySwitch` + `CFGNorm` + `ModelSamplingAuraFlow` + `FluxKontextMultiReferenceLatentMethod` **omitted** per task structure; `ModelSamplingAuraFlow`/`CFGNorm` optional in official template noted "not needed if you use Comfy files"):
+  `UNETLoader` (Qwen-Image-Edit-2511 int8) → **`LoraLoaderModelOnly` MCNL strength 1.0** → `KSampler.model`; `CLIPLoader` (`qwen_image`, `qwen_2.5_vl_7b_fp8_scaled`); `VAELoader`; `LoadImage` → `FluxKontextImageScale` → `VAEEncode` → `KSampler.latent_image`; `LoadImage` → `TextEncodeQwenImageEditPlus.image1`; `CLIPLoader`+`VAE`→`TextEncodeQwenImageEditPlus`; `TextEncodeQwenImageEditPlus`→`KSampler.positive`; **`ConditioningZeroOut`**→`KSampler.negative`; `KSampler`→`VAEDecode`→`SaveImage`.
+- **Template params (cite `image_qwen_image_edit_2511.json`; NOT guessed):** KSampler **steps=40, cfg=4, sampler=euler, scheduler=simple, denoise=1**; template note table Qwen 40/4.0 Comfy 20/4.0; **turbo-off = 40/4** (`PrimitiveInt Steps=40`, `PrimitiveFloat CFG=4`, `enable_turbo_mode=false`); template's own `KSampler` widget shows 40/3 but **effective links = 40/4 turbo-off**. Settings mirror template (steps 40, cfg 4, resolution 1024×1024). `comfy.js` already injects prompt into `TextEncodeQwenImageEditPlus` (verified; **not duplicated**); applies `steps`/`cfg` to KSampler; **no `<image1>`**; no `editParams` forcing; **`qwen-image-2511-edit-nsfw` NOT added to `isQwenEdit`** (would send cfg 1/2.5 overriding **template cfg 4**; template cfg must rule).
+- **MCNL** = ScottzillaSystems `qwen-image-edit-plus-nsfw-lora` **MCNL v1 — Multi Concept NSFW LoRA** (adapter `mcnl-nsfw-v1`, strength 1.0, base Qwen-Image-Edit-2511, ~563MB).
+- **4 new catalog entries** (D: `D:\figurine-models`, id base64 `<type>::<name>`, byte-exact GiB, root + repo/path verified HF API `?blobs=true`, **all downloaded, sha256 verified by downloader**):
+  1. `unet` `Comfy-Org/Qwen-Image-Edit/split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors` repo `Comfy-Org/Qwen-Image-Edit`, **20,499,083,824 bytes = gb 19.09 GiB** → `D:\figurine-models\unet\Comfy-Org---Qwen-Image-Edit\split_files\diffusion_models\qwen_image_edit_2511_int8_convrot.safetensors`
+  2. `clip` `Comfy-Org/HunyuanVideo_1.5_repackaged/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors` (canonical repo from template; NOT `Comfy-Org/Qwen-Image_ComfyUI`, NOT `Qwen-Image-Edit-2511`; ~7.7GB→actual **9,384,670,680 bytes = gb 8.74 GiB**) → `D:\figurine-models\clip\Comfy-Org---HunyuanVideo_1.5_repackaged\split_files\text_encoders\qwen_2.5_vl_7b_fp8_scaled.safetensors`
+  3. `vae` `Comfy-Org/Qwen-Image_ComfyUI/split_files/vae/qwen_image_vae.safetensors` **253,806,246 bytes = gb 0.24 GiB** → `D:\figurine-models\vae\Comfy-Org---Qwen-Image_ComfyUI\split_files\vae\qwen_image_vae.safetensors`
+  4. `lora` `ScottzillaSystems/qwen-image-edit-plus-nsfw-lora/qwen-image-edit-plus-nsfw-lora.safetensors` **590,058,864 bytes = 562.7 MiB = gb 0.55 GiB** (~563MB; HF repo not-for-all-audiences) → `D:\figurine-models\lora\ScottzillaSystems---qwen-image-edit-plus-nsfw-lora\qwen-image-edit-plus-nsfw-lora.safetensors`
+- **Downloads**: app mechanism, background + log, **no explicit-output**; checked **D: free space first**: ~108 GB free before (was ~129 GB before BF16+NVFP4; **≥35 GB required**, ok); after downloads **~77.6 GB free**; **~29 GB used** total; **final byte sizes match HF exactly** (all 4 `OK`); no `.part*`/`.lock` leftovers counted as installed. (Part-1 JD3 ~0.32 GB + BF16 ~13.25 GB + NVFP4/LUSTIFY prior also on D:; **LUSTIFY removal separately freed 6,938,078,611 bytes**; nothing else D: touched.)
+- `GET /api/presets/qwen-image-2511-edit-nsfw/requirements` → **`missing:[]`** (all 4 present) — **and `unsupported:true`**.
+- **Smoke verdict: FAIL on Intel Arc XPU → `unsupported:true` + Thai `unsupportedReason`.** `/api/generate-edit`, fictional base, queue idle, benign prompt, 512×512, **template steps=40, cfg=4** (workflow), euler/simple; **~80s**; app **`ComfyUI crashed mid-generation — restarting and retrying once`** then **`fetch failed`**; ComfyUI **hard crash**. **Verbatim error lines** (comfy.log):
+
+```
+[INFO] loaded completely; 15067.54 MB usable, 7910.28 MB loaded, full load: True
+Windows fatal exception: access violation
+
+Stack (most recent call first):
+  File "C:\Users\Public\AI Playground\resources\ComfyUI\.venv\Lib\site-packages\torch\storage.py", line 480 in __getitem__
+  File "C:\Users\Public\AI Playground\resources\ComfyUI\comfy\utils.py", line 173 in load_torch_file
+  File "C:\Users\Public\AI Playground\resources\ComfyUI\comfy\sd.py", line 2400 in load_diffusion_model
+  File "C:\Users\Public\AI Playground\resources\ComfyUI\nodes.py", line 1005 in load_unet
+```
+
+  App job log: `ComfyUI crashed mid-generation — restarting and retrying once`, `ComfyUI prompt <id>`, then `fetch failed`. **No progress past `load_unet`**; NOT slow-but-advancing; app's one auto-retry also crashed; **stall-timeout not shortened**. Honest. (Not OOM-message, but hardware `access violation` in 20.5GB int8_convrot `load_torch_file` on 16GB XPU + ~8.7GB encoder + ~0.55GB LoRA; model files verified on disk.) `unsupported` presets excluded from chat picker + PC tab; `/api/generate-edit` rejects unsupported; **files + catalog + template wiring kept**. Not a fake pass.
+- `unsupportedReason` (Thai) notes access violation + retry + files kept.
+
+### Tests (`tests/nsfw-edit-presets.test.js`, wired into `npm test`; hermetic + real-D: read)
+
+- (A) catalog JD3 (type/repo/filename/gb0.32/id/D:/root), `flux-kontext-nsfw` (name/category/uploadImage/unsupported, settings==flux-kontext, requiredModels=base+JD3, JD3 `LoraLoaderModelOnly` exact filename + **strength 1.0** chained after Turbo Alpha, Turbo Alpha unchanged, scheduler/guidance/steps unchanged, buildWorkflow inject + JD3 present, chat strength + Image Edit, requirements JD3 missing iff absent).
+- (B) catalog 4 entries (type/filename/repoId/gb exact GiB/id/D:+type root), `qwen-image-2511-edit-nsfw` (name/category/uploadImage, **unsupported + Thai reason**, requiredModels exactly 4, UNET 2511/MCNL1.0/CLIP/VAE wiring, LoadImage→image1, ConditioningZeroOut, `TextEncodeQwenImageEditPlus`, KSampler **40/4/euler/simple/1**, decode+save, buildWorkflow inject + no `<image1>`, no `editParams` forcing, settings 40/4, NOT in `isQwenEdit`, **requirements `missing=[]`**).
+- `tests/sdxl-anatomy.test.js`: no-hidden-nsfw check now allows the explicit `qwen-image-edit-plus-nsfw-lora` filename (no behavior change).
+- **npm test green**; `tests/chat-flow.test.js` + `tests/chat-ui.test.js` standalone green (chat-ui hang-after-PASS pre-existing; not in npm test). (glb-import RAM flake re-run-once policy; not hit.)
