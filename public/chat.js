@@ -2449,6 +2449,44 @@
     form.append("fullBody", blob, filename || "chat-image.png");
   }
 
+  // The generation POST returned a jobId, but the user switched away from the
+  // origin session while it was in flight. Merge the jobId into the origin
+  // session's persisted bubble (GET -> patch the one assistant -> re-GET ->
+  // PUT messages only, no title) so the bubble can poll/complete on reopen
+  // instead of staying "running" with no jobId forever. Detached and silent:
+  // failures never throw into the now-active session's flow, and the
+  // restore-time orphan healing is the backstop if this repair loses a race.
+  async function repairOriginJobId(originSessionId, assistant, jobId, result) {
+    try {
+      if (!originSessionId || !jobId || !assistant) return;
+      const patchMessages = (list) => {
+        if (!Array.isArray(list)) return null;
+        let index = list.findIndex((m) => m && m.id === assistant.id);
+        if (index < 0 && assistant.sourceMessageId) {
+          index = list.findIndex((m) => m && m.sourceMessageId === assistant.sourceMessageId &&
+            String(m.role || "").toLowerCase() === "assistant");
+        }
+        if (index < 0) return null;
+        if (list[index].jobId) return null; // already linked to a job — skip
+        const changes = { jobId, status: (result && result.status) || "running" };
+        if (result && result.queue !== undefined) changes.queue = result.queue;
+        const next = list.slice();
+        next[index] = Object.assign({}, next[index], changes);
+        return next;
+      };
+      const first = await requestJson("/api/chats/" + encodeURIComponent(originSessionId));
+      if (!patchMessages(first && first.messages)) return;
+      // Re-GET immediately before the PUT to narrow races; if the fetched
+      // assistant already carries a jobId by now, patchMessages returns null
+      // and we skip the write entirely.
+      const again = await requestJson("/api/chats/" + encodeURIComponent(originSessionId));
+      const merged = patchMessages(again && again.messages);
+      if (!merged) return;
+      await requestJson("/api/chats/" + encodeURIComponent(originSessionId),
+        jsonOptions("PUT", { messages: merged }));
+    } catch (_) { /* best effort — silent */ }
+  }
+
   async function postGeneration(message, assistant, file, context, maskBlob) {
     // Capture the owning session; a switch mid-flight must discard this send.
     const sessionId = activeSessionId;
@@ -2488,6 +2526,7 @@
       form.append("params", JSON.stringify({
         prompt: context.prompt,
         resolution: context.resolution,
+        sessionId,
         ...(message.presetId === "qwen-image-21-edit" ? { vividness: vividnessValue() } : {}),
         ...(isQwenEdit(message.presetId) ? { cfg: cfgValue() } : {}),
       }));
@@ -2504,6 +2543,7 @@
           resolution: context.resolution,
           safetyCheck: 0,
           engine: "xpu",
+          sessionId,
           ...(message.presetId === "sdxl" ? { steps: 20 } : {}),
           ...(message.presetId === "qwen-image-21-edit" ? { vividness: vividnessValue() } : {}),
         }),
@@ -2514,9 +2554,15 @@
     if (activeSessionId !== sessionId) return;
     updateMessage(assistant.id, { status: "running", error: "" });
     const result = await requestJson(endpoint, options);
-    // Re-check after the await; a switch must not update/persist/schedule.
-    if (activeSessionId !== sessionId) return;
-    const jobId = String(result.id || result.jobId || "");
+    const jobId = String(result && (result.id || result.jobId) || "");
+    // Re-check after the await; a switch must not update/persist/schedule
+    // the now-active session. But the job WAS created server-side: never
+    // throw its jobId away. Repair the origin session's bubble in the
+    // background (detached, silent) so it does not stay "running" forever.
+    if (activeSessionId !== sessionId) {
+      if (jobId) void repairOriginJobId(sessionId, assistant, jobId, result);
+      return;
+    }
     if (!jobId) throw new Error("เซิร์ฟเวอร์ไม่ส่งรหัสงานกลับมา");
     updateMessage(assistant.id, { jobId, status: result.status || "running", queue: result.queue });
     if (activeSessionId !== sessionId) return;
@@ -2726,6 +2772,165 @@
     send(source, sourceFiles.get(source.id) || null, sessionId, maskBlobs.get(source.id) || null);
   }
 
+  // ---- Restore-time orphan healing ----------------------------------------
+  // An assistant bubble persisted as queued/running (or checking with no
+  // pending download) but with no jobId can never complete: restore() only
+  // polls messages WITH a jobId. This happens when a session switch lands
+  // while the generation POST is in flight. Heal by matching the orphan to
+  // an unreferenced server job (same preset, created within
+  // [assistant.createdAt - 2min, assistant.createdAt + 30min], closest wins,
+  // each job used once); when no job matches, fail the bubble honestly
+  // instead of leaving it running forever.
+  function parseMessageTime(value) {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "string" && value.trim()) {
+      const parsed = Date.parse(value);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }
+
+  function isOrphanAssistant(message) {
+    if (!message || typeof message !== "object") return false;
+    if (String(message.role || "").toLowerCase() !== "assistant") return false;
+    const linked = typeof message.jobId === "string" ? message.jobId.trim() : message.jobId;
+    if (linked) return false;
+    const status = String(message.status || "");
+    if (status === "queued" || status === "running") return true;
+    if (status === "checking") {
+      // "checking" with pending model downloads is the legitimate
+      // download-resume flow (handled separately in restore), not an orphan.
+      if (message.downloading) return false;
+      if (Array.isArray(message.modelRequirements) && message.modelRequirements.length) return false;
+      return true;
+    }
+    return false;
+  }
+
+  function orphanPresetId(message) {
+    if (message && typeof message.presetId === "string" && message.presetId.trim()) {
+      return message.presetId.trim();
+    }
+    // Assistant bubbles created by assistantFor() carry no presetId; the
+    // source user message does.
+    const source = message && message.sourceMessageId ? getMessage(message.sourceMessageId) : null;
+    return source && typeof source.presetId === "string" ? source.presetId.trim() : "";
+  }
+
+  function orphanCreatedAt(message) {
+    const own = parseMessageTime(message && message.createdAt);
+    if (own !== null) return own;
+    const source = message && message.sourceMessageId ? getMessage(message.sourceMessageId) : null;
+    return source ? parseMessageTime(source.createdAt) : null;
+  }
+
+  function normalizeJobList(data) {
+    if (Array.isArray(data)) return data;
+    if (data && Array.isArray(data.jobs)) return data.jobs;
+    return [];
+  }
+
+  function pickOrphanJob(pool, presetId, orphanTime, usedJobIds) {
+    if (!presetId) return null;
+    let best = null;
+    let bestDiff = null;
+    let bestTime = null;
+    for (const job of pool || []) {
+      if (!job || typeof job !== "object" || !job.id) continue;
+      if (usedJobIds.has(String(job.id))) continue;
+      if (String(job.preset || "") !== presetId) continue;
+      const jobTime = parseMessageTime(job.createdAt);
+      if (jobTime === null) continue;
+      let diff = 0;
+      if (orphanTime !== null) {
+        if (jobTime < orphanTime - 2 * 60 * 1000 || jobTime > orphanTime + 30 * 60 * 1000) continue;
+        diff = Math.abs(jobTime - orphanTime);
+      }
+      if (best === null || diff < bestDiff || (diff === bestDiff && jobTime < bestTime)) {
+        best = job;
+        bestDiff = diff;
+        bestTime = jobTime;
+      }
+    }
+    return best;
+  }
+
+  async function healOrphanAssistants(sessionId) {
+    const orphans = messages
+      .filter(isOrphanAssistant)
+      .slice()
+      .sort((a, b) => {
+        const ta = orphanCreatedAt(a);
+        const tb = orphanCreatedAt(b);
+        if (ta === null && tb === null) return 0;
+        if (ta === null) return 1;
+        if (tb === null) return -1;
+        return ta - tb;
+      });
+    if (!orphans.length) return;
+    // Jobs already referenced by any message in this session are never stolen,
+    // and each matched job is assigned to exactly one orphan.
+    const usedJobIds = new Set();
+    for (const message of messages) {
+      if (message && message.jobId) usedJobIds.add(String(message.jobId));
+    }
+    let scoped = [];
+    let scopedOk = false;
+    try {
+      scoped = normalizeJobList(await requestJson("/api/jobs?sessionId=" + encodeURIComponent(sessionId)));
+      scopedOk = true;
+    } catch (_) { scoped = []; }
+    if (activeSessionId !== sessionId) return;
+    const assignments = new Map();
+    const unmatched = [];
+    for (const orphan of orphans) {
+      const job = pickOrphanJob(scoped, orphanPresetId(orphan), orphanCreatedAt(orphan), usedJobIds);
+      if (job) {
+        assignments.set(orphan.id, job);
+        usedJobIds.add(String(job.id));
+      } else {
+        unmatched.push(orphan);
+      }
+    }
+    // Fallback: recent unfiltered jobs (latest ~50) — legacy orphans predate
+    // the sessionId job param, so the scoped query above cannot see their job.
+    const unmatchedIds = new Set(unmatched.map((orphan) => orphan.id));
+    let fallbackOk = false;
+    if (unmatched.length) {
+      let recent = [];
+      try {
+        recent = normalizeJobList(await requestJson("/api/jobs")).slice(-50);
+        fallbackOk = true;
+      } catch (_) { recent = []; }
+      if (activeSessionId !== sessionId) return;
+      for (const orphan of unmatched) {
+        const job = pickOrphanJob(recent, orphanPresetId(orphan), orphanCreatedAt(orphan), usedJobIds);
+        if (job) {
+          assignments.set(orphan.id, job);
+          usedJobIds.add(String(job.id));
+          unmatchedIds.delete(orphan.id);
+        }
+      }
+    }
+    if (!scopedOk && !fallbackOk) return; // nothing confirmed — retry next restore
+    for (const orphan of orphans) {
+      if (activeSessionId !== sessionId) return;
+      const current = getMessage(orphan.id);
+      if (!current || !isOrphanAssistant(current)) continue;
+      const job = assignments.get(orphan.id);
+      if (job) {
+        updateMessage(orphan.id, { jobId: String(job.id) });
+      } else if (fallbackOk && unmatchedIds.has(orphan.id)) {
+        // Both pools were consulted and nothing matched: fail honestly
+        // instead of leaving the bubble running forever.
+        updateMessage(orphan.id, {
+          status: "failed",
+          error: "ไม่พบงานนี้บนเซิร์ฟเวอร์ สามารถลองสร้างใหม่ได้",
+        });
+      }
+    }
+  }
+
   async function restore() {
     await presetsReady;
     const sessionId = activeSessionId;
@@ -2761,6 +2966,12 @@
         });
       }
     }
+    // Heal orphan assistants (running/queued/checking with no jobId) before
+    // polling: matched orphans gain a jobId and are picked up by withJobs
+    // below; unmatched ones are marked failed instead of stuck running.
+    if (activeSessionId !== sessionId) return [];
+    await healOrphanAssistants(sessionId);
+    if (activeSessionId !== sessionId) return [];
     const withJobs = messages.filter((message) => message && message.jobId &&
       message.status !== "done" && message.status !== "failed");
     const pendingDownloads = messages.filter((message) => message && message.downloading &&

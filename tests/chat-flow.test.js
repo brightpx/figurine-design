@@ -2524,5 +2524,212 @@ function boot(options) {
     assert.equal(box.sandbox.window.ChatUI.getPendingMask(), null, "removing attachment clears mask");
   }
 
+  // ================= Orphaned running bubble fix =================
+  // Layer 1: switching sessions while the generation POST is in flight must
+  // not lose the created jobId. The bubble in the ORIGIN session is repaired
+  // in the background (GET + merge + PUT, no title) while the now-active
+  // session's view/state stays untouched. Switching back then polls to done.
+  {
+    const presets = [{
+      id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images",
+      mediaType: "image", unsupported: false,
+    }];
+    let releaseGen = null;
+    let genBody = null;
+    const s2Original = [{ id: "s2m", role: "user", type: "text", text: "s2 only" }];
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "s1", title: "S1", messages: [] },
+        { id: "s2", title: "S2", messages: s2Original.map((m) => Object.assign({}, m)) },
+      ],
+      presets,
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-image") {
+          genBody = JSON.parse(fetchOptions.body);
+          return new Promise((resolve) => {
+            releaseGen = () => resolve(ok({
+              id: "job-switch", status: "queued",
+              queue: { position: 1, remaining: 0, queued: 1, running: 0 },
+            }));
+          });
+        }
+        if (url === "/api/jobs/job-switch") {
+          return ok({ id: "job-switch", status: "done", preset: "krea2-turbo" });
+        }
+        if (url.includes("/api/comfy/progress")) return ok({});
+        return ok({});
+      },
+    });
+    await flush(10);
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s1",
+      "orphan-L1: s1 must be the initially active session");
+    box.els.chatModelPicker.value = "krea2-turbo";
+    box.els.chatPrompt.value = "switch during post";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(8);
+    assert.ok(releaseGen, "orphan-L1: the generation POST must be in flight");
+    assert.equal(genBody && genBody.sessionId, "s1",
+      "orphan-L1: generate-image body must carry the owning sessionId");
+    const inflight = box.sandbox.window.ChatUI.getMessages()
+      .find((m) => m.role === "assistant");
+    assert.ok(inflight && !inflight.jobId,
+      "orphan-L1: the origin bubble starts running with no jobId");
+    // Switch away while the POST is still pending.
+    await box.sandbox.window.ChatUI.openSession("s2");
+    await flush(8);
+    assert.deepEqual(bubbleTexts(box.els.chatMessages), ["s2 only"],
+      "orphan-L1: after switching, s2 view must not show the old send");
+    // The job is created server-side only now.
+    releaseGen();
+    await flush(14);
+    const s1rec = box.chatApi.store.get("s1");
+    const repaired = s1rec.messages.find((m) => m.role === "assistant");
+    assert.ok(repaired, "orphan-L1: origin session must keep its assistant bubble");
+    assert.equal(repaired.jobId, "job-switch",
+      "orphan-L1: background repair must merge the jobId into the origin session");
+    assert.equal(repaired.status, "queued",
+      "orphan-L1: repair must carry the POST result status");
+    assert.deepEqual(repaired.queue, { position: 1, remaining: 0, queued: 1, running: 0 },
+      "orphan-L1: repair must carry the POST result queue");
+    assert.equal(s1rec.title, "S1", "orphan-L1: repair PUT must not clobber the title");
+    const repairPut = box.chatApi.calls.find((c) =>
+      c.method === "PUT" && c.url === "/api/chats/s1" &&
+      bodyOf(c.options).messages &&
+      bodyOf(c.options).messages.some((m) => m.role === "assistant" && m.jobId === "job-switch"));
+    assert.ok(repairPut, "orphan-L1: repair must PUT the merged messages to the origin session");
+    assert.ok(!("title" in bodyOf(repairPut.options)),
+      "orphan-L1: repair PUT must carry NO title field");
+    assert.deepEqual(box.chatApi.store.get("s2").messages, s2Original,
+      "orphan-L1: the now-active session record must stay untouched");
+    assert.deepEqual(bubbleTexts(box.els.chatMessages), ["s2 only"],
+      "orphan-L1: the now-active view must stay untouched");
+    assert.equal(box.sandbox.window.ChatUI.getActiveSessionId(), "s2");
+    // Switch back: the repaired bubble polls/applies to done.
+    await box.sandbox.window.ChatUI.openSession("s1");
+    await flush(12);
+    const back = box.sandbox.window.ChatUI.getMessages()
+      .find((m) => m.role === "assistant");
+    assert.ok(back && back.jobId === "job-switch", "orphan-L1: reopened bubble keeps the jobId");
+    assert.equal(back.status, "done", "orphan-L1: reopened bubble completes");
+    assert.ok(String(back.imageUrl || "").includes("job-switch"),
+      "orphan-L1: completed bubble carries the job image URL");
+    box.timers.run(400);
+    await flush(8);
+    const persisted = box.chatApi.store.get("s1").messages.find((m) => m.role === "assistant");
+    assert.equal(persisted.jobId, "job-switch", "orphan-L1: jobId persisted on reopen");
+    assert.equal(persisted.status, "done", "orphan-L1: done status persisted on reopen");
+  }
+
+  // Layer 2a: reload heals a legacy orphan (running, no jobId, job created
+  // before sessionId params existed) from the unfiltered jobs list. The
+  // assistant carries no presetId (live shape) — preset comes from its
+  // source user message. A closer same-preset job that is already
+  // referenced by another message must never be stolen.
+  {
+    const T0 = 1796616987000;
+    const takenJob = {
+      id: "job-taken", preset: "qwen-image-21-edit", status: "done",
+      createdAt: new Date(T0 + 10000).toISOString(),
+    };
+    const legacyJob = {
+      id: "job-legacy", preset: "qwen-image-21-edit", status: "done",
+      createdAt: new Date(T0 + 60000).toISOString(),
+    };
+    const seedMessages = [
+      { id: "u0", role: "user", type: "text", text: "first", presetId: "qwen-image-21-edit", resolution: 1024, createdAt: T0 - 60000 },
+      { id: "a0", role: "assistant", type: "image", status: "done", jobId: "job-taken", sourceMessageId: "u0", createdAt: T0 - 59000 },
+      { id: "u1", role: "user", type: "text", text: "christmas tree background", presetId: "qwen-image-21-edit", resolution: 1024, createdAt: T0 },
+      { id: "a-orphan", role: "assistant", type: "image", status: "running", sourceMessageId: "u1", createdAt: T0 + 2000 },
+    ];
+    const presets = [{
+      id: "qwen-image-21-edit", name: "Qwen Edit", category: "edit-images",
+      mediaType: "image", unsupported: false,
+    }];
+    const scopedCalls = [];
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: "Tree", messages: seedMessages.map((m) => Object.assign({}, m)) }],
+      presets,
+      fetchExtra: (url) => {
+        if (url === "/api/presets") return ok({ presets });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url.startsWith("/api/jobs?")) {
+          scopedCalls.push(url);
+          return ok([]); // legacy job has no sessionId param -> scoped miss
+        }
+        if (url === "/api/jobs") return ok([takenJob, legacyJob]);
+        if (url === "/api/jobs/job-legacy") return ok(Object.assign({}, legacyJob));
+        if (url === "/api/jobs/job-taken") return ok(Object.assign({}, takenJob));
+        if (url.includes("/api/comfy/progress")) return ok({});
+        return ok({});
+      },
+    });
+    await flush(14);
+    assert.ok(scopedCalls.some((u) => u.includes("sessionId=s1")),
+      "orphan-L2a: restore must first query jobs by sessionId");
+    assert.ok(box.calls.some((c) => c.url === "/api/jobs"),
+      "orphan-L2a: scoped miss must fall back to the unfiltered jobs list");
+    const healed = box.sandbox.window.ChatUI.getMessages()
+      .find((m) => m.id === "a-orphan");
+    assert.equal(healed.jobId, "job-legacy",
+      "orphan-L2a: legacy orphan must gain the matching completed job (not the referenced one)");
+    assert.equal(healed.status, "done", "orphan-L2a: healed bubble completes");
+    assert.ok(String(healed.imageUrl || "").includes("job-legacy"),
+      "orphan-L2a: healed bubble carries the job image URL");
+    box.timers.run(400);
+    await flush(8);
+    const persisted = box.chatApi.store.get("s1").messages.find((m) => m.id === "a-orphan");
+    assert.equal(persisted.jobId, "job-legacy", "orphan-L2a: healed jobId persisted");
+    assert.equal(persisted.status, "done", "orphan-L2a: healed done status persisted");
+  }
+
+  // Layer 2b: an orphan with NO matching job (wrong preset / outside the
+  // time window) is marked failed with the honest error, never stuck running.
+  {
+    const T0 = 1796616987000;
+    const seedMessages = [
+      { id: "u1", role: "user", type: "text", text: "lost job", presetId: "krea2-turbo", resolution: 1024, createdAt: T0 },
+      { id: "a-orphan", role: "assistant", type: "image", status: "running", sourceMessageId: "u1", createdAt: T0 + 2000 },
+    ];
+    const presets = [{
+      id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images",
+      mediaType: "image", unsupported: false,
+    }];
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: "Lost", messages: seedMessages.map((m) => Object.assign({}, m)) }],
+      presets,
+      fetchExtra: (url) => {
+        if (url === "/api/presets") return ok({ presets });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url.startsWith("/api/jobs?")) return ok([]);
+        if (url === "/api/jobs") {
+          return ok([
+            { id: "job-wrong-preset", preset: "other-preset", status: "done", createdAt: new Date(T0 + 60000).toISOString() },
+            { id: "job-too-late", preset: "krea2-turbo", status: "done", createdAt: new Date(T0 + 40 * 60000).toISOString() },
+          ]);
+        }
+        if (url.includes("/api/comfy/progress")) return ok({});
+        return ok({});
+      },
+    });
+    await flush(14);
+    const orphan = box.sandbox.window.ChatUI.getMessages().find((m) => m.id === "a-orphan");
+    assert.equal(orphan.status, "failed",
+      "orphan-L2b: unmatched orphan must be marked failed, not stuck running");
+    assert.equal(orphan.error, "ไม่พบงานนี้บนเซิร์ฟเวอร์ สามารถลองสร้างใหม่ได้",
+      "orphan-L2b: honest Thai error for the unmatched orphan");
+    assert.ok(!orphan.jobId, "orphan-L2b: no jobId may be invented");
+    box.timers.run(400);
+    await flush(8);
+    const persisted = box.chatApi.store.get("s1").messages.find((m) => m.id === "a-orphan");
+    assert.equal(persisted.status, "failed", "orphan-L2b: failed status persisted");
+    assert.equal(persisted.error, "ไม่พบงานนี้บนเซิร์ฟเวอร์ สามารถลองสร้างใหม่ได้",
+      "orphan-L2b: failed error persisted");
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -1067,6 +1067,27 @@ app.post("/api/comfy/stop", async (_req, res) => {
   }
 });
 
+// รายการงานทั้งหมด เรียงตาม createdAt เก่าสุดก่อน (รูปแบบเดียวกับ GET
+// /api/jobs/:id ต่อชิ้น: job object + queue hint จาก queueStats snapshot เดียว)
+// ?sessionId=<id> คืนเฉพาะงานที่ params.sessionId ตรง (chat แนบ sessionId
+// ไว้ใน params ตอนสร้างงาน) — ใช้ heal ฟองแชทที่ jobId หายตอนสลับห้อง
+// ต้องประกาศก่อน /api/jobs/:id ไม่งั้น "queue" จะถูกตีเป็น job id เช่นกัน
+app.get("/api/jobs", (req, res) => {
+  const stats = jobs.queueStats();
+  let list = jobs.listJobs();
+  if (req.query && Object.prototype.hasOwnProperty.call(req.query, "sessionId")) {
+    const sessionId = String(req.query.sessionId || "");
+    list = sessionId
+      ? list.filter((job) => job && job.params && String(job.params.sessionId || "") === sessionId)
+      : [];
+  }
+  return res.json(list.map((job) => {
+    const out = Object.assign({}, job, { queue: queueHintFor(job, stats) });
+    if (job.status === "queued") out.hint = QUEUED_HINT;
+    return out;
+  }));
+});
+
 // คิวปัจจุบัน: ids ของงาน queued เรียงตาม position (createdAt เก่าสุดก่อน)
 // ต้องประกาศก่อน /api/jobs/:id ไม่งั้น "queue" จะถูกตีเป็น job id
 app.get("/api/jobs/queue", (_req, res) => {
