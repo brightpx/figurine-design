@@ -86,6 +86,18 @@ const SUPPORTED = [
     ],
   },
   {
+    id: "qwen-image-21-edit-bf16",
+    modelClass: "Qwen-Image-2.1 BF16 base (no Lightning), 25 steps, official Comfy-Org template",
+    requiredNodes: ["UNETLoader", "CLIPLoader", "VAELoader",
+      "TextEncodeQwenImage21", "QwenImage21Cache", "KSampler", "VAEDecode", "LoadImage", "SaveImage"],
+    loaders: ["UNETLoader", "CLIPLoader", "VAELoader"],
+    checks: [
+      { name: "steps", setting: { name: "steps" }, node: "KSampler", field: "steps", value: 25 },
+      { name: "cfg", setting: { name: "cfg", value: "1" }, node: "KSampler", field: "cfg", value: 1 },
+      { name: "denoise", node: "KSampler", field: "denoise", value: 1, workflowOnly: true },
+    ],
+  },
+  {
     id: "krea2-noct-edit",
     modelClass: "Krea 2 Noct distilled img2img (traditional re-noising, no reference conditioning)",
     requiredNodes: ["UNETLoader", "CLIPLoader", "VAELoader", "KSampler", "VAEEncode", "VAEDecode",
@@ -158,11 +170,11 @@ function findSetting(preset, { name, label, value }) {
 }
 
 function main() {
-  // Scope sanity: exactly the 14 in-scope edit-images presets, nothing 3D.
+  // Scope sanity: every edit-images preset is covered, nothing 3D.
   assert.deepEqual([...EDIT_IDS].sort(), [
     "colorize", "copyface", "flux-kontext", "flux2-klein-4b-edit", "flux2-klein-edit",
     "inpaint", "krea2-noct-edit", "lustify-sdxl-inpaint", "outpaint", "qwen-image-21-edit",
-    "qwen-image-21-edit-25", "qwen-image-21-edit-rapid-nvfp4",
+    "qwen-image-21-edit-25", "qwen-image-21-edit-bf16", "qwen-image-21-edit-rapid-nvfp4",
     "sketchtophoto-hd", "upscale",
   ], "in-scope table must cover every edit-images preset in the task");
 

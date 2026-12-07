@@ -767,6 +767,11 @@ function clampDenoise(value) {
 // still send 20 steps / cfg 7, which builds an oversized graph and OOMs XPU.
 // Other presets keep their workflow steps/cfg: turbo models are designed for
 // few steps at cfg 1, and forcing 20 steps/cfg 7 makes them slow and mushy.
+// NOTE: only "qwen-image-21" is force-corrected. The BF16 preset
+// "qwen-image-21-bf16" is NOT added to the Lightning 4/1 case: it has no
+// Lightning LoRA and runs the official Comfy-Org template (25 steps / cfg 1 /
+// euler / simple); body steps/cfg pass through as a generic preset and the
+// workflow template defaults rule when absent.
 function imageParams(presetId, body = {}) {
   const prompt = String(body.prompt || "");
   if (presetId === "qwen-image-21") return { prompt, steps: 4, cfg: 1 };
@@ -794,6 +799,14 @@ function editParams(presetId, params = {}) {
   };
   if (presetId === "qwen-image-21-edit") return { ...params, prompt: withRef(params.prompt), steps: 4, cfg: pickCfg(1) };
   if (presetId === "qwen-image-21-edit-25") return { ...params, prompt: withRef(params.prompt), steps: 25, cfg: pickCfg(1) };
+  // Qwen-Image-2.1 BF16 edit (official Comfy-Org template
+  // image_qwen_image_2_1_image_edit.json): template cfg 1 / 25 steps / euler /
+  // simple. NO forcing (unlike edit-25 no pickCfg 1|2.5, no steps pin): body
+  // steps/cfg pass through; workflow template defaults rule when absent.
+  // Same TextEncodeQwenImage21 edit flow as edit-25, so mirror the withRef
+  // <image1> handling. Chat (public/chat.js isQwenEdit) deliberately does NOT
+  // include this id, so chat sends no cfg 1/2.5 override; template cfg 1 holds.
+  if (presetId === "qwen-image-21-edit-bf16") return { ...params, prompt: withRef(params.prompt) };
   // Qwen-Image-Edit-Rapid-AIO v23 NVFP4: author guidance CFG 1, 4-step Rapid;
   // cfg 1 or 2.5 selectable, default 1; EditPlus takes images as separate
   // inputs so NO <image1> prompt suffix is added. No vividness wiring.

@@ -730,6 +730,17 @@
     "gb": 6.76
   },
   {
+    "id": "dW5ldDo6Q29tZnktT3JnL1F3ZW4tSW1hZ2UtMi4xL2RpZmZ1c2lvbl9tb2RlbHMvcXdlbl9pbWFnZV8yLjFfYmYxNi5zYWZldGVuc29ycw==",
+    "name": "Comfy-Org/Qwen-Image-2.1/diffusion_models/qwen_image_2.1_bf16.safetensors",
+    "type": "unet",
+    "backend": "comfyui",
+    "repoId": "Comfy-Org/Qwen-Image-2.1",
+    "filename": "diffusion_models/qwen_image_2.1_bf16.safetensors",
+    "preset": "Qwen-Image-2.1 BF16",
+    "gb": 13.25,
+    "root": "D:\\figurine-models"
+  },
+  {
     "id": "Y2xpcDo6Q29tZnktT3JnL1F3ZW4tSW1hZ2UtMi4xL3RleHRfZW5jb2RlcnMvcXdlbjN2bF84Yl9pbnQ4X2NvbnZyb3Quc2FmZXRlbnNvcnM=",
     "name": "Comfy-Org/Qwen-Image-2.1/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
     "type": "clip",

@@ -87,6 +87,10 @@
     return Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : 1;
   }
 
+  // NOTE: "qwen-image-21-edit-bf16" is intentionally NOT in this list.
+  // isQwenEdit sends cfg 1/2.5 (cfgValue) which would override template cfg;
+  // the BF16 edit preset has no server cfg forcing, so it must receive NO cfg
+  // here and run the official template cfg 1. It also must not reset chatCfg.
   function isQwenEdit(presetId) {
     return presetId === "qwen-image-21-edit" || presetId === "qwen-image-21-edit-25" ||
       presetId === "qwen-image-21-edit-rapid-nvfp4";
