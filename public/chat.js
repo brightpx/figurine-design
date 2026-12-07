@@ -1166,6 +1166,24 @@
 
 
 
+  // A generating assistant bubble (queued/running with a server job) can be
+  // cancelled from the chat; settled bubbles never show the button.
+  function shouldShowCancelJob(msg) {
+    return !!msg && String(msg.role || "assistant").toLowerCase() === "assistant" &&
+      !!msg.jobId && (String(msg.status || "") === "queued" || String(msg.status || "") === "running");
+  }
+
+  function createCancelButton(messageId, jobId) {
+    const cancel = doc.createElement("button");
+    cancel.type = "button";
+    cancel.className = "chatCancelJob";
+    cancel.textContent = "ยกเลิก";
+    if (typeof cancel.addEventListener === "function") {
+      cancel.addEventListener("click", () => { void cancelJob(messageId, jobId); });
+    }
+    return cancel;
+  }
+
   function createBubble(msg) {
     const el = doc.createElement("div");
     const role = String(msg.role || "assistant").toLowerCase();
@@ -1260,6 +1278,9 @@
       status.textContent = (String(msg.status) === "queued" && ql) ? ql : base;
       el.appendChild(status);
     }
+    if (shouldShowCancelJob(msg)) {
+      el.appendChild(createCancelButton(msg.id, msg.jobId));
+    }
     if (msg.error) {
       const error = doc.createElement("span");
       error.className = "chatError";
@@ -1353,7 +1374,8 @@
     const bubble = Array.from(host.children).find((el) => el && typeof el.getAttribute === "function" &&
       el.getAttribute("data-message-id") === String(id));
     if (!bubble) return false;
-    if (Object.hasOwn(changes, "status") || Object.hasOwn(changes, "queue")) {
+    if (Object.hasOwn(changes, "status") || Object.hasOwn(changes, "queue") ||
+      Object.hasOwn(changes, "jobId")) {
       const status = Object.hasOwn(changes, "status")
         ? String(changes.status || "")
         : String(bubble.getAttribute("data-status") || "");
@@ -1366,6 +1388,17 @@
         const ql = root && root.ChatContext && typeof root.ChatContext.queueLabel === "function"
           ? root.ChatContext.queueLabel(merged) : "";
         label.textContent = (status === "queued" && ql) ? ql : base;
+      }
+      // Keep the cancel button in sync with queued/running + jobId: appears
+      // when the job id lands (checking -> queued/running), disappears on
+      // settle. Terminal transitions re-render structurally in updateMessage;
+      // this covers the in-place status/jobId patches.
+      const current = getMessage(id);
+      const existingCancel = bubble.querySelector(".chatCancelJob");
+      if (shouldShowCancelJob(current)) {
+        if (!existingCancel) bubble.appendChild(createCancelButton(id, current.jobId));
+      } else if (existingCancel && typeof bubble.removeChild === "function") {
+        bubble.removeChild(existingCancel);
       }
     }
     if (Object.hasOwn(changes, "progressText")) {
@@ -1391,8 +1424,12 @@
   function updateMessage(id, changes) {
     const index = messages.findIndex((message) => message && message.id === id);
     if (index < 0) return null;
+    // Terminal transitions are structural: a settled bubble must gain its
+    // error + retry affordance and lose the skeleton/progress/cancel button,
+    // none of which patchMessage can create in place.
     const structural = changes && (Object.hasOwn(changes, "imageUrl") ||
-      Object.hasOwn(changes, "modelRequirements") || Object.hasOwn(changes, "retry"));
+      Object.hasOwn(changes, "modelRequirements") || Object.hasOwn(changes, "retry") ||
+      (Object.hasOwn(changes, "status") && (changes.status === "done" || changes.status === "failed")));
     messages[index] = Object.assign({}, messages[index], changes || {});
     if (!batching && (structural || !patchMessage(id, changes || {}))) render(messages);
     persist(messages);
@@ -2842,6 +2879,47 @@
     // Pass the session captured at retry time; send re-verifies it is still
     // active and that the source message is still a member of it.
     send(source, sourceFiles.get(source.id) || null, sessionId, maskBlobs.get(source.id) || null);
+  }
+
+  async function cancelJob(messageId, jobId) {
+    // Capture the owning session; a switch mid-flight discards the response
+    // render-wise (same guard pattern as polling/retry).
+    const sessionId = activeSessionId;
+    const targetJobId = jobId ? String(jobId) : null;
+    const message = getMessage(messageId);
+    if (!message || !targetJobId || String(message.jobId || "") !== targetJobId) return;
+    let job;
+    try {
+      job = await requestJson("/api/jobs/" + encodeURIComponent(targetJobId) + "/cancel", { method: "POST" });
+    } catch (error) {
+      if (activeSessionId !== sessionId) return;
+      showNotice("ยกเลิกงานไม่สำเร็จ: " + errorText(error));
+      return;
+    }
+    if (activeSessionId !== sessionId) return;
+    const current = getMessage(messageId);
+    if (!current || String(current.jobId || "") !== targetJobId) return;
+    // Stop polling this job: clear the pending timer itself, not just the
+    // map entry (a live timer would otherwise fire one more GET).
+    const timer = activeJobs.get(targetJobId);
+    if (timer !== undefined) {
+      try { clearTimeout(timer); } catch (_) { /* best effort */ }
+      activeJobs.delete(targetJobId);
+    }
+    pollFailures.delete(targetJobId);
+    if (job && job.status) {
+      if (root && root.ChatContext && typeof root.ChatContext.reconcileJobs === "function") {
+        messages = root.ChatContext.reconcileJobs(messages, { [targetJobId]: job });
+        persist(messages);
+      }
+      applyJob(messageId, job);
+    }
+    // A still-running/queued response (interrupt in flight) settles failed
+    // server-side; keep polling until that terminal state lands. A settled
+    // response needs no further GETs at all.
+    if (job && (job.status === "running" || job.status === "queued")) {
+      if (activeSessionId === sessionId) scheduleJobPoll(messageId, targetJobId);
+    }
   }
 
   // ---- Restore-time orphan healing ----------------------------------------

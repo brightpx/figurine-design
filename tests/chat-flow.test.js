@@ -350,6 +350,21 @@ function bubbleTexts(host) {
   return out;
 }
 
+function findByClass(node, cls) {
+  let found = null;
+  (function walk(current) {
+    if (found || !current) return;
+    if (String(current.className || "").split(/\s+/).includes(cls)) { found = current; return; }
+    for (const child of current.children || []) walk(child);
+  })(node);
+  return found;
+}
+
+function bubbleById(host, id) {
+  return (host.children || []).find((el) =>
+    el && typeof el.getAttribute === "function" && el.getAttribute("data-message-id") === String(id)) || null;
+}
+
 function boot(options) {
   const opts = options || {};
   const els = makeEls();
@@ -2834,6 +2849,130 @@ function boot(options) {
     assert.equal(stepsEl.hidden, true, "hidden for no-steps preset");
     picker.value = "flux-kontext-nsfw"; picker.listeners.change(); await flush(4);
     assert.equal(String(stepsEl.value), "20", "reset when switching back");
+  }
+
+  // ================= Cancel generating bubble =================
+  // (a) running/queued bubbles with a jobId render .chatCancelJob; done/failed do not.
+  // (b) clicking cancel POSTs /api/jobs/<id>/cancel, settles failed with the
+  //     cancel text + retry affordance, and polling for that job stops.
+  // (c) a cancel response landing after a session switch is discarded.
+  {
+    const presets = [{
+      id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images",
+      mediaType: "image", unsupported: false,
+    }];
+    const seedMessages = [
+      { id: "cu1", role: "user", type: "text", text: "cancel prompt", presetId: "krea2-turbo" },
+      { id: "ca-run", role: "assistant", type: "image", status: "running", jobId: "job-run-1", sourceMessageId: "cu1" },
+      { id: "ca-queued", role: "assistant", type: "image", status: "queued", jobId: "job-q-1", sourceMessageId: "cu1" },
+      { id: "ca-done", role: "assistant", type: "image", status: "done", jobId: "job-d-1", sourceMessageId: "cu1", imageUrl: "/api/jobs/job-d-1/image" },
+      { id: "ca-failed", role: "assistant", type: "image", status: "failed", jobId: "job-f-1", sourceMessageId: "cu1", error: "boom" },
+    ];
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: "Cancel", messages: seedMessages.map((m) => Object.assign({}, m)) }],
+      presets,
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        const method = String((fetchOptions && fetchOptions.method) || "GET").toUpperCase();
+        if (method === "POST" && url === "/api/jobs/job-run-1/cancel") {
+          return ok({ id: "job-run-1", status: "failed", log: ["ยกเลิกงานโดยผู้ใช้"] });
+        }
+        if (url.startsWith("/api/jobs/")) {
+          const id = decodeURIComponent(url.slice("/api/jobs/".length));
+          return ok({ id, status: "running", startedAt: new Date(Date.now() - 5000).toISOString() });
+        }
+        if (url.includes("/api/comfy/progress")) return ok({});
+        return ok({});
+      },
+    });
+    await flush(12);
+    // (a) render matrix.
+    assert.ok(bubbleById(box.els.chatMessages, "ca-run"), "(a) running bubble renders");
+    assert.ok(findByClass(bubbleById(box.els.chatMessages, "ca-run"), "chatCancelJob"),
+      "(a) running bubble with jobId must render .chatCancelJob");
+    assert.ok(findByClass(bubbleById(box.els.chatMessages, "ca-queued"), "chatCancelJob"),
+      "(a) queued bubble with jobId must render .chatCancelJob");
+    assert.equal(findByClass(bubbleById(box.els.chatMessages, "ca-done"), "chatCancelJob"), null,
+      "(a) done bubble must not render .chatCancelJob");
+    assert.equal(findByClass(bubbleById(box.els.chatMessages, "ca-failed"), "chatCancelJob"), null,
+      "(a) failed bubble must not render .chatCancelJob");
+    // (b) click → POST, settle failed with cancel text + retry, poll stops.
+    const cancelBtn = findByClass(bubbleById(box.els.chatMessages, "ca-run"), "chatCancelJob");
+    cancelBtn.listeners.click({});
+    await flush(10);
+    assert.ok(box.calls.some((c) => c.method === "POST" && c.url === "/api/jobs/job-run-1/cancel"),
+      "(b) click must POST /api/jobs/<id>/cancel");
+    const settled = box.sandbox.window.ChatUI.getMessages().find((m) => m.id === "ca-run");
+    assert.equal(settled.status, "failed", "(b) cancelled bubble must settle failed");
+    assert.ok(String(settled.error || "").includes("ยกเลิกงานโดยผู้ใช้"),
+      "(b) cancelled bubble error must be the cancel text, got: " + String(settled.error || ""));
+    const settledBubble = bubbleById(box.els.chatMessages, "ca-run");
+    assert.ok(findByClass(settledBubble, "chatRetry"), "(b) settled bubble must offer retry");
+    assert.equal(findByClass(settledBubble, "chatCancelJob"), null,
+      "(b) settled bubble must drop the cancel button");
+    const errEl = findByClass(settledBubble, "chatError");
+    assert.ok(errEl && String(errEl.textContent || "").includes("ยกเลิกงานโดยผู้ใช้"),
+      "(b) bubble must show the cancel error text");
+    const getsAtSettle = box.calls.filter((c) => c.method === "GET" && c.url === "/api/jobs/job-run-1").length;
+    box.timers.run(60000);
+    await flush(10);
+    box.timers.run(60000);
+    await flush(10);
+    assert.equal(box.calls.filter((c) => c.method === "GET" && c.url === "/api/jobs/job-run-1").length,
+      getsAtSettle, "(b) polling must stop for the cancelled job");
+  }
+
+  // (c) cancel clicked, session switched before the response lands: the
+  // stale response must be discarded render-wise and never crash.
+  {
+    const presets = [{
+      id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images",
+      mediaType: "image", unsupported: false,
+    }];
+    let releaseCancel = null;
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "s1", title: "CancelSwitch", messages: [
+          { id: "su1", role: "user", type: "text", text: "switch prompt", presetId: "krea2-turbo" },
+          { id: "sa-run", role: "assistant", type: "image", status: "running", jobId: "job-c-1", sourceMessageId: "su1" },
+        ] },
+        { id: "s2", title: "Other", messages: [{ id: "s2m", role: "user", type: "text", text: "other only" }] },
+      ],
+      presets,
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        const method = String((fetchOptions && fetchOptions.method) || "GET").toUpperCase();
+        if (method === "POST" && url === "/api/jobs/job-c-1/cancel") {
+          return new Promise((resolve) => {
+            releaseCancel = () => resolve(ok({ id: "job-c-1", status: "failed", log: ["ยกเลิกงานโดยผู้ใช้"] }));
+          });
+        }
+        if (url.startsWith("/api/jobs/")) {
+          const id = decodeURIComponent(url.slice("/api/jobs/".length));
+          return ok({ id, status: "running", startedAt: new Date(Date.now() - 5000).toISOString() });
+        }
+        if (url.includes("/api/comfy/progress")) return ok({});
+        return ok({});
+      },
+    });
+    await flush(12);
+    const btn = findByClass(bubbleById(box.els.chatMessages, "sa-run"), "chatCancelJob");
+    assert.ok(btn, "(c) running bubble must render the cancel button");
+    btn.listeners.click({});
+    await flush(4);
+    assert.ok(releaseCancel, "(c) cancel POST must be in flight");
+    await box.sandbox.window.ChatUI.openSession("s2");
+    await flush(6);
+    releaseCancel();
+    await flush(12);
+    assert.deepEqual(bubbleTexts(box.els.chatMessages), ["other only"],
+      "(c) stale cancel response must not render into the new session");
+    assert.ok(!box.sandbox.window.ChatUI.getMessages().some((m) => m.id === "sa-run"),
+      "(c) new session messages must stay untouched by the stale cancel");
   }
 
   console.log("figurine-chat-flow tests PASS");
