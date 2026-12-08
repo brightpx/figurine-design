@@ -21,8 +21,14 @@ async function main() {
   const preset = presets.find((p) => (p.requiredModels || []).some((r) => r.type === "openvino-image") &&
     (p.requiredModels || []).some((r) => catalog.some((m) => m.filename && m.name === r.model && usedBy(m).length > 1)));
   assert.ok(preset, "fixture needs a preset with openvino-image and a shared model");
-  const sharedModel = catalog.find((m) => m.filename && usedBy(m).length > 1 &&
-    (preset.requiredModels || []).some((r) => r.model === m.name));
+  // Resolve required models exactly like the server (name+type, then name):
+  // the catalog can hold duplicate names under different types (e.g.
+  // "checkpoint" vs "checkpoints"), and only the resolved entry is deleted.
+  const sharedModel = (preset.requiredModels || [])
+    .filter((r) => r.type !== "openvino-image")
+    .map((r) => catalog.find((x) => x.name === r.model && x.type === r.type) ||
+      catalog.find((x) => x.name === r.model))
+    .find((m) => m && m.filename && usedBy(m).length > 1);
   const installed = modelCatalog.installedPath(sharedModel);
   fs.mkdirSync(path.dirname(installed), { recursive: true });
   fs.writeFileSync(installed, "x".repeat(2048));
