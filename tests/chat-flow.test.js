@@ -1800,6 +1800,174 @@ function boot(options) {
       "stored bubble records must not be rewritten (display-only resolution)");
   }
 
+  // Scenario FAV1: star toggle on dropdown items — storage per profile,
+  // Favorites section appears/disappears, and the star click neither
+  // selects the model nor closes the panel.
+  {
+    const favPresets = [
+      { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
+      { id: "krea2-noct", name: "Krea 2 Noct", category: "create-images", mediaType: "image", unsupported: false },
+      { id: "flux-kontext", name: "Edit By Prompt", category: "edit-images", mediaType: "image", unsupported: false },
+    ];
+    const box = boot({ profile: "alice", presets: favPresets });
+    await flush(10);
+    const findCls = (node, cls) => {
+      let hit = null;
+      (function walk(n) {
+        if (!n || hit) return;
+        if (String(n.className || "").split(/\s+/).includes(cls)) { hit = n; return; }
+        (n.children || []).forEach(walk);
+      })(node);
+      return hit;
+    };
+    const starOf = (id) => {
+      const item = collectModelItems(box.els.chatModelList)
+        .find((i) => i.getAttribute("data-preset-id") === id);
+      assert.ok(item, id + " item must render");
+      const star = findCls(item, "chatModelStar");
+      assert.ok(star, id + " item must render a .chatModelStar button");
+      return star;
+    };
+    const favSection = () => collectModelSections(box.els.chatModelList)
+      .map(sectionName).includes("★ รายการโปรด");
+    const clickStar = (id) => {
+      let stopped = false; let prevented = false;
+      starOf(id).listeners.click({
+        stopPropagation() { stopped = true; },
+        preventDefault() { prevented = true; },
+      });
+      return { stopped, prevented };
+    };
+    // Open the panel; star starts unfilled/unpressed.
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    assert.equal(box.els.chatModelPanel.hidden, false, "panel opens");
+    const pickerBefore = String(box.els.chatModelPicker.value || "");
+    const star0 = starOf("krea2-turbo");
+    assert.equal(star0.tagName, "BUTTON", "star is a real button");
+    assert.equal(star0.getAttribute("aria-pressed"), "false", "star starts unpressed");
+    assert.equal(star0.textContent, "☆", "star starts outline");
+    assert.equal(star0.getAttribute("aria-label"), "เพิ่มในรายการโปรด", "star aria-label");
+    assert.equal(favSection(), false, "no Favorites section when empty");
+    // Click star -> favorited, section appears first, panel stays open,
+    // picker selection unchanged.
+    const ev = clickStar("krea2-turbo");
+    assert.ok(ev.stopped, "star click must stopPropagation");
+    assert.ok(ev.prevented, "star click must preventDefault");
+    await flush(6);
+    let map = JSON.parse(box.store.get("figurineFavoriteModelsByProfile") || "{}");
+    assert.deepEqual(map.alice, ["krea2-turbo"], "favorite persisted for current profile");
+    const star1 = starOf("krea2-turbo");
+    assert.equal(star1.getAttribute("aria-pressed"), "true", "star becomes pressed");
+    assert.equal(star1.textContent, "★", "star becomes filled");
+    assert.equal(box.els.chatModelPanel.hidden, false, "panel stays open after star click");
+    assert.equal(String(box.els.chatModelPicker.value || ""), pickerBefore,
+      "star click must not change the picker selection");
+    const sections = collectModelSections(box.els.chatModelList);
+    assert.equal(sectionName(sections[0]), "★ รายการโปรด", "Favorites section is first (above Recent/groups)");
+    const favItems = collectModelItems(sections[0]);
+    assert.equal(favItems[0].getAttribute("data-preset-id"), "krea2-turbo", "favorites list the starred model first");
+    // Click again -> removed everywhere; section gone (it was the last).
+    clickStar("krea2-turbo");
+    await flush(6);
+    map = JSON.parse(box.store.get("figurineFavoriteModelsByProfile") || "{}");
+    assert.deepEqual(map.alice, [], "un-starring removes the favorite");
+    assert.equal(starOf("krea2-turbo").getAttribute("aria-pressed"), "false", "star unpressed after toggle off");
+    assert.equal(starOf("krea2-turbo").textContent, "☆", "star outline again");
+    assert.equal(favSection(), false, "Favorites section gone after last favorite removed");
+    assert.equal(box.els.chatModelPanel.hidden, false, "panel still open after second star click");
+  }
+
+  // Scenario FAV2: per-profile isolation — favorites belong to the current
+  // profile; switching away hides them, switching back restores them.
+  {
+    const favPresets = [
+      { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
+      { id: "krea2-noct", name: "Krea 2 Noct", category: "create-images", mediaType: "image", unsupported: false },
+    ];
+    const box = boot({ profile: "alice", presets: favPresets });
+    await flush(10);
+    const findCls = (node, cls) => {
+      let hit = null;
+      (function walk(n) {
+        if (!n || hit) return;
+        if (String(n.className || "").split(/\s+/).includes(cls)) { hit = n; return; }
+        (n.children || []).forEach(walk);
+      })(node);
+      return hit;
+    };
+    const starOf = (id) => findCls(
+      collectModelItems(box.els.chatModelList).find((i) => i.getAttribute("data-preset-id") === id),
+      "chatModelStar");
+    const hasFavSection = () => collectModelSections(box.els.chatModelList)
+      .map(sectionName).includes("★ รายการโปรด");
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    starOf("krea2-noct").listeners.click({ stopPropagation() {}, preventDefault() {} });
+    await flush(6);
+    assert.equal(hasFavSection(), true, "alice has a Favorites section after starring");
+    // Switch to bob: no favorites, star unfilled.
+    box.els.chatProfileName.value = "bob";
+    box.els.chatProfileName.listeners.change();
+    await flush(16);
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    await flush(4);
+    assert.equal(hasFavSection(), false, "bob sees no Favorites section");
+    assert.equal(starOf("krea2-noct").getAttribute("aria-pressed"), "false", "bob's star is unfilled");
+    let map = JSON.parse(box.store.get("figurineFavoriteModelsByProfile") || "{}");
+    assert.deepEqual(map.bob || [], [], "nothing stored for bob");
+    assert.deepEqual(map.alice, ["krea2-noct"], "alice's favorite kept in storage");
+    // Switch back to alice: favorite restored.
+    box.els.chatProfileName.value = "alice";
+    box.els.chatProfileName.listeners.change();
+    await flush(16);
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    await flush(4);
+    assert.equal(hasFavSection(), true, "alice's Favorites section restored after switching back");
+    assert.equal(starOf("krea2-noct").getAttribute("aria-pressed"), "true", "alice's star filled again");
+  }
+
+  // Scenario FAV3: search hides the Favorites section (consistent with Recent).
+  {
+    const favPresets = [
+      { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
+      { id: "krea2-noct", name: "Krea 2 Noct", category: "create-images", mediaType: "image", unsupported: false },
+    ];
+    const box = boot({ profile: "alice", presets: favPresets });
+    await flush(10);
+    const findCls = (node, cls) => {
+      let hit = null;
+      (function walk(n) {
+        if (!n || hit) return;
+        if (String(n.className || "").split(/\s+/).includes(cls)) { hit = n; return; }
+        (n.children || []).forEach(walk);
+      })(node);
+      return hit;
+    };
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    const turboItem = () => collectModelItems(box.els.chatModelList)
+      .filter((i) => i.getAttribute("data-preset-id") === "krea2-turbo")
+      .find((i) => !i.hidden) || collectModelItems(box.els.chatModelList)
+        .find((i) => i.getAttribute("data-preset-id") === "krea2-turbo");
+    findCls(turboItem(), "chatModelStar").listeners.click({ stopPropagation() {}, preventDefault() {} });
+    await flush(6);
+    const favHeader = () => {
+      const section = collectModelSections(box.els.chatModelList).find((s) => sectionName(s) === "★ รายการโปรด");
+      assert.ok(section, "Favorites section exists before search");
+      return (section.children || []).find((c) => String(c.className || "").split(/\s+/).includes("chatModelSection"));
+    };
+    assert.equal(favHeader().hidden, false, "Favorites header visible with empty query");
+    box.els.chatModelSearch.value = "krea";
+    box.els.chatModelSearch.listeners.input({});
+    await flush(4);
+    assert.equal(favHeader().hidden, true, "Favorites header hidden while searching");
+    assert.equal(findCls(collectModelSections(box.els.chatModelList).find((s) => sectionName(s) === "★ รายการโปรด"), "chatModelItem").hidden, true,
+      "Favorites items hidden while searching");
+    assert.equal(turboItem().hidden, false, "matching group item still visible while searching");
+    box.els.chatModelSearch.value = "";
+    box.els.chatModelSearch.listeners.input({});
+    await flush(4);
+    assert.equal(favHeader().hidden, false, "Favorites header back after clearing search");
+  }
+
   // Review fix (Important): pending edit + delete active + DELETE fails non-404
   // -> dirty restored + re-armed; hide-flush (or retry) PUTs edited messages.
   {

@@ -278,6 +278,18 @@ body {
   background: #e8eef7; color: #33516b;
   font-size: 0.68rem; font-weight: 700; line-height: 1.4;
 }
+/* Favorite star: name-line right end (order 3, after the tags); ~36px tap
+   target within the item row; filled amber star when favorited. */
+.chatModelStar {
+  order: 3; flex: none; margin-left: 0.15rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 36px; min-height: 36px; padding: 0;
+  border: 0; border-radius: 999px; background: transparent;
+  color: var(--muted); font: inherit; font-size: 1.05rem; line-height: 1; cursor: pointer;
+}
+.chatModelStar:hover { background: rgba(217, 119, 6, 0.12); }
+.chatModelStar[aria-pressed="true"], .chatModelStar.isFavorite { color: #d97706; }
+.chatModelFavoritesSection { color: #92600a; }
 .chatModelSelectHidden {
   position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;
   border: 0; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap;

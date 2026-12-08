@@ -56,8 +56,11 @@
   // Custom model dropdown panel state (native select remains the state holder).
   const RECENT_MODELS_KEY = "figurineRecentModels";
   const RECENT_MODELS_MAX = 5;
+  const FAVORITE_MODELS_KEY = "figurineFavoriteModelsByProfile";
   const DEFAULT_MODEL_LABEL = "เลือกโมเดล";
   const RECENT_SECTION_LABEL = "ล่าสุด";
+  const FAVORITES_SECTION_LABEL = "★ รายการโปรด";
+  let currentFavoriteIds = new Set();           // snapshot for the current panel render
   let modelPickerGroups = [];                 // [{name, presets:[...]}] selectable groups
   let selectablePresetById = new Map();       // id -> preset (only panel-selectable)
   let listedPresets = [];                     // chat-listed presets (duplicate display-name scope)
@@ -1186,6 +1189,9 @@
     }
     await loadSessions();
     if (myProfile !== profileSeq) return false;
+    // Favorites are per-profile: rebuild the panel so star states and the
+    // Favorites section reflect the new profile immediately.
+    syncModelPickerUI();
     // Keep localStorage, profileName and the input consistent.
     const latest = byId("chatProfileName");
     if (latest) latest.value = profileName;
@@ -2028,6 +2034,72 @@
     writeRecentModels(recents);
   }
 
+  // ---- Favorite models per profile -------------------------------------------
+  // localStorage["figurineFavoriteModelsByProfile"]: JSON object mapping
+  // normalized profile name -> preset ids (most-recently-favorited first,
+  // deduped). Mirrors the active-session map helpers: null-prototype map,
+  // corrupt/non-object JSON treated as {}, all access best-effort.
+  function readFavoriteModelsMap() {
+    const empty = () => Object.create(null);
+    try {
+      if (typeof localStorage === "undefined") return empty();
+      const raw = localStorage.getItem(FAVORITE_MODELS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return empty();
+      const map = empty();
+      for (const key of Object.keys(parsed)) {
+        const value = parsed[key];
+        if (!Array.isArray(value)) continue;
+        const seen = new Set();
+        const ids = [];
+        for (const item of value) {
+          const id = String(item || "");
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          ids.push(id);
+        }
+        map[key] = ids;
+      }
+      return map;
+    } catch (_) { return empty(); }
+  }
+
+  function readFavoriteModels(profile) {
+    const list = readFavoriteModelsMap()[normalizeProfile(profile)];
+    return Array.isArray(list) ? list.slice() : [];
+  }
+
+  function writeFavoriteModels(profile, list) {
+    try {
+      if (typeof localStorage === "undefined") return;
+      const map = readFavoriteModelsMap();
+      const seen = new Set();
+      const ids = [];
+      for (const item of list || []) {
+        const id = String(item || "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        ids.push(id);
+      }
+      map[normalizeProfile(profile)] = ids;
+      localStorage.setItem(FAVORITE_MODELS_KEY, JSON.stringify(map));
+    } catch (_) { /* storage disabled */ }
+  }
+
+  // Toggle one preset in the CURRENT profile's favorites, then rebuild the
+  // panel list (star states + Favorites section) without touching selection
+  // or panel open state.
+  function toggleFavoriteModel(presetId) {
+    const id = String(presetId || "");
+    if (!id) return;
+    const favorites = readFavoriteModels(profileName);
+    const at = favorites.indexOf(id);
+    if (at >= 0) favorites.splice(at, 1);
+    else favorites.unshift(id); // most-recently-favorited first
+    writeFavoriteModels(profileName, favorites);
+    renderModelList(currentPickerId());
+  }
+
   function nodeContains(rootNode, node) {
     if (!rootNode || !node) return false;
     if (typeof rootNode.contains === "function") {
@@ -2191,6 +2263,23 @@
       item.appendChild(realTag);
     }
 
+    // Favorite star (per-profile): toggles without selecting the model or
+    // closing the panel. Rendered on the name line at the right (CSS order
+    // 3, after the tags); filled star when favorited for the current profile.
+    const favorited = currentFavoriteIds.has(id);
+    const star = doc.createElement("button");
+    star.type = "button";
+    star.className = "chatModelStar" + (favorited ? " isFavorite" : "");
+    star.setAttribute("aria-pressed", favorited ? "true" : "false");
+    star.setAttribute("aria-label", "เพิ่มในรายการโปรด");
+    star.textContent = favorited ? "★" : "☆"; // Thai-safe: textContent
+    star.addEventListener("click", (event) => {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      toggleFavoriteModel(id);
+    });
+    item.appendChild(star);
+
     item.addEventListener("click", (event) => {
       if (event && typeof event.preventDefault === "function") event.preventDefault();
       selectModel(id);
@@ -2207,14 +2296,14 @@
     modelPickerItems.push(record);
   }
 
-  function appendModelSection(listEl, title, presets, selectedId, isRecent) {
+  function appendModelSection(listEl, title, presets, selectedId, isRecent, isFavorites) {
     if (!doc || !presets.length) return; // hide sections with no visible items
     const group = doc.createElement("div");
     group.className = "chatModelGroup";
     const header = doc.createElement("div");
-    header.className = "chatModelSection";
+    header.className = "chatModelSection" + (isFavorites ? " chatModelFavoritesSection" : "");
     header.textContent = title; // Thai-safe
-    const section = { header, group, items: [], isRecent: !!isRecent };
+    const section = { header, group, items: [], isRecent: !!isRecent, isFavorites: !!isFavorites };
     group.appendChild(header);
     listEl.appendChild(group);
     for (const preset of presets) appendModelItem(group, section, preset, selectedId);
@@ -2231,8 +2320,16 @@
     modelPickerItems = [];
 
     const query = modelSearchValue();
-    // Recent section first; only when recents exist; hidden entirely while searching.
+    // Favorites snapshot for this render (current profile, read at render
+    // time so profile switches are reflected on the next rebuild).
+    currentFavoriteIds = new Set(readFavoriteModels(profileName));
+    // Favorites section first (above Recent), then Recent; both only when
+    // they have items, and hidden entirely while searching.
     if (!query) {
+      const favorites = Array.from(currentFavoriteIds)
+        .map((id) => findSelectablePreset(id))
+        .filter(Boolean);
+      if (favorites.length) appendModelSection(list, FAVORITES_SECTION_LABEL, favorites, selectedId, false, true);
       const recents = readRecentModels()
         .map((id) => findSelectablePreset(id))
         .filter(Boolean);
@@ -2249,7 +2346,8 @@
     return search ? String(search.value || "").trim().toLowerCase() : "";
   }
 
-  // Filter items by lowercased name+strength; hide empty sections; hide Recent while searching.
+  // Filter items by lowercased name+strength; hide empty sections; hide the
+  // pinned Favorites/Recent sections while searching.
   function applyModelFilter(query) {
     const q = String(query || "").trim().toLowerCase();
     for (const item of modelPickerItems) {
@@ -2260,10 +2358,10 @@
     }
     for (const section of modelPickerSections) {
       const anyVisible = section.items.some((item) => !item.el.hidden);
-      const recentSuppressed = section.isRecent && !!q;
-      const visible = anyVisible && !recentSuppressed;
+      const pinnedSuppressed = (section.isRecent || section.isFavorites) && !!q;
+      const visible = anyVisible && !pinnedSuppressed;
       section.header.hidden = !visible;
-      if (recentSuppressed) for (const item of section.items) item.el.hidden = true;
+      if (pinnedSuppressed) for (const item of section.items) item.el.hidden = true;
     }
     clearActiveModelItem();
   }

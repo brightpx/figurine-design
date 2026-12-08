@@ -299,6 +299,11 @@ assert.ok(js.includes("chatModelDlTag") && js.includes("โหลดแล้ว
 assert.ok(js.includes("presetDisplayName") && js.includes("PRESET_DISPLAY_OVERRIDES") &&
   js.includes("FLUX.1 Kontext dev (Turbo LoRA)"),
   "chat.js must resolve real model display names for generic preset aliases");
+assert.ok(/\.chatModelStar\s*\{/.test(css), ".chatModelStar must be styled");
+assert.ok(/\.chatModelFavoritesSection\s*\{/.test(css), ".chatModelFavoritesSection must be styled");
+assert.ok(js.includes("figurineFavoriteModelsByProfile") && js.includes("chatModelStar") &&
+  js.includes("รายการโปรด") && js.includes("toggleFavoriteModel"),
+  "chat.js must implement per-profile favorite models with a star toggle");
 assert.ok(/\.chatModelSelectHidden\s*\{[^}]*opacity:\s*0/.test(css) &&
   /\.chatModelSelectHidden\s*\{[^}]*pointer-events:\s*none/.test(css),
   "native select must be visually hidden without display:none");
