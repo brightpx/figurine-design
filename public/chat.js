@@ -44,6 +44,8 @@
   // Invalidates stale session/profile completions (openSession, createSession, applyProfile).
   let openSeq = 0;
   let profileSeq = 0;
+  // Invalidates stale background title-heal loops (see healSessionTitles).
+  let titleHealSeq = 0;
   const activeJobs = new Map();
   const pollFailures = new Map();
   const activeDownloads = new Map();
@@ -301,6 +303,40 @@
     return title || DEFAULT_TITLE;
   }
 
+  // First assistant generation's model display info for a message list:
+  // base = assistant.modelName when present, else the preset name looked up
+  // by assistant.presetId in the loaded presets. presetId falls back to the
+  // source user message's presetId, then to a loaded preset whose name
+  // equals modelName (live assistants from assistantFor() carry modelName
+  // but no presetId). Returns null when no assistant has a model name yet.
+  function assistantModelInfo(list) {
+    const source = Array.isArray(list) ? list : [];
+    for (const message of source) {
+      if (!message || String(message.role || "").toLowerCase() !== "assistant") continue;
+      let presetId = typeof message.presetId === "string" && message.presetId.trim()
+        ? message.presetId.trim() : "";
+      if (!presetId && message.sourceMessageId) {
+        const origin = source.find((item) => item && item.id === message.sourceMessageId);
+        if (origin && typeof origin.presetId === "string" && origin.presetId.trim()) {
+          presetId = origin.presetId.trim();
+        }
+      }
+      const modelName = typeof message.modelName === "string" ? message.modelName.trim() : "";
+      if (!presetId && modelName) {
+        for (const preset of presetsById.values()) {
+          if (preset && String(preset.name || "").trim() === modelName) {
+            presetId = String(preset.id || "");
+            break;
+          }
+        }
+      }
+      const preset = presetId ? localPreset(presetId) : null;
+      const base = modelName || (preset ? String(preset.name || preset.id || "").trim() : "");
+      if (base) return { base, presetId };
+    }
+    return null;
+  }
+
   function currentTitle() {
     // Prefer the updated sessionList entry; fall back to activeTitle.
     const summary = findSummary(activeSessionId);
@@ -308,15 +344,23 @@
       ? summary.title
       : (activeTitle || "");
     if (stored && stored !== DEFAULT_TITLE) return stored;
-    // Derivation branch (stored title is default): derive from the first user
-    // text, then dedupe against OTHER sessions' titles in sessionList.
-    // Manual rename (renameSession) never dedupes — duplicates allowed there.
+    // Derivation branch (stored title is default): prefer the first
+    // assistant generation's model display name; fall back to the first
+    // user text only when no assistant/preset name exists yet. Both dedupe
+    // against OTHER sessions' titles in sessionList. Manual rename
+    // (renameSession) never dedupes — duplicates allowed there.
+    const info = assistantModelInfo(messages);
+    if (info) return uniquifyDerivedTitle(info.base, activeSessionId, info.presetId);
     return uniquifyDerivedTitle(titleFromMessages(messages), activeSessionId);
   }
 
-  // If `base` equals another session's title (different id), append " (2)",
-  // " (3)", ... until unique. Only called for the derived-title branch.
-  function uniquifyDerivedTitle(base, selfId) {
+  // Dedupe a derived title against OTHER sessions' current titles. On
+  // collision with a model-name base, append " (<presetId>)"; if that still
+  // collides, append a counter: " (<presetId>) (2)", " (3)", ... Prompt-
+  // derived bases (no presetId) keep the plain counter: " (2)", " (3)", ...
+  // Only called for derived-title branches (currentTitle / migrateLegacy /
+  // healSessionTitles).
+  function uniquifyDerivedTitle(base, selfId, presetId) {
     const title = String(base || "").trim() || DEFAULT_TITLE;
     const taken = new Set();
     for (const session of sessionList) {
@@ -324,9 +368,23 @@
       taken.add(String(session.title || DEFAULT_TITLE));
     }
     if (!taken.has(title)) return title;
+    const pid = presetId ? String(presetId).trim() : "";
+    if (pid) {
+      const withPreset = title + " (" + pid + ")";
+      if (!taken.has(withPreset)) return withPreset;
+      let n = 2;
+      while (taken.has(withPreset + " (" + n + ")")) n++;
+      return withPreset + " (" + n + ")";
+    }
     let n = 2;
     while (taken.has(title + " (" + n + ")")) n++;
     return title + " (" + n + ")";
+  }
+
+  // Strip ONE trailing dedupe suffix our old/new derivation appends —
+  // " (2)" (digits) or " (<preset-id>)" — for heal title comparison.
+  function stripDerivedTitleSuffix(title) {
+    return String(title || "").trim().replace(/\s+\((?:\d+|[^\s()]+)\)$/, "").trim();
   }
 
   function findSummary(id) {
@@ -869,6 +927,9 @@
     // session (stored last-active still takes precedence above it).
     sortSessions();
     renderSessionList();
+    // Background: retroactively heal prompt-derived titles to model-name
+    // titles (see healSessionTitles). Never blocks the first render/open.
+    void healSessionTitles(requestedProfile);
     if (!sessionList.length) {
       const legacy = readLegacyHistory();
       if (legacy.length) {
@@ -905,7 +966,12 @@
   async function migrateLegacy(legacy, profile) {
     const created = await requestJson("/api/chats", jsonOptions("POST", { owner: profile }));
     if (!created || !created.id) throw new Error("เซิร์ฟเวอร์ไม่ส่งรหัสแชทกลับมา");
-    const title = titleFromMessages(legacy);
+    // Same model-based derivation as currentTitle (legacy assistants may
+    // carry presetId/modelName); prompt-derived only as fallback.
+    const legacyInfo = assistantModelInfo(legacy);
+    const title = legacyInfo
+      ? uniquifyDerivedTitle(legacyInfo.base, created.id, legacyInfo.presetId)
+      : titleFromMessages(legacy);
     let saved;
     try {
       saved = await requestJson("/api/chats/" + encodeURIComponent(created.id),
@@ -923,6 +989,83 @@
     upsertSummary(saved, legacy);
     renderSessionList();
   }
+
+  // Retroactive heal: existing sessions keep prompt-derived titles; rename
+  // those (and only those) to the first assistant's model display name.
+  // Runs in the background after loadSessions' first render, sequentially
+  // per listed session. A session heals only when its stored title,
+  // stripped of ONE trailing dedupe suffix, exactly equals the former
+  // prompt-derived title computed from its messages — a manually renamed
+  // title does not match and is left untouched (edge: a manual rename that
+  // coincidentally equals the prompt-derived text would be healed).
+  // Default/empty sessions are untouched. Per-session failures are silent.
+  // The loop aborts when the profile changes mid-loop (token + profile
+  // guards) and skips sessions while a rename input is open.
+  async function healSessionTitles(requestedProfile) {
+    const token = ++titleHealSeq;
+    const current = () => token === titleHealSeq && requestedProfile === profileName;
+    try { await presetsReady; } catch (_) { /* preset lookup is best effort */ }
+    if (!current()) return;
+    const ids = sessionList.map((session) => session && session.id).filter(Boolean);
+    for (const id of ids) {
+      if (!current()) return;
+      if (renameInputOpen()) continue;
+      let record;
+      try {
+        record = await requestJson("/api/chats/" + encodeURIComponent(id));
+      } catch (_) {
+        continue; // silent per-session failure
+      }
+      if (!current()) return;
+      if (!record || record.id !== id) continue;
+      if ((record.owner || "") !== profileName) continue;
+      const storedTitle = typeof record.title === "string" ? record.title.trim() : "";
+      if (!storedTitle || storedTitle === DEFAULT_TITLE) continue;
+      const recordMessages = Array.isArray(record.messages) ? record.messages : [];
+      if (!recordMessages.length) continue;
+      const oldDerived = titleFromMessages(recordMessages);
+      if (!oldDerived || oldDerived === DEFAULT_TITLE) continue;
+      if (stripDerivedTitleSuffix(storedTitle) !== oldDerived) continue; // manual rename
+      const info = assistantModelInfo(recordMessages);
+      if (!info) continue;
+      const entry = findSummary(id);
+      if (!entry) continue; // deleted while healing
+      if (renameInputOpen()) continue;
+      // Local summary must still carry the fetched title (a rename that
+      // landed after the GET must not be overwritten by this stale heal).
+      if (String(entry.title || "").trim() !== storedTitle) continue;
+      const newTitle = uniquifyDerivedTitle(info.base, id, info.presetId);
+      if (newTitle === storedTitle) continue;
+      try {
+        // Active session: flush any pending message save first so the
+        // title-only PUT below is ordered last (same rule as renameSession).
+        if (activeSessionId === id) await flushSave();
+        if (!current()) return;
+        if (renameInputOpen()) continue;
+        const latest = findSummary(id);
+        if (!latest) continue;
+        if (String(latest.title || "").trim() !== storedTitle) continue;
+        const saved = await requestJson("/api/chats/" + encodeURIComponent(id),
+          jsonOptions("PUT", { title: newTitle }));
+        if (!current()) return;
+        if (!saved || !saved.id) continue;
+        const healed = findSummary(id);
+        if (healed) {
+          healed.title = saved.title || newTitle;
+          if (saved.updatedAt) healed.updatedAt = saved.updatedAt;
+          sortSessions();
+          if (activeSessionId === id) activeTitle = healed.title;
+        } else {
+          upsertSummary(saved, recordMessages);
+          if (activeSessionId === id) activeTitle = saved.title || newTitle;
+        }
+        renderSessionList();
+      } catch (_) {
+        continue; // silent per-session failure; next session still heals
+      }
+    }
+  }
+
   async function openSession(id) {
     if (!id) return false;
     const requestedId = id;

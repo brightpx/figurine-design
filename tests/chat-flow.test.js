@@ -3009,5 +3009,121 @@ function boot(options) {
       "switching away and back must not reorder the sidebar: " + orderOf().join(","));
   }
 
+  // Model-name session titles: first generation in a fresh session saves
+  // title == assistant's model display name; a second session with the same
+  // model gets " (<presetId>)" suffix; a third gets suffix + counter.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+      presets: [{ id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false }],
+    });
+    await flush(10);
+    async function sendOne(text) {
+      box.els.chatModelPicker.value = "krea2-turbo";
+      box.els.chatPrompt.value = text;
+      box.els.chatComposer.listeners.submit({ preventDefault() {} });
+      await flush(10);
+      box.timers.run(400);
+      await flush(10);
+    }
+    await sendOne("draw a cat");
+    assert.equal(box.chatApi.store.get("s1").title, "Krea 2 Turbo",
+      "first generation title must be the model display name, not the prompt: " + box.chatApi.store.get("s1").title);
+    await box.sandbox.window.ChatUI.createSession();
+    await flush(8);
+    const sid2 = box.sandbox.window.ChatUI.getActiveSessionId();
+    assert.ok(sid2 && sid2 !== "s1", "second fresh session created");
+    await sendOne("draw a dog");
+    assert.equal(box.chatApi.store.get(sid2).title, "Krea 2 Turbo (krea2-turbo)",
+      "second session with same model title must carry preset suffix: " + box.chatApi.store.get(sid2).title);
+    await box.sandbox.window.ChatUI.createSession();
+    await flush(8);
+    const sid3 = box.sandbox.window.ChatUI.getActiveSessionId();
+    assert.ok(sid3 && sid3 !== sid2 && sid3 !== "s1", "third fresh session created");
+    await sendOne("draw a bird");
+    assert.equal(box.chatApi.store.get(sid3).title, "Krea 2 Turbo (krea2-turbo) (2)",
+      "third session with same model title must carry preset suffix + counter: " + box.chatApi.store.get(sid3).title);
+  }
+
+  // Model-name derivation via presetId only: assistant without modelName but
+  // with presetId resolves the display name from the loaded presets.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+      presets: [{ id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false }],
+    });
+    await flush(10);
+    box.sandbox.window.ChatUI.append({ id: "u-p1", role: "user", type: "text", text: "prompt without model name" });
+    box.sandbox.window.ChatUI.append({ id: "a-p1", role: "assistant", type: "image", status: "done", presetId: "krea2-turbo" });
+    box.timers.run(400);
+    await flush(10);
+    assert.equal(box.chatApi.store.get("s1").title, "Krea 2 Turbo",
+      "presetId-only assistant must title the session with the preset display name: " + box.chatApi.store.get("s1").title);
+  }
+
+  // Retroactive heal on load: prompt-derived titles (incl. a "(2)"-suffixed
+  // variant) are renamed to the model name via title-only PUT; manually
+  // renamed and default/empty sessions are untouched.
+  {
+    const healMsgs = () => ([
+      { id: "hu", role: "user", type: "text", text: "วาดแมว" },
+      { id: "ha", role: "assistant", type: "image", status: "done", imageUrl: "/api/jobs/heal/image", modelName: "Krea 2 Turbo", presetId: "krea2-turbo" },
+    ]);
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "h1", title: "วาดแมว", createdAt: "2026-12-06T04:00:00.000Z", updatedAt: "2026-12-06T04:00:00.000Z", messages: healMsgs() },
+        { id: "h2", title: "วาดแมว (2)", createdAt: "2026-12-06T03:00:00.000Z", updatedAt: "2026-12-06T03:00:00.000Z", messages: healMsgs() },
+        { id: "h3", title: "ชื่อของฉันเอง", createdAt: "2026-12-06T02:00:00.000Z", updatedAt: "2026-12-06T02:00:00.000Z", messages: healMsgs() },
+        { id: "h4", title: DEFAULT_TITLE, createdAt: "2026-12-06T01:00:00.000Z", updatedAt: "2026-12-06T01:00:00.000Z", messages: [] },
+      ],
+      presets: [{ id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false }],
+    });
+    await flush(30);
+    const titlePutsFor = (id) => box.chatApi.calls.filter((c) =>
+      c.method === "PUT" && c.url === "/api/chats/" + id && !("messages" in bodyOf(c.options)));
+    assert.equal(box.chatApi.store.get("h1").title, "Krea 2 Turbo",
+      "heal must rename prompt-derived title to model name: " + box.chatApi.store.get("h1").title);
+    assert.ok(titlePutsFor("h1").some((c) => bodyOf(c.options).title === "Krea 2 Turbo"),
+      "heal must PUT title-only rename for h1");
+    assert.equal(box.chatApi.store.get("h2").title, "Krea 2 Turbo (krea2-turbo)",
+      "heal of the (2)-suffixed variant must dedupe with preset suffix: " + box.chatApi.store.get("h2").title);
+    assert.ok(titlePutsFor("h2").some((c) => bodyOf(c.options).title === "Krea 2 Turbo (krea2-turbo)"),
+      "heal must PUT title-only rename for h2");
+    assert.equal(box.chatApi.store.get("h3").title, "ชื่อของฉันเอง",
+      "manually renamed session must be left untouched");
+    assert.equal(titlePutsFor("h3").length, 0, "no title PUT for manually renamed session");
+    assert.equal(box.chatApi.store.get("h4").title, DEFAULT_TITLE, "default/empty session untouched");
+    assert.equal(titlePutsFor("h4").length, 0, "no title PUT for default/empty session");
+    const listed = box.sandbox.window.ChatUI.getSessionList();
+    assert.equal(listed.find((s) => s.id === "h1").title, "Krea 2 Turbo",
+      "session list shows the healed title");
+  }
+
+  // migrateLegacy model-name derivation: legacy assistant carrying
+  // modelName/presetId titles the migrated session by model, not prompt.
+  {
+    const legacy = [
+      { id: "lu1", role: "user", type: "text", text: "legacy prompt text", presetId: "krea2-turbo", resolution: 1024 },
+      { id: "la1", role: "assistant", type: "image", status: "done", imageUrl: "/api/jobs/old/image", sourceMessageId: "lu1", modelName: "Krea 2 Turbo", presetId: "krea2-turbo" },
+    ];
+    const box = boot({
+      profile: "Alice",
+      legacy,
+      sessions: [],
+      presets: [{ id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false }],
+    });
+    await flush(14);
+    const migratedId = [...box.chatApi.store.keys()][0];
+    assert.ok(migratedId, "legacy must migrate into a server session");
+    const put = box.chatApi.calls.find((c) => c.method === "PUT" && c.url === "/api/chats/" + migratedId);
+    assert.ok(put, "legacy migration must PUT the seeded messages");
+    assert.equal(JSON.parse(put.options.body).title, "Krea 2 Turbo",
+      "migrated title must be the model display name: " + JSON.parse(put.options.body).title);
+    assert.equal(box.chatApi.store.get(migratedId).title, "Krea 2 Turbo", "migrated session stored with model title");
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });
