@@ -1203,5 +1203,44 @@ Separate per-profile **"face-preservation mark"** in the chat dropdown, toggled 
 - **Clear/replace `batchUnits` on `openSession`** at `stopActivePolls()`; `renderBatchStrip()` (strip hidden when empty); session switch never shows previous session.
 - **Session guards unchanged**; no strip writes for stale `sessionId`.
 
-**Tests** (`tests/chat-flow.test.js`, `batchUnitMsg`/`batchAssistant` fixtures; driven through real `openSession→restore`, no new test helper API): (1) 3-unit persisted batch done+running+queued → strip visible, 3 chips, `ต่อคิว`/`กำลังทำ`/`เสร็จ`; settle running+queued via existing poll stubs → `syncBatchStrip` auto-hides; (2) all-settled (done+failed) history → hidden; (3) single in-flight (no `msg.batch`) → no strip; (4) two batches earlier-settled + later-in-flight → only later group; (5) session switch A→B (B no batch) → hidden no stale. Full `npm test` + chat-flow + chat-ui(PASS then pre-existing hang) green. 
+**Tests** (`tests/chat-flow.test.js`, `batchUnitMsg`/`batchAssistant` fixtures; driven through real `openSession→restore`, no new test helper API): (1) 3-unit persisted batch done+running+queued → strip visible, 3 chips, `ต่อคิว`/`กำลังทำ`/`เสร็จ`; settle running+queued via existing poll stubs → `syncBatchStrip` auto-hides; (2) all-settled (done+failed) history → hidden; (3) single in-flight (no `msg.batch`) → no strip; (4) two batches earlier-settled + later-in-flight → only later group; (5) session switch A→B (B no batch) → hidden no stale. Full `npm test` + chat-flow + chat-ui(PASS then pre-existing hang) green.
 
+## Keep models resident between consecutive same-preset jobs
+
+**Perf fix** (`perf: keep models resident between consecutive same-preset jobs`). Common case multi-image batch. No API/workflow/client change. 
+
+**Root cause (installed ComfyUI, verified file/line):**
+- `comfy.js` `generate()` (~line 520; pre-gen at ~552) called `freeMemory({unloadModels:false})` before EVERY job → `POST /free {unload_models:false, free_memory:true}`.
+- **ComfyUI `server.py` `post_free` (~line 1196):** `if unload_models: self.prompt_queue.set_flag("unload_models", unload_models)` — **a FALSE value is NEVER recorded as a flag**; `if free_memory: self.prompt_queue.set_flag("free_memory", free_memory)` — **`free_memory:true` IS recorded.**
+- **ComfyUI `main.py` (~line 386-394), after each prompt:** `flags = q.get_flags()`; `free_memory = flags.get("free_memory", False)`; **`if flags.get("unload_models", free_memory): comfy.model_management.unload_all_models()`** — key `unload_models` absent → defaults to `free_memory` → **`unload_all_models()`**; **`if free_memory: e.reset()`**. `execution.py` `PromptQueue.get_flags(reset=True)` returns then clears per-prompt flags. 
+- **Net:** sending `unload_models:false` does not itself prevent post-prompt `unload_all_models`; because our `/free` set `free_memory`, `unload_models` defaults to `free_memory=true` for that prompt. With per-job `/free`, VRAM drops after every job; next job pays RAM→VRAM reload. Existing `tests/comfy-free-before-gen.test.js` only pinned request body `unload_models:false`/`free_memory:true`, which is why this slipped. 
+
+**Skip condition** (`comfy.js`): module-level **`residentPresetSignature`**; per generate compute **`presetSig=presetSignature(preset)`**. 
+- **Signature:** prefer **`preset.id`** (`"id:" + String(preset.id)`; server.js passes id-bearing catalog preset objects; checked generate call sites `server.js` `runImageJob→comfy.generate(preset,...)`, `server.js` `/api/...`, `runner.js`; my dispatch isn't a separate path). Fallback if id unreliable: `"workflow:"` + `name` + sorted model-file refs from `requiredModels[].model` + workflow loader keys (`unet_name`,`ckpt_name`,`clip_name`,`clip_name1`,`clip_name2`,`vae_name`,`lora_name`,`model_name`). 
+- **Pre-gen:** `if process.env.COMFY_FREE_BEFORE_GEN === "0"` skip entirely (unchanged); else `if residentPresetSignature === presetSig && presetSig` **skip `/free`** (models stay in VRAM; `onLog(" keeping models resident...")`); **else `freeMemory({unloadModels:false})` exactly as today** (preset-switch safety; Krea2 >14GB offload). `COMFY_FREE_BEFORE_GEN=0` wins. 
+- **Set on success:** `residentPresetSignature = presetSig`. Because ComfyUI would otherwise `unload_all_models`, we keep it because we did not `set_flag("unload_memory")`; because `get_flags(reset=True)`, `free_memory` was consumed at end of THIS job; subsequent same-preset prompts no longer carry `free_memory`. Preset-switch job pays `/free` + reload. 
+- **Conservative effect:** Job1 same-preset `free_memory` triggers one post-unload+reload; Job2 reloads + does NOT re-unload + leaves resident; **Job3+ reuse; only one re-load; per preset-streak at most one extra reload**; user-felt symptom (VRAM dropping between consecutive images) fixed for Job2+. (Exact minimal per-job claims not made beyond verified source; no external runtime screenshot; tests pin `/free` request counts.) 
+
+**Invalidation** (`residentPresetSignature=null`): 
+- `freeMemory()` called (ANY call: `unload_models` true/false; `free_memory`; `stopGeneration()`; server `/api/comfy/stop`, `/api/comfy/free` if wired; `stopGeneration` `freeMemory()`); 
+- `stop()`; `stopGeneration`; 
+- `ensure()` **actually (re)starts** ComfyUI; 
+- `withComfyRetry`. on connection-failure restart `stop()` + `ensure()`; 
+- `generate()` **throws** (OOM/exceptions; conservative ComfyUI-unloads-all); 
+- idle release (below); 
+- preset-switch `/free`. 
+**Success after a previously invalidated/failed run resets as specified.** 
+
+**Tests** (`tests/comfy-free-before-gen.test.js`, extend existing mock `/free`+`/prompt`+`/history` + `/view`, `successMode`, `reset`; no framework): (a) two consecutive `generate` SAME preset → `/free` at most/exactly once (first); `unload_models:false` + `free_memory:true` when called; order before first `/prompt`; (b) different preset next → `/free` again; back-to-A re-frees; (c) after `stopGeneration()` next same-preset frees; after thrown `generate` next same-preset frees; (d existing body `unload_models:false` when call happens + `free_memory:true`; existing `COMFY_FREE_BEFORE_GEN=0`; existing first-free-before-prompt); original `.catch` no-output timeout scenario + `post-timeout free` preserved. 
+
+## Release VRAM after 5 minutes idle
+
+**Feature** (`feat: release VRAM after 5 minutes idle`). When the generation queue has been idle > **5 minutes**, release VRAM **once per idle stretch**. Human instruction: `คิวว่างเกิน 5 นาที ระบบสั่งคืน VRAM ให้ครั้งเดียว`. No dispatcher/job-flow, client, workflow change; PC shares comfy.js. 
+
+- **Module idle timer**; **`COMFY_IDLE_FREE_MS`** read when arming; **default `300_000` ms**; `0` **disables**; invalid→default; integer-style; `IDLE_FREE_DEFAULT_MS`. 
+- **Arm/reset:** `noteGenerateStart()` at `generate()` entry `generateInFlight++`, `cancelIdleFree()`; `noteGenerateEnd()` in `generate()` **finally** `generateInFlight--`; when `===0` `armIdleFree()`. Every completion (success or throw) re-arms; any new generate cancels pending. **Only arm after `generate()` ran**; `generateInFlight` defensive no-op if `>0`. 
+- **Only fire when `generateInFlight===0`.** Fire `await freeMemory({ unloadModels: true })` **exactly once per idle stretch**; `freeMemory` `unload_models:true` **records** ComfyUI `unload_models` flag (vs `false` which is not recorded) + `free_memory`; post-idle `unload_all_models` + `e.reset`. `idleFreeTimer=null`. **Do NOT re-arm after firing**; only next `generate()` completion re-arms. 
+- **Resident invalidation reused:** `freeMemory` already `residentPresetSignature=null`; no duplicate idle flag; **next same-preset `generate` will `/free` again** (resident invalidated). 
+- `timer.unref?.()`; no explicit shutdown; `COMFY_FREE_BEFORE_GEN=0` does not disable idle. 
+- **Tests** (same `tests/comfy-free-before-gen.test.js`, short real waits ~60/120ms; no fake timer framework): `COMFY_IDLE_FREE_MS` short; (a) complete→wait past→1 `/free unload_models:true`; wait→no second; (b) new generate before interval cancels; re-arm on completion; (c) `COMFY_IDLE_FREE_MS=0` no idle; (d) back-to-back same-preset pre-gen skip still works; idle invalidates; next same-preset `/free`s. 
+- **Commit** `feat: release VRAM after 5 minutes idle`.
