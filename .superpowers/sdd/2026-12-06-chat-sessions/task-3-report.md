@@ -1291,3 +1291,22 @@ Existing orphan + retry + batch + restore + session + face + perf scenarios gree
 - `timer.unref?.()`; no explicit shutdown; `COMFY_FREE_BEFORE_GEN=0` does not disable idle. 
 - **Tests** (same `tests/comfy-free-before-gen.test.js`, short real waits ~60/120ms; no fake timer framework): `COMFY_IDLE_FREE_MS` short; (a) complete→wait past→1 `/free unload_models:true`; wait→no second; (b) new generate before interval cancels; re-arm on completion; (c) `COMFY_IDLE_FREE_MS=0` no idle; (d) back-to-back same-preset pre-gen skip still works; idle invalidates; next same-preset `/free`s. 
 - **Commit** `feat: release VRAM after 5 minutes idle`.
+
+## Classic ComfyUI cache for consecutive same-preset jobs
+
+**Perf fix** (`perf: use classic ComfyUI cache so batch jobs reuse loaded models`). Follows `perf: keep models resident`. No client/server/workflow change; no restart in task (main session restarts after commit).
+
+**Root cause (installed ComfyUI source, verified):** multi-image batch consecutive same-preset jobs: my server skipped pre-gen `/free`, and ComfyUI itself can evict cached loader outputs between prompts under RAM pressure. 
+- **Headless cache type** `main.py` ~331-339: `cache_type=execution.CacheType.RAM_PRESSURE` default; `if args.cache_classic: CLASSIC`; `elif cache_lru>0: LRU`; `elif cache_none: NONE`. `comfy/cli_args.py` ~140 `cache_group` **`--cache-classic`** `action="store_true"`, *Use the old style (aggressive) caching.* `--cache-ram` is **"the default caching mode."** `main` logs `Using RAM pressure cache.`. 
+- **Eviction per node** `execution.py` ~747-811 `ram_release_callback` registered **only when `cache_type==RAM_PRESSURE`**; per-node `ram_release_callback(ram_inactive_headroom)` + `ram_release_callback(ram_headroom, free_active=True, ...)` can evict cached outputs incl. **active entries** under RAM shortfall. Cache cleanup `caches.outputs.clean_unused()` at prompt start drops outputs not referenced by current prompt; **classic still releases outputs no longer reused**, bounding RAM growth. 
+- **Which outputs repeat:** our generated per-job workflows keep **node ids + node inputs identical** for the same preset; loader outputs (`UNETLoader`, `CLIPLoader`, `VAELoader`, `LoraLoader*`, etc.) can hit executor cache across prompts in classic mode; next prompt doesn't need `Requested to load ...`. 
+- **Observed live (comfy.log / job logs, session batch preset qwen-image-21-edit-bf16):** `edb2f6e8` no reloads (reuse); next `cdd5b979` `Requested to load QwenImage21TEModel_` (6019 MB), `Requested to load WanVAE`, `Requested to load QwenImage21`, no `loaded completely`, minutes RAM-pressure paging; WanVAE log `14941 MB usable`, machine ~31.5GB RAM, ComfyUI private ~30GB. Our pre-gen `/free` **not** called for same-preset; eviction from ComfyUI RAM-pressure cache remains. 
+
+**Change** `comfy.js` `comfyArgs()`: `if (process.env.COMFY_CACHE_CLASSIC !== "0") args.push("--cache-classic");`. 
+- **Default:** include `--cache-classic`. 
+- **Opt out:** `COMFY_CACHE_CLASSIC=0` → omit → previous RAM-pressure. Unset/`1`/empty/other → include. Read at `comfyArgs()` call time (mirrors `COMFY_LOWVRAM`). 
+- Verified `--cache-classic`. 
+
+**Tests** (`tests/comfy-args.test.js`, existing env save/restore + pattern): default `args.includes("--cache-classic")`; `COMFY_CACHE_CLASSIC=0`. absent; `1`. present; `""`. present; `COMFY_LOWVRAM`. sanity preserved; env `COMFY_CACHE_CLASSIC`. restored. Full `npm test`. 
+
+**Concerns honesty:** classic cache trades RAM for speed; user has ~31.5GB RAM + pagefile pressure; BF16/Krea2 preset-switch still needs `/free`; this fixes per-node executor cache eviction for consecutive same-preset, not OS pagefile reclaim; no real-time user-session measurement in this task; restart required to take effect (not performed; user restarts).

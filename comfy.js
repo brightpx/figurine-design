@@ -126,6 +126,19 @@ function comfyArgs(port) {
   // --lowvram pushes large text encoders onto CPU in this XPU build and
   // triggers an access violation. Normal VRAM + ComfyUI offloading works.
   if (process.env.COMFY_LOWVRAM === "1") args.push("--lowvram", "--reserve-vram", "6");
+  // Cache mode: classic (old aggressive output cache) keeps loader outputs
+  // (ModelPatcher refs incl. loaded weights' cache entries) referenced across
+  // prompts when node ids + inputs repeat — consecutive same-preset jobs
+  // (multi-image batch) skip RAM→VRAM reload. Root cause verified in
+  // ComfyUI source: headless default cache_type=RAM_PRESSURE (main.py ~331,
+  // cli_args ~140); per-node `ram_release_callback` runs + `free_active=True`
+  // evicts ACTIVE entries under RAM shortfall; `cache.clean_unused()` at next
+  // prompt drops outputs not in the new prompt; ComfyUI `load_models_gpu`
+  // reloads when absent (`Requested to load ...`, model_management ~976).
+  // Classic trades RAM for speed; `cache.clean_unused()` still bounds growth.
+  // Opt out: COMFY_CACHE_CLASSIC=0 (previous RAM-pressure default); default/1/any
+  // other value includes it.
+  if (process.env.COMFY_CACHE_CLASSIC !== "0") args.push("--cache-classic");
   args.push("--output-directory", path.join(ROOT, "output"),
     "--user-directory", path.join(ROOT, "user"),
     "--temp-directory", path.join(ROOT, "temp"),
