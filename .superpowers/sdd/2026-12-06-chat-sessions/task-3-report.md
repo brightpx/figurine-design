@@ -1310,3 +1310,34 @@ Existing orphan + retry + batch + restore + session + face + perf scenarios gree
 **Tests** (`tests/comfy-args.test.js`, existing env save/restore + pattern): default `args.includes("--cache-classic")`; `COMFY_CACHE_CLASSIC=0`. absent; `1`. present; `""`. present; `COMFY_LOWVRAM`. sanity preserved; env `COMFY_CACHE_CLASSIC`. restored. Full `npm test`. 
 
 **Concerns honesty:** classic cache trades RAM for speed; user has ~31.5GB RAM + pagefile pressure; BF16/Krea2 preset-switch still needs `/free`; this fixes per-node executor cache eviction for consecutive same-preset, not OS pagefile reclaim; no real-time user-session measurement in this task; restart required to take effect (not performed; user restarts).
+
+## Cross-session retry kill (fix 0367ca2)
+Root cause: retryMessage's "no active job" guard reads only the active
+session's messages, but /api/comfy/stop is a GLOBAL interrupt on the single
+shared ComfyUI. Verified live 2026-12-08: jobs 067ea6de (session 9563ab8e)
+and ebb67c29 (session bff08f6a) both show execution_interrupted at
+TextEncodeQwenImage21 in history plus "Global interrupt (no prompt_id
+specified)" in comfy.log; bdf30167 was created in session 9563ab8e 0.3s
+after the second interrupt. Not user-cancel (cancel settles CANCEL_TEXT via
+cancelledJobIds; these settled "ComfyUI generation failed: error") and not
+server timeout (no timeout log lines; budgets are minutes, kills came at
+~75s/~13s). Fix: retryMessage re-checks the GLOBAL /api/jobs/queue before
+stopping and skips the stop while anything executes (fail-open on transient
+queue errors preserves single-session stuck-prompt clearing). Tests: VM
+(1b) cross-session running -> no stop + retry still sends, (1c) idle queue
+-> stop still called. Also: extractHistoryError now maps bare
+execution_interrupted to Thai "งานถูกขัดจังหวะกลางคัน กรุณาลองอีกครั้ง"
+instead of "error" (comfy-history-error.test.js pin).
+
+## Translate fallback + server cache (fix 20e43e4)
+Root cause: server egress IP exhausted MyMemory daily quota (HTTP 429 all
+day) and is blocked by Google anti-bot (302 to /sorry even with browser UA);
+both providers failed -> 502 "translation unavailable". No other free
+no-key provider reachable (Lingva/Reverso CF-challenged, Glosbe gapi dead,
+HF inference needs token, LibreTranslate host gone, no local LLM).
+Fix: (1) client falls back to direct browser->MyMemory (CORS * allowed, uses
+viewer's IP/quota) in chat translatePrompt and the PC prompt button, with
+same 450-char chunking + warning rejection and truthful Thai quota message;
+(2) server caches identical (text,from,to) in-memory (cap 200 FIFO) to slow
+quota burn. Tests: translate.test.js cache-via-mock-swap, chat-flow VM
+translateDirect entity-decode + quota rejection, chat-ui pins.
