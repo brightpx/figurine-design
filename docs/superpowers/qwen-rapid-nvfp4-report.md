@@ -294,3 +294,60 @@ Total freed **41,032,846,643 B** (~38.2 GiB). **Catalog entries for both kept** 
 
 - `tests/nsfw-edit-presets.test.js`: (B) pins → `UnetLoaderGGUF` class + exact `unet_name`, no `weight_dtype`, no `UNETLoader`, MCNL chained after GGUF, catalog row gb 11.96/repo/filename, `unsupported:false` + reason null, int8+fp8 entries kept (gb 19.09/19.12, not required), requirements `missing=[]`, supported preset in chat Image Edit group. `tests/edit-presets-defaults.test.js` has no 2511 pins (unchanged). Targeted suites + full `npm test` green.
 - `preset-catalog.json`: GGUF loader node + requiredModels swap, description/extendedDescription rewritten (GGUF + Arc-verified; safetensors crash/removal noted), `unsupported:false`, reason null. `model-catalog.json`: +1 GGUF entry (safetensors entries kept). No `comfy.js`/`server.js` changes.
+
+## Windows folder lock (pivot)
+
+Date: 2026-12-08 · Human pivot: "หมายถึงบน windows ไม่ใช่แอพ" — a **Windows folder lock, not an app PIN lock**. The app-level image-lock work was cancelled before implementation: the only artifact created was an untracked `tests/image-lock-api.test.js` (red-phase test), deleted without committing; no `server.js`/`public/` edits were made, no lock commit landed on main, and `git status` was verified clean of lock work afterward. No all-API gate was built.
+
+### What was locked
+
+`C:\Users\Possawee\figurine-design\data\` — all generated/private app data: per-job folders (`data\<jobId>\image.png`, `model.stl`, uploads), `data\comfy\output\`, staged inputs, chat histories (`data\chats\`), and logs. Repo root and `D:\figurine-models` were **not** ACL'd (model admin/delete features legitimately access those).
+
+Command (PS5.1, run at queue-idle — `GET /api/jobs/queue` → `{"queued":0,"running":0}`):
+
+```
+icacls "C:\Users\Possawee\figurine-design\data" /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" "SYSTEM:(OI)(CI)F"
+```
+
+(`$env:USERNAME` = `Possawee`; `whoami` = `tbn\possawee`. Owner of `data\` remains `TBN\Possawee`.)
+
+### Before → after ACL
+
+Before (recorded with `icacls data`, all inherited from the profile folder; no `Everyone`/`Users`/`Authenticated Users` ACEs even before):
+
+```
+NT AUTHORITY\SYSTEM:(I)(OI)(CI)(F)
+BUILTIN\Administrators:(I)(OI)(CI)(F)
+TBN\Possawee:(I)(OI)(CI)(F)
+```
+
+After (inheritance removed; only the current user + SYSTEM remain, with `(OI)(CI)` so children inherit the lock):
+
+```
+NT AUTHORITY\SYSTEM:(OI)(CI)(F)
+TBN\Possawee:(OI)(CI)(F)
+```
+
+The `BUILTIN\Administrators` ACE that arrived via inheritance is gone from `data\` itself and from children (inherited ACEs propagated the change). Verification beyond spot-checks (`data\comfy\output`, one job folder — both now only `SYSTEM` + `TBN\Possawee`, inherited): a recursive `Get-Acl` scan of **all 1,558 items** under `data\` found exactly two distinct ACEs — `NT AUTHORITY\SYSTEM|Allow|Inherited=True` and `TBN\Possawee|Allow|Inherited=True` — with **0** deny entries, **0** other principals (no Users/Everyone/Authenticated Users/other SIDs), and 0 ACL read errors. A newly created test file under `data\` correctly inherited only those two ACEs.
+
+### Verification (as the current user, server still running — no restart needed)
+
+- `GET /api/jobs/queue` → 200 `{"queued":0,"running":0,"ids":[]}` before and after the ACL change.
+- Throwaway file `data\.acl-test.tmp`: created, read back, `icacls` showed only SYSTEM + `TBN\Possawee`, then deleted.
+- App write path (not a generation job): `POST /api/chats` → 201, `DELETE /api/chats/<id>` → 200, chat JSON file confirmed removed; queue still 200 after. **No generation jobs were submitted.**
+- Server logs (`%TEMP%\opencode\figurine-server.err.log`): 0 bytes — no permission errors; `.out.log` only the listening line.
+
+### Stray generated images outside data\ (cleaned)
+
+Untracked repo-root copies `edit-compare-suit.png` and `edit-compare-swimsuit.png` would have sat outside the locked folder. Temp copies did **not** exist, so both files were first copied to `C:\Users\Possawee\AppData\Local\Temp\opencode\` (SHA-256 verified identical to the root files), then the root files were deleted. Repo root now contains no stray generated images.
+
+### Limitations the owner must know (honest scope)
+
+- **What this blocks:** other **Windows user accounts** (standard users) on this machine opening `data\` in Explorer or via other local apps. That is the shared-machine case the lock was requested for.
+- **What it cannot block:** if everyone shares **one Windows account/session**, ACLs cannot distinguish people — anyone at the logged-in desktop can still open the folder. The real fix for that case is **separate Windows accounts per person** and/or **locking the screen (Win+L)** behind a Windows password. Folder owner/admins can always take ownership and change ACLs regardless of these entries.
+- **Tunnel/remote access is unaffected by ACL:** the app server runs as the owner and, by design, serves generated images over HTTP to anyone holding the tunnel link. This ACL lock governs local Windows access only; it does not make the tunnel private.
+
+### Files changed
+
+- `docs/superpowers/qwen-rapid-nvfp4-report.md` — this section (the ACL itself is machine state, not repo content; nothing under `data/` is git-tracked — `data/` is gitignored).
+- Deleted (untracked, no commit): repo-root `edit-compare-suit.png`, `edit-compare-swimsuit.png` (copies preserved in Temp\opencode, hash-verified); discarded `tests/image-lock-api.test.js` from the cancelled app-lock task.
