@@ -351,3 +351,72 @@ Untracked repo-root copies `edit-compare-suit.png` and `edit-compare-swimsuit.pn
 
 - `docs/superpowers/qwen-rapid-nvfp4-report.md` — this section (the ACL itself is machine state, not repo content; nothing under `data/` is git-tracked — `data/` is gitignored).
 - Deleted (untracked, no commit): repo-root `edit-compare-suit.png`, `edit-compare-swimsuit.png` (copies preserved in Temp\opencode, hash-verified); discarded `tests/image-lock-api.test.js` from the cancelled app-lock task.
+
+## Explorer Recent cleanup
+
+Date: 2026-12-08 · Follow-up to the folder lock above (`9bfd4ef`): Windows 11 Explorer **Home → Recent** still listed `AIPG_Image_*.png` thumbnails from `data\comfy\output\` in the owner's own session (history/thumbnail cache, not an ACL failure). Windows/OS-level cleanup only — no app code changes, no ACL changes this run, no generated images deleted, HKCU (current user) only.
+
+### Inventory (before deleting anything)
+
+- `%APPDATA%\Microsoft\Windows\Recent\` (`C:\Users\Possawee\AppData\Roaming\Microsoft\Windows\Recent\`): **16** shortcuts matching `*AIPG_Image_*`, e.g. `AIPG_Image_00010_.png.lnk`, `…_00058_`, `…_00130_`, `…_00209_`, `…_00211_.png.lnk` (full set 00010/00058/00062/00065/00130/00155/00156/00157/00158/00163/00173/00200/00203/00206/00209/00211). Total `.lnk` files in Recent: 319.
+- `%APPDATA%\Microsoft\Windows\Recent\AutomaticDestinations\` exists (**62** `.automaticDestinations-ms` jumplist files) — noted, **not modified** (out of scope; Recent-folder shortcuts are the Home Recent source checked here).
+
+### Recent entries deleted
+
+Removed only the 16 `AIPG_Image_*.lnk` files. After: AIPG matches = **0**, total Recent `.lnk` = **303** (319 − 16; every other shortcut untouched).
+
+### Registry: requested policy values vs values actually set
+
+Requested enterprise-policy values under `HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer` could **not** be set from this unelevated shell — recorded verbatim, not claimed as set:
+
+- `reg add … /v NoRecentDocsHistory /t REG_DWORD /d 1 /f` → `ERROR: Access is denied.` (same for `NoRecentDocsMenu`).
+- `Set-ItemProperty … NoRecentDocsHistory` → `Requested registry access is not allowed.`
+- `reg query …\Policies\Explorer /v NoRecentDocsHistory` → value not found.
+- Reason (evidence): that key is owned by `NT AUTHORITY\SYSTEM` and grants `TBN\Possawee` only `ReadKey`; this shell's token is unelevated (`BUILTIN\Administrators` = deny-only). To set the policy values the owner can run, from an **elevated** prompt: `reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoRecentDocsHistory /t REG_DWORD /d 1 /f` (and `NoRecentDocsMenu` likewise).
+
+Values actually set and verified with `reg query` (the user-level Win11 equivalents of the "Show recently used files/folders in Home" privacy toggles):
+
+```
+HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced
+    Start_TrackDocs    REG_DWORD    0x0
+HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer
+    ShowRecent         REG_DWORD    0x0
+```
+
+Also queried on this build: `Start_TrackRecentApps` and `Start_TrackProgs` under `Explorer\Advanced` are **absent** (the recent-documents tracking value here is `Start_TrackDocs`). `ClearRecentDocsOnExit` was **not** used (absent; it is a last-resort wipe-every-logoff setting and proved unnecessary). No HKLM values were touched.
+
+### Thumbnail/icon cache purge
+
+`%LOCALAPPDATA%\Microsoft\Windows\Explorer\`: graceful deletion of all `thumbcache_*.db` + `iconcache_*.db` succeeded (**30 files deleted, 0 failures** — none were locked this run; largest before: `thumbcache_256.db` 28,311,552 B, `thumbcache_1280.db` 23,068,672 B, `thumbcache_768.db` 10,485,760 B). Explorer was then restarted (PID 13896 → 30476, and again 35716 for the final test round below) so the new tracking values are picked up by the shell session; it recreated fresh cache DBs. Desktop/taskbar healthy, `Get-Process explorer` confirms running. Visual confirmation of Explorer Home itself is the controller's step; filesystem state is the evidence here.
+
+### Test-open verification (opening a data file must not record history)
+
+Requirement: after cleanup, opening a file under `data\comfy\output\` via the shell must create **no** Recent entry.
+
+- **Round 1:** with the values above set and Explorer restarted, `Start-Process` on the newest file `data\comfy\output\AIPG_Image_00221_.png` opened Photos (PID 6248, window title `AIPG_Image_00221_.png`); wait 10 s → AIPG shortcut count **0**; viewer closed (only that PID); final count 0.
+- **Round 2 (final):** Explorer restarted again (PID 35716 @10:20:04); AIPG count before = **0**; `Start-Process` on `AIPG_Image_00221_.png` (newest, modified 12/08 08:00:34) spawned Photos PID **33196 @10:20:15** (this round Photos exposed no `MainWindowTitle`/handle 0 — spawn timestamp ties it to the launch; Round 1 proved the same method displays the file); wait 15 s → count **0**; recheck after +10 s → **0**, total Recent `.lnk` unchanged at 303; closed only PID 33196; final count **0**, Explorer (35716) running normally.
+- **Frequent side:** no new Recent shortcut was created and the Recent total never changed during either test open, with both tracking values at 0 — no evidence of promotion via the Recent mechanism (evidence bar per dispatch: zero new `.lnk` + registry values). A purely visual Home check remains the controller's.
+- **Thumbnail distinction:** opening the actual folder in Explorer will still generate thumbnails in the (now-purged, rebuilt-stub) cache — unavoidable and owner-only. The requirement met here is narrower: Explorer Home/Recent history does not record or display the file.
+
+### Search-exclusion (anti-scan)
+
+Human intent (verbatim): "ไม่ให้แสกนเจอ" — `data\` must not be found by Windows Search scanning. Machine state only.
+
+- **Attribute:** syntax verified via `attrib /?` (`+I` = Not content indexed; `/S` = subfolders; `/D` = folders too). First form `attrib +I "…\data" /S /D` (exit 0) set the attribute on the root only — children were not processed without a wildcard (anticipated quirk), so the recursive form `attrib +I "C:\Users\Possawee\figurine-design\data\*" /S /D` was applied (exit 0). Evidence after:
+  ```
+          I            C:\Users\Possawee\figurine-design\data
+          I            C:\Users\Possawee\figurine-design\data\comfy\output
+  A       I            C:\Users\Possawee\figurine-design\data\00693af6-5f9e-432b-9116-e5ed92fe4904\image.png
+  A       I            C:\Users\Possawee\figurine-design\data\comfy\output\AIPG_Image_00221_.png
+  ```
+- **Recursive verification:** 1,552 items under `data\`; initially 1 without `I` (a 260-char-path `fullbody-…-wed.jpg`, where `attrib` failed with `Parameter format not correct -`); set via PowerShell `[IO.File]::SetAttributes("\\?\…", … -bor NotContentIndexed)` → `Archive, NotContentIndexed`. Final scan: **WITHOUT_I = 0**. A fresh throwaway file created under `data\` afterwards also showed `A I` (observed once), then was deleted.
+- **Indexed-locations findings:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Search\IndexedLocations` does **not** exist, and the HKCU Search tree contains no `figurine` entry. Machine crawl scopes (`HKLM\…\Windows Search\CrawlScopeManager\Windows\SystemIndex\WorkingSetRules\95`) list `file:///C:\[…]​\Users\Possawee\figurine-design\` with **`Include=0x0`** — the folder is already carved out (excluded) from the broad `Users\` include (`DefaultRules\12` / `WorkingSetRules\104`, Include=1, with per-folder carve-outs). That entry was deliberately **left in place**: deleting the Include=0 carve-out would make `figurine-design\` fall back to the broad `Users\` include and become scannable. `WSearch` service (Running/Automatic) was not touched or disabled.
+- **Residuals (honest):** `+I` stops the search service from content-indexing/discovering these existing files and the scope carve-out keeps the subtree out of crawl scopes; neither purges anything already inside an existing index DB (the Include=0 scope means this subtree was excluded from crawl scopes already). The owner manually browsing `data\` still sees everything — this stops search/index discovery (and, per the earlier ACL, other Windows accounts); it does not hide files from the owner.
+
+### App health note
+
+The `:3000` listener was **already absent at inventory, before any change this run** (`GET /api/jobs/queue` → `Unable to connect to the remote server`; no listener in netstat; prior server PID gone). Per "app server untouched" it was not restarted by this run; the post-check shows the same connection error. `figurine-server.err.log` is 0 bytes (no permission errors), and a filesystem write test under `data\` as the current user still works (create/read/delete throwaway). Nothing in this cleanup touches server code; the controller can restart the app when wanted.
+
+### Files changed
+
+- `docs/superpowers/qwen-rapid-nvfp4-report.md` — this section only. No app code, no ACLs, no generated images, no other profiles, no AutomaticDestinations files touched.
