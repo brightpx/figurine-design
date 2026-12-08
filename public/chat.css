@@ -376,6 +376,9 @@ body {
 .chatAttachThumbName { max-width: 72px; font-size: 0.62rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chatAttachThumbRemove { position: absolute; top: -4px; right: 4px; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; background: #fff; color: #b3261e; font-size: 0.85rem; line-height: 1; cursor: pointer; padding: 0; }
 .chatAttachThumbRemove:hover { background: #fff3f2; }
+.chatBatchRetryAll { min-height: 32px; padding: 0.25rem 0.7rem; border: 1px solid #b3261e; border-radius: 999px; background: rgba(179,38,30,.08); color: #b3261e; font: inherit; font-size: 0.72rem; font-weight: 700; cursor: pointer; }
+.chatBatchRetryAll:hover { background: rgba(179,38,30,.14); }
+.chatBatchDismiss { flex: none; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 50%; background: #fff; color: var(--muted); cursor: pointer; padding: 0; }
 /* Batch status strip */
 .chatBatchStrip { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.4rem 0.9rem 0; background: var(--glass); }
 .chatBatchStrip[hidden] { display: none; }

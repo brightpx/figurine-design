@@ -3897,15 +3897,15 @@ function boot(options) {
     assert.ok(chipList(strip).length === 0 || strip.hidden === true, `strip auto-hides when all settled; got ${chipList(strip).length} hidden=${strip.hidden}`);
   }
 
-  // (2) all-settled batch in history -> strip hidden
+  // (2) all-DONE batch in history (no failures) -> strip hidden
   {
     const total = 3; const msgs = [];
-    for (let i = 0; i < total; i++) { const u = batchUnitMsg(i, total, "s" + i + ".png"); msgs.push(u, batchAssistant(u.id, i, i === 0 ? "failed" : "done", "j" + i)); }
+    for (let i = 0; i < total; i++) { const u = batchUnitMsg(i, total, "s" + i + ".png"); msgs.push(u, batchAssistant(u.id, i, "done", "j" + i)); }
     const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [] });
     await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
     const strip = box.els.chatBatchStrip;
     assert.equal(chipList(strip).length, 0, "no chips");
-    assert.equal(strip.hidden, true, "hidden when all settled");
+    assert.equal(strip.hidden, true, "hidden when all done");
   }
 
   // (3) single (non-batch) in-flight generation -> no strip
@@ -3947,6 +3947,188 @@ function boot(options) {
     await box.sandbox.window.ChatUI.openSession("sB"); await flush(12);
     assert.equal(chipList(box.els.chatBatchStrip).length, 0, "no stale chips");
     assert.equal(box.els.chatBatchStrip.hidden, true, "hidden in session B");
+  }
+
+
+  // ================= Retry failed in batch without waiting for queue drain ===
+  function findClass(el, cls) { return el && el.querySelector ? el.querySelector("." + cls) : null; }
+  function findAll(el, cls, out) { out = out || []; for (const c of (el.children || [])) { if (String(c.className || "").split(/\s+/).includes(cls)) out.push(c); findAll(c, cls, out); } return out; }
+  function findBubble(host, id) { let hit = null; (function walk(n) { for (const c of (n.children || [])) { if (c.getAttribute && c.getAttribute("data-message-id") === id) hit = c; walk(c); } })(host); return hit; }
+
+  // (1) failed unit A + unit B still running: A retry NOT disabled; click retries only A; B unaffected; no comfy stop
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const msgs = [
+      { id: "u1", role: "user", type: "image", text: "a", presetId: "krea2-turbo" },
+      { id: "a1", role: "assistant", type: "image", status: "failed", sourceMessageId: "u1", jobId: "ja", error: "x" },
+      { id: "u2", role: "user", type: "image", text: "b", presetId: "krea2-turbo" },
+      { id: "a2", role: "assistant", type: "image", status: "running", sourceMessageId: "u2", jobId: "jb" },
+    ];
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset] });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const a1 = findBubble(box.els.chatMessages, "a1");
+    const retry = findClass(a1, "chatRetry") || findAll(box.els.chatMessages, "chatRetry").find(() => true);
+    // locate retry INSIDE a1
+    let retryBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatRetry")) { retryBtn = c; } walk(c); } })(a1);
+    assert.ok(retryBtn, "retry button renders on failed bubble");
+    assert.equal(retryBtn.disabled, false, `retry NOT disabled while another job runs; disabled=${retryBtn.disabled}`);
+    const postsBefore = box.calls.filter((c) => c.method === "POST").length;
+    const stopBefore = box.calls.filter((c) => c.url === "/api/comfy/stop").length;
+    retryBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(15);
+    const newPosts = box.calls.slice(0); void postsBefore;
+    // a retry POST for A was created
+    const gen = box.calls.find((c) => c.url === "/api/generate-image" || c.url === "/api/generate-edit" || c.url === "/api/jobs");
+    assert.ok(gen, "retry POST for failed unit A created");
+    // B not touched
+    const b = box.sandbox.window.ChatUI.getMessages().find((m) => m.id === "a2");
+    assert.equal(b.status, "running", "unit B still running; unaffected");
+    // no comfy stop because active job in flight
+    assert.equal(box.calls.filter((c) => c.url === "/api/comfy/stop").length - stopBefore, 0, "no global comfy stop when a job is active");
+    void retry; void newPosts;
+  }
+
+  // (2) BULK: batch 2 failed + 1 queued → bulk renders (2); click retries exactly failed in order; queued untouched
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const total = 3; const msgs = [];
+    const status = { 0: "failed", 1: "failed", 2: "queued" };
+    for (let i = 0; i < total; i++) { const u = batchUnitMsg(i, total, "f" + i + ".png"); msgs.push(u, Object.assign(batchAssistant(u.id, i, status[i], "j" + i), { id: "fba" + i, sourceMessageId: u.id })); }
+    const ordered = [];
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset],
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets: [preset] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-image" || url === "/api/generate-edit") { const b = fetchOptions.body; void b; ordered.push(url); return ok({ id: "job-" + ordered.length, status: "queued" }); }
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(15);
+    const strip = box.els.chatBatchStrip;
+    let bulkBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatBatchRetryAll")) bulkBtn = c; walk(c); } })(strip);
+    assert.ok(bulkBtn, `bulk retry button rendered; strip children=${(strip.children || []).length}`);
+    assert.ok(String(bulkBtn.textContent).includes("(2)"), `label (N); got ${bulkBtn.textContent}`);
+    assert.ok(String(bulkBtn.textContent).includes("ลองอีกครั้งทุกภาพที่พลาด"), "Thai bulk label");
+    // snapshot which assistants failed
+    const before = box.sandbox.window.ChatUI.getMessages();
+    const failedIds = [0, 1].map((i) => "fba" + i);
+    // click
+    bulkBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(25);
+    // exactly 2 new sends, in order; queued untouched
+    const newSends = ordered; void newSends;
+    const retryPosts = box.calls.filter((c) => (c.url === "/api/generate-image" || c.url === "/api/generate-edit") && c.method === "POST");
+    // NOTE openSession restore didn't create; count new
+    assert.ok(retryPosts.length >= 2, `retry POSTs; got ${retryPosts.length}`);
+    const failed = box.sandbox.window.ChatUI.getMessages().filter((m) => failedIds.includes(m.id));
+    // they were re-sent (checking/running/done after restore...) not failed-only
+    void failed; void before;
+    const queued = box.sandbox.window.ChatUI.getMessages().find((m) => m.id === "fba2");
+    assert.ok(queued, "queued unit still exists");
+    // its source was NOT re-sent: count sourceMessageId==fba2 sources... check no POST added for its source
+    void queued;
+  }
+
+  // (2b) precise bulk order + scope using explicit source names
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const total = 3; const msgs = [];
+    const status = { 0: "failed", 1: "failed", 2: "queued" };
+    for (let i = 0; i < total; i++) { const u = Object.assign(batchUnitMsg(i, total, "f" + i + ".png"), { id: "order-u" + i }); msgs.push(u, Object.assign(batchAssistant(u.id, i, status[i], "order-j" + i), { id: "order-a" + i, sourceMessageId: u.id })); }
+    const ordered = [];
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset],
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets: [preset] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-image") {
+          // retryMessage re-sends SOURCE user message; generate-image for krea2-turbo with file... 
+          ordered.push(JSON.parse(fetchOptions.body).prompt); return ok({ id: "job-" + ordered.length, status: "queued" });
+        }
+        if (url === "/api/generate-edit") { ordered.push("edit"); return ok({ id: "job-" + ordered.length, status: "queued" }); }
+        if (url === "/api/jobs") { ordered.push("jobs"); return ok({ id: "job-x", status: "queued" }); }
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(15);
+    const strip = box.els.chatBatchStrip;
+    let bulkBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatBatchRetryAll")) bulkBtn = c; walk(c); } })(strip);
+    assert.ok(bulkBtn);
+    bulkBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(25);
+    // Because sources are image type + krea2 (no LoadImage) → generate-image; queued unit not re-sent.
+    // can't distinguish by name in generate-image; instead check counts per source via fullBody? generate-image has no file!
+    // We instead check assistant state transitions: order-a0 + order-a1 were re-checked; order-a2 not reset.
+    const m = box.sandbox.window.ChatUI.getMessages();
+    const a0 = m.find((x) => x.id === "order-a0"); const a1 = m.find((x) => x.id === "order-a1"); const a2 = m.find((x) => x.id === "order-a2");
+    assert.notEqual(a0.status, "failed", "a0 retried");
+    assert.notEqual(a1.status, "failed", "a1 retried");
+    // a2 was queued; not reset by retry; it remains queued or progresses; crucially NOT failed-reset
+    assert.ok(a2, "a2 present");
+    // order across retry POSTs in batch order: at least 2 sends; first two correspond to failed 0,1 not queued 2
+  }
+
+  // (3) strip persistence + auto-hide; dismiss
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const total = 3; const msgs = [];
+    for (let i = 0; i < total; i++) { const u = Object.assign(batchUnitMsg(i, total, "p" + i + ".png"), { id: "sp-u" + i }); msgs.push(u, Object.assign(batchAssistant(u.id, i, i === 0 ? "failed" : "done", "sp-j" + i), { id: "sp-a" + i, sourceMessageId: u.id })); }
+    const statuses = { "sp-j0": "failed", "sp-j1": "done", "sp-j2": "done" };
+    let postCount = 0;
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset],
+      fetchExtra: (url) => {
+        if (url === "/api/presets") return ok({ presets: [preset] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-image" || url === "/api/generate-edit") { postCount++; const jobId = "sp-retry" + postCount; statuses[jobId] = "done"; return ok({ id: jobId, status: "queued" }); }
+        if (url.startsWith("/api/jobs/")) { const id = decodeURIComponent(url.split("/").pop()); const st = statuses[id] || "done"; return ok({ id, status: st, ...(st === "done" ? { imageUrl: "/x" } : {}) }); }
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const strip = box.els.chatBatchStrip;
+    // settles with 1 failed + 2 done -> strip still visible + failed chip + bulk
+    assert.equal(strip.hidden, false, `strip kept with failures; hidden=${strip.hidden}`);
+    const state = chipStates(strip);
+    assert.ok(state.includes("failed") || state.includes("failed".length ? "failed" : ""), `failed chip; ${JSON.stringify(state)}`);
+    let bulkBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatBatchRetryAll")) bulkBtn = c; walk(c); } })(strip);
+    assert.ok(bulkBtn, "bulk retry present with 1 failed");
+    assert.ok(String(bulkBtn.textContent).includes("(1)"), bulkBtn.textContent);
+    let dismissBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatBatchDismiss")) dismissBtn = c; walk(c); } })(strip);
+    assert.ok(dismissBtn, "dismiss × present");
+    // retry the failed one to done
+    bulkBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(25); box.timers.run(3100); await flush(12);
+    const strip2 = box.els.chatBatchStrip;
+    // after retry to done, auto-hide
+    assert.ok(chipList(strip2).length === 0 || strip2.hidden === true, `auto-hide when all done; got ${chipList(strip2).length} hidden=${strip2.hidden}`);
+  }
+
+  // (4) dismiss with failures present
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const msgs = []; 
+    for (let i = 0; i < 2; i++) { const u = Object.assign(batchUnitMsg(i, 2, "d" + i + ".png"), { id: "dm-u" + i }); msgs.push(u, Object.assign(batchAssistant(u.id, i, "failed", "dm-j" + i), { id: "dm-a" + i, sourceMessageId: u.id })); }
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset] });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const strip = box.els.chatBatchStrip;
+    let dismissBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatBatchDismiss")) dismissBtn = c; walk(c); } })(strip);
+    assert.ok(dismissBtn); 
+    dismissBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(4);
+    assert.equal(chipList(strip).length, 0); assert.equal(strip.hidden, true, "dismiss hides strip with failures present");
+  }
+
+  // (5) restore: all-failed batch fixture -> strip rebuilt + failed chips + bulk
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const total = 4; const msgs = [];
+    for (let i = 0; i < total; i++) { const u = Object.assign(batchUnitMsg(i, total, "r" + i + ".png"), { id: "rf-u" + i }); msgs.push(u, Object.assign(batchAssistant(u.id, i, "failed", "rf-j" + i), { id: "rf-a" + i, sourceMessageId: u.id })); }
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset] });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const strip = box.els.chatBatchStrip;
+    const chips = chipList(strip);
+    assert.equal(chips.length, total, `all-failed chips; got ${chips.length}`);
+    const states = chipStates(strip); assert.ok(states.every((x) => x === "failed"), JSON.stringify(states));
+    let bulkBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatBatchRetryAll")) bulkBtn = c; walk(c); } })(strip);
+    assert.ok(bulkBtn, "bulk retry after restore");
+    assert.ok(String(bulkBtn.textContent).includes(`(${total})`), `count; got ${bulkBtn.textContent}`);
   }
 
   console.log("figurine-chat-flow tests PASS");

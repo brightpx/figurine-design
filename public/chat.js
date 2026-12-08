@@ -1369,7 +1369,9 @@
       retry.type = "button";
       retry.className = "chatRetry";
       retry.textContent = "ลองอีกครั้ง";
-      retry.disabled = !presetsSettled || hasActiveJob();
+      // Retry is per-unit safe while other jobs are active (server serializes;
+      // no global comfy-stop when a job is in flight); only gate on presets.
+      retry.disabled = !presetsSettled;
       retry.addEventListener("click", () => retryMessage(msg.id));
       el.appendChild(retry);
     }
@@ -1484,11 +1486,56 @@
       });
       return chip;
     }).filter(Boolean);
-    if (typeof strip.replaceChildren === "function") strip.replaceChildren(...chips);
+
+    // Bulk retry: ≥1 failed unit in batch → `ลองอีกครั้งทุกภาพที่พลาด (N)`;
+    // retry exactly the failed units in batch order; queued/running/done untouched.
+    const failedCount = batchUnits.filter((u) => { const m = getMessage(u.assistantId); return m && m.status === "failed"; }).length;
+    const extras = [];
+    if (failedCount > 0 && doc && typeof doc.createElement === "function") {
+      const bulk = doc.createElement("button");
+      bulk.type = "button";
+      bulk.className = "chatBatchRetryAll";
+      bulk.textContent = `ลองอีกครั้งทุกภาพที่พลาด (${failedCount})`;
+      bulk.addEventListener("click", (event) => {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        void retryAllFailedBatch();
+      });
+      extras.push(bulk);
+    }
+    // Dismiss (×): hide strip manually; clears batchUnits.
+    if (doc && typeof doc.createElement === "function") {
+      const dismiss = doc.createElement("button");
+      dismiss.type = "button";
+      dismiss.className = "chatBatchDismiss";
+      dismiss.textContent = "×";
+      if (typeof dismiss.setAttribute === "function") { dismiss.setAttribute("aria-label", "ซ่อนแถบคิว"); dismiss.setAttribute("title", "ซ่อนแถบคิว"); }
+      dismiss.addEventListener("click", (event) => {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        clearBatchStrip();
+      });
+      extras.push(dismiss);
+    }
+    const children = chips.concat(extras);
+    if (typeof strip.replaceChildren === "function") strip.replaceChildren(...children);
     else {
       while (strip.children && strip.children.length && typeof strip.removeChild === "function") strip.removeChild(strip.children[0]);
-      for (const c of chips) if (typeof strip.appendChild === "function") strip.appendChild(c);
+      for (const c of children) if (typeof strip.appendChild === "function") strip.appendChild(c);
     }
+  }
+
+  function clearBatchStrip() { batchUnits = []; renderBatchStrip(); }
+
+  async function retryAllFailedBatch() {
+    const sessionId = activeSessionId;
+    void sessionId;   // retryMessage re-captures + verifies session per unit
+    // snapshot failed assistant ids in batch order
+    const ids = batchUnits.filter((u) => { const m = getMessage(u.assistantId); return m && m.status === "failed"; })
+      .map((u) => u.assistantId);
+    let chain = Promise.resolve();
+    for (const id of ids) { const unitId = id; chain = chain.then(() => retryMessage(unitId)).catch(() => {}); }
+    return chain;
   }
 
   // Rebuild `batchUnits` from current session messages (e.g. after reload /
@@ -1503,6 +1550,7 @@
       const m = getMessage(u.assistantId);
       return !m || (m.status !== "done" && m.status !== "failed");   // queued/running/checking
     };
+    const failed = (u) => { const m = getMessage(u.assistantId); return m && m.status === "failed"; };
     const groups = [];
     let current = null;
     for (let i = 0; i < list.length; i++) {
@@ -1536,7 +1584,9 @@
         index: unitIndex, total,
       });
     }
-    const active = groups.filter((g) => g.units.some(unsettled));
+    // include a group iff any unit unsettled OR any unit failed (failed keeps
+    // strip + bulk retry; restore after refresh parity with live auto-hide rule)
+    const active = groups.filter((g) => g.units.some(unsettled) || g.units.some(failed));
     batchUnits = active.flatMap((g) => g.units);
     renderBatchStrip();
   }
@@ -1544,11 +1594,12 @@
   function syncBatchStrip() {
     if (!batchUnits.length) return;
     renderBatchStrip();
-    const allSettled = batchUnits.every((u) => {
-      const m = getMessage(u.assistantId);
-      return m && (m.status === "done" || m.status === "failed");
-    });
-    if (allSettled) { batchUnits = []; renderBatchStrip(); }
+    // Auto-hide ONLY when every unit is `done`. A `failed` unit keeps the
+    // strip (failed chips + per-unit retry + bulk `retryAllFailedBatch`);
+    // `dismiss` can hide manually. Retry a failed unit → `checking`/`running`
+    // → `done`; when all `done`, auto-hide resumes. Failed + done keeps.
+    const allDone = batchUnits.every((u) => { const m = getMessage(u.assistantId); return m && m.status === "done"; });
+    if (allDone) { batchUnits = []; renderBatchStrip(); }
   }
 
   function scrollToMessage(id) {

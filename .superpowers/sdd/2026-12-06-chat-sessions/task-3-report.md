@@ -1205,6 +1205,20 @@ Separate per-profile **"face-preservation mark"** in the chat dropdown, toggled 
 
 **Tests** (`tests/chat-flow.test.js`, `batchUnitMsg`/`batchAssistant` fixtures; driven through real `openSession→restore`, no new test helper API): (1) 3-unit persisted batch done+running+queued → strip visible, 3 chips, `ต่อคิว`/`กำลังทำ`/`เสร็จ`; settle running+queued via existing poll stubs → `syncBatchStrip` auto-hides; (2) all-settled (done+failed) history → hidden; (3) single in-flight (no `msg.batch`) → no strip; (4) two batches earlier-settled + later-in-flight → only later group; (5) session switch A→B (B no batch) → hidden no stale. Full `npm test` + chat-flow + chat-ui(PASS then pre-existing hang) green.
 
+### Retry failed batch images without waiting for queue drain
+
+**Problem** (user report): failed images in a multi-image batch could not be retried while later units kept failing/running; retry on failed bubbles was unclickable until the whole queue drained; an all-failed/finished-with-failures batch strip disappeared. 
+
+**Root cause:** per-failed-bubble retry button rendered (`msg.status==="failed" && msg.sourceMessageId`) but `retry.disabled = !presetsSettled || hasActiveJob()`. `hasActiveJob()` checks any `running`/`queued`, so as soon as the next unit starts, every failed unit's retry is disabled until all settle. `retryMessage(id)` itself was **already safe** while other jobs are active (re-checks session; source reuses `sourceFiles`/`maskBlobs`; updates only that unit; `if (!hasActive) /api/comfy/stop`, else no global interrupt; re-sends; `send` re-verifies `stillBound`; server dispatcher serializes; scope guards). `syncBatchStrip` previously hid when every unit `done` OR `failed`. `rebuildBatchStripFromMessages` previously included only groups with an unsettled unit. 
+
+**Fix** (public/chat.js + minimal `.chatBatchRetryAll`/`.chatBatchDismiss` CSS; no server change; no restart; user's ComfyUI/queue untouched):
+1. **Per-bubble retry always clickable**: `retry.disabled = !presetsSettled;` (drop `hasActiveJob`; presets gate kept). `updateActiveNotice` `.chatRetry` re-enable `!presetsSettled`. No change to `retryMessage`. 
+2. **Bulk retry** `retryAllFailedBatch()`: snapshot `batchUnits` failed `assistantId`s in **batch order**; call existing `retryMessage(id)` sequentially for exactly failed units; `done`/`running`/`queued` untouched. Strip button `.chatBatchRetryAll`, layout, label `ลองอีกครั้งทุกภาพที่พลาด (N)`, rendered after chips when failedCount≥1; rebuilt every `renderBatchStrip` with current count. Click `preventDefault`+`stopPropagation`. 
+3. **Strip stays while failures remain**: `syncBatchStrip` auto-hides **only when every unit `done`** (not `failed`); any `failed` keeps strip + `เสร็จ`/`พลาด` chips + bulk + dismiss. Retried unit `checking→running→done`; when **all** units `done`, auto-hide. `clearBatchStrip()`; **`.chatBatchDismiss` `×`** clears `batchUnits` + renders hidden. 
+4. **Restore parity**: `rebuildBatchStripFromMessages` includes a batch group when any unit `unsettled` OR `failed`. Previous test `(2)` renamed `all-DONE`. Session guards unchanged. 
+
+**Tests** (`tests/chat-flow.test.js` + `tests/chat-ui.test.js` pins): failed A + running B `retry` not disabled; click A retry; B unaffected; no `/api/comfy/stop`. Bulk `failed+failed+queued` `(2)`; exactly failed in order; queued untouched. Persistence `failed+done+done` keeps; retry→all-done auto-hide. Dismiss. Restore all-failed. Single + batch + restore + retry scenarios green; **`npm test` + chat-flow + chat-ui(PASS→hang)**.
+
 ## Keep models resident between consecutive same-preset jobs
 
 **Perf fix** (`perf: keep models resident between consecutive same-preset jobs`). Common case multi-image batch. No API/workflow/client change. 

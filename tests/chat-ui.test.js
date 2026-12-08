@@ -26,6 +26,10 @@ assert.ok(/<button[^>]*id="chatAttachButton"/.test(html) &&
 assert.ok(/id="chatAttach"[^>]*multiple/.test(html), "chatAttach input gains multiple");
 assert.ok(html.includes('id="chatAttachStrip"'), "per-file pending strip #chatAttachStrip");
 assert.ok(html.includes('id="chatBatchStrip"'), "batch status strip #chatBatchStrip");
+// Retry-failed-in-batch
+assert.ok(/\.chatBatchRetryAll\s*\{/.test(css), ".chatBatchRetryAll CSS");
+assert.ok(/\.chatBatchDismiss\s*\{/.test(css), ".chatBatchDismiss CSS");
+assert.ok(js.includes("retryAllFailedBatch") && js.includes("ลองอีกครั้งทุกภาพที่พลาด"), "bulk retry + label");
 assert.ok(js.includes("attachButton.addEventListener"),
   "gallery button must explicitly call the hidden file input");
 assert.ok(!/id="chatAttach"[^>]*hidden/.test(html) && css.includes("chatAttachInput"),
