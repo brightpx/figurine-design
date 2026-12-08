@@ -577,6 +577,18 @@ function extractHistoryError(entry) {
       };
     }
   }
+  // An interrupted prompt (global /interrupt — e.g. a cross-session stop or
+  // a cancel that missed the cancel flag) carries no exception payload.
+  // Surface a human-readable message instead of the raw "error" status.
+  for (const item of Array.isArray(status.messages) ? status.messages : []) {
+    const type = Array.isArray(item) ? String(item[0] || "") : "";
+    if (/interrupt/i.test(type)) {
+      return {
+        message: "งานถูกขัดจังหวะกลางคัน กรุณาลองอีกครั้ง",
+        detail: JSON.stringify(status).slice(0, 4000),
+      };
+    }
+  }
   return {
     message: String(status.status_str),
     detail: JSON.stringify(status).slice(0, 4000),

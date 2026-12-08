@@ -40,6 +40,11 @@ assert.ok(/loadSessions\(\)/.test(init), "init must load server-backed chat sess
 assert.ok(/chatProfileName/.test(init), "init must wire the profile picker");
 assert.ok(/batching\s*=\s*true/.test(restore) && /render\(messages\)/.test(restore),
   "restore must batch state updates into one final render to avoid flicker");
+assert.ok(js.includes("translatePrompt") || js.includes("/api/translate"), "chat must have a translate affordance");
+assert.ok(js.includes("api.mymemory.translated.net/get"),
+  "chat translate fallback must call MyMemory directly from the browser");
+assert.ok(js.includes("translateDirect"),
+  "chat must expose a browser-side translate fallback");
 assert.ok(js.includes("/api/comfy/stop"),
   "retry must clear a stuck ComfyUI prompt and free XPU memory before resending");
 assert.ok(js.includes("pollFailures") && js.includes("เชื่อมต่อใหม่"),
@@ -3987,6 +3992,64 @@ function boot(options) {
     void retry; void newPosts;
   }
 
+  // (1b) cross-session guard: another session's job runs on the shared ComfyUI
+  // (global queue running:1) while THIS session shows no active job -> retry
+  // must skip the global /api/comfy/stop so it cannot murder that job, but the
+  // retry itself still sends.
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const msgs = [
+      { id: "u1", role: "user", type: "image", text: "a", presetId: "krea2-turbo" },
+      { id: "a1", role: "assistant", type: "image", status: "failed", sourceMessageId: "u1", jobId: "ja", error: "x" },
+    ];
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset],
+      fetchExtra: (url) => {
+        if (url === "/api/jobs/queue") return ok({ queued: 0, running: 1, ids: ["other-session-job"] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-image" || url === "/api/generate-edit" || url === "/api/jobs") return ok({ id: "job-retry", status: "queued" });
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const a1 = findBubble(box.els.chatMessages, "a1");
+    let retryBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatRetry")) { retryBtn = c; } walk(c); } })(a1);
+    assert.ok(retryBtn, "retry button renders on failed bubble");
+    const stopBefore = box.calls.filter((c) => c.url === "/api/comfy/stop").length;
+    retryBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(15);
+    assert.equal(box.calls.filter((c) => c.url === "/api/comfy/stop").length - stopBefore, 0,
+      "cross-session running job must not be stopped by this session's retry");
+    assert.ok(box.calls.some((c) => c.method === "POST" &&
+      (c.url === "/api/generate-image" || c.url === "/api/generate-edit" || c.url === "/api/jobs")),
+      "the retry itself still sends");
+  }
+
+  // (1c) control: queue idle -> retry still calls /api/comfy/stop (stuck-prompt clearing preserved).
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const msgs = [
+      { id: "u1", role: "user", type: "image", text: "a", presetId: "krea2-turbo" },
+      { id: "a1", role: "assistant", type: "image", status: "failed", sourceMessageId: "u1", jobId: "ja", error: "x" },
+    ];
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset],
+      fetchExtra: (url) => {
+        if (url === "/api/jobs/queue") return ok({ queued: 0, running: 0, ids: [] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-image" || url === "/api/generate-edit" || url === "/api/jobs") return ok({ id: "job-retry", status: "queued" });
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const a1 = findBubble(box.els.chatMessages, "a1");
+    let retryBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatRetry")) { retryBtn = c; } walk(c); } })(a1);
+    assert.ok(retryBtn, "retry button renders on failed bubble");
+    const stopBefore = box.calls.filter((c) => c.url === "/api/comfy/stop").length;
+    retryBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(15);
+    assert.equal(box.calls.filter((c) => c.url === "/api/comfy/stop").length - stopBefore, 1,
+      "idle queue must still clear a possibly-stuck prompt before retry");
+  }
+
   // (2) BULK: batch 2 failed + 1 queued → bulk renders (2); click retries exactly failed in order; queued untouched
   {
     const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
@@ -4249,5 +4312,26 @@ function boot(options) {
     const anyKeepalive = puts.some((c) => c.options && c.options.keepalive === true);
     assert.ok(anyKeepalive, `pagehide flush passes keepalive:true; PUTs=${puts.length}`);
   }
+  // (T1) browser-side translate fallback: server 502 -> direct MyMemory from the browser.
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [] });
+    await flush(10);
+    const api = box.sandbox.window.ChatUI;
+    assert.equal(typeof api.translateDirect, "function", "ChatUI must expose translateDirect for the browser fallback");
+    box.sandbox.fetch = async (url) => {
+      assert.ok(String(url).includes("api.mymemory.translated.net/get"),
+        `fallback must call MyMemory directly; got ${String(url).slice(0, 80)}`);
+      return { ok: true, json: async () => ({ responseData: { translatedText: "astronaut &#039;test&#039;" } }) };
+    };
+    const out = await api.translateDirect("นักบินอวกาศ", "th", "en");
+    assert.equal(out, "astronaut 'test'", "fallback must decode entities");
+    box.sandbox.fetch = async () => ({
+      ok: true,
+      json: async () => ({ responseData: { translatedText: "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY" } }),
+    });
+    await assert.rejects(() => api.translateDirect("อะไรก็ตาม", "th", "en"), /โควต้า/,
+      "quota-exhausted upstream must surface truthfully");
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });

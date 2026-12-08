@@ -3412,9 +3412,20 @@
     const hasActive = messages.some((m) => m && m.jobId &&
       (m.status === "running" || m.status === "queued"));
     if (!hasActive) {
+      // Cross-session guard: `messages` covers only the active session, but
+      // the queue (and ComfyUI) is shared across sessions. A running job from
+      // ANOTHER session must not be killed by this session's retry — ask the
+      // global queue first and skip the global stop while anything executes.
+      let globalRunning = 0;
       try {
-        await requestJson("/api/comfy/stop", { method: "POST" });
-      } catch (_) { /* stop is best-effort */ }
+        const stats = await requestJson("/api/jobs/queue");
+        globalRunning = Number(stats && stats.running) || 0;
+      } catch (_) { globalRunning = 0; }
+      if (!globalRunning) {
+        try {
+          await requestJson("/api/comfy/stop", { method: "POST" });
+        } catch (_) { /* stop is best-effort */ }
+      }
     }
     // Re-check after the await; never retry into a different session.
     if (activeSessionId !== sessionId) return;
@@ -4032,6 +4043,63 @@
     if (img) img.removeAttribute("src");
   }
 
+  // Browser-side translation fallback (direct MyMemory from this browser).
+  // The server's egress IP can exhaust the MyMemory daily quota and is
+  // blocked by Google's anti-bot page, while the viewer's own IP/quota
+  // usually still works. Same 450-char chunking + warning rejection as
+  // the server route; quota exhaustion surfaces truthfully in Thai.
+  const TRANSLATE_DIRECT_MAX = 450;
+  function decodeTranslateEntities(value) {
+    return String(value || "")
+      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+      .replace(/&quot;/g, '"')
+      .replace(/&(?:#39|apos);/g, "'")
+      .replace(/&amp;/g, "&");
+  }
+  function splitTranslateChunks(value, max) {
+    const chunks = [];
+    let rest = String(value);
+    while (rest.length > max) {
+      let cut = rest.lastIndexOf("\n", max);
+      if (cut <= 0) cut = rest.lastIndexOf(" ", max);
+      if (cut <= 0) cut = rest.lastIndexOf(".", max);
+      if (cut <= 0) cut = max;
+      const code = rest.charCodeAt(cut - 1);
+      if (code >= 0xd800 && code <= 0xdbff) cut--;
+      chunks.push(rest.slice(0, cut));
+      rest = rest.slice(cut);
+    }
+    if (rest) chunks.push(rest);
+    return chunks;
+  }
+  function isTranslateWarning(value) {
+    return /MYMEMORY WARNING|YOU USED ALL AVAILABLE|INVALID LANGUAGE PAIR|MAX ALLOWED QUERY|QUERY LENGTH/i
+      .test(String(value || ""));
+  }
+  async function translateDirect(text, from, to) {
+    const src = String(text || "").trim();
+    if (!src) throw new Error("empty");
+    const langpair = String(from || "th") + "|" + String(to || "en");
+    const parts = [];
+    for (const chunk of splitTranslateChunks(src, TRANSLATE_DIRECT_MAX)) {
+      const url = "https://api.mymemory.translated.net/get?q=" + encodeURIComponent(chunk) +
+        "&langpair=" + encodeURIComponent(langpair);
+      let data = {};
+      try { data = await (await fetch(url)).json(); } catch (_) { data = {}; }
+      const value = data && data.responseData && data.responseData.translatedText;
+      if (!value || isTranslateWarning(value)) {
+        if (/YOU USED ALL AVAILABLE/i.test(String(value || ""))) {
+          throw new Error("โควต้าแปลหมดวันนี้ ลองใหม่พรุ่งนี้");
+        }
+        throw new Error("translation unavailable");
+      }
+      parts.push(decodeTranslateEntities(value).trim());
+    }
+    const joined = parts.join("").trim();
+    if (!joined) throw new Error("translation empty");
+    return joined;
+  }
+
   async function translatePrompt(input) {
     const text = String(input && input.value ? input.value : "").trim();
     if (!text) { showNotice("พิมพ์ข้อความก่อนแปล"); return; }
@@ -4047,7 +4115,17 @@
       input.value = translated;
       showNotice("แปลเป็นอังกฤษแล้ว");
     } catch (error) {
-      showNotice("แปลไม่สำเร็จ: " + errorText(error));
+      // Server providers can both fail (quota/blocked IP); retry directly
+      // from this browser before giving up.
+      try {
+        input.value = await translateDirect(text, "th", "en");
+        showNotice("แปลเป็นอังกฤษแล้ว (ผ่านเบราว์เซอร์โดยตรง)");
+      } catch (directError) {
+        const msg = /โควต้า/.test(String(directError && directError.message))
+          ? String(directError.message)
+          : errorText(error);
+        showNotice("แปลไม่สำเร็จ: " + msg);
+      }
     } finally {
       if (button) button.disabled = false;
     }
@@ -4322,6 +4400,7 @@
     getAttachments() { return pendingFiles.slice(); },    // multi-image batch list
     getAttachmentCount() { return pendingFiles.length; },
     getPendingMask() { return pendingMask; },
+    translateDirect,
   };
   if (root) root.ChatUI = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
