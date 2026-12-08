@@ -30,13 +30,6 @@ async function main() {
   assert.ok(upscale.settings.some((s) => s.label === "Upscale Factor"),
     "Upscale preset must expose a different setting");
 
-  const realvis = data.presets.find((p) => p.name === "RealVisXL V5.0");
-  assert.ok(realvis, "RealVisXL V5.0 preset must exist");
-  assert.equal(realvis.requiredModels.length, 1);
-  const models = await (await fetch(base + "/api/models")).json();
-  const ckpt = models.models.find((m) => m.name.includes("RealVisXL_V5.0_fp16.safetensors"));
-  assert.ok(ckpt && Math.abs(ckpt.gb - 6.94) < 0.1, "RealVisXL checkpoint must show ~6.94GB");
-
   const bad = await fetch(base + "/api/presets/not-real");
   assert.equal(bad.status, 404);
 

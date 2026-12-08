@@ -700,16 +700,7 @@
     "gb": 0.25
   },
   
-  {
-    "id": "Y2hlY2twb2ludHM6OlNHMTYxMjIyL1JlYWxWaXNYTF9WNS4wL1JlYWxWaXNYTF9WNS4wX2ZwMTYuc2FmZXRlbnNvcnM",
-    "name": "SG161222/RealVisXL_V5.0/RealVisXL_V5.0_fp16.safetensors",
-    "type": "checkpoints",
-    "backend": "comfyui",
-    "repoId": "SG161222/RealVisXL_V5.0",
-    "filename": "RealVisXL_V5.0_fp16.safetensors",
-    "preset": "RealVisXL V5.0",
-    "gb": 6.94
-  },
+  
   {
     "id": "dW5ldDo6Q29tZnktT3JnL1F3ZW4tSW1hZ2UtMi4xL2RpZmZ1c2lvbl9tb2RlbHMvcXdlbl9pbWFnZV8yLjFfaW50OF9jb252cm90LnNhZmV0ZW5zb3Jz",
     "name": "Comfy-Org/Qwen-Image-2.1/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
