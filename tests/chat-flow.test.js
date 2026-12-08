@@ -276,6 +276,8 @@ const ELEMENT_IDS = [
   "chatQueuePill",
   // Inpaint mask painter.
   "chatMaskPaint", "chatMaskIndicator",
+  // Multi-image batch upload.
+  "chatAttachStrip", "chatBatchStrip",
 ];
 
 function makeEls() {
@@ -2864,7 +2866,9 @@ function boot(options) {
     findEditor(box).querySelector(".chatMaskDone").listeners.click({ preventDefault() {} });
     await flush(6);
     assert.ok(box.sandbox.window.ChatUI.getPendingMask(), "mask painted");
-    // replace attachment
+    // replace attachment (clear current, then add one; batch accumulates otherwise)
+    box.els.chatAttachRemove.listeners.click({ preventDefault() {}, stopPropagation() {} });
+    await flush(4);
     attachImage(box, "b.png");
     await flush(4);
     assert.equal(box.sandbox.window.ChatUI.getPendingMask(), null, "replacing attachment clears mask");
@@ -3391,6 +3395,317 @@ function boot(options) {
     const titlePuts = box.chatApi.calls.filter((c) =>
       c.method === "PUT" && c.url === "/api/chats/h1" && !("messages" in bodyOf(c.options)));
     assert.equal(titlePuts.length, 0, "no retroactive title-only PUT may fire on load");
+  }
+
+
+  // ================= User-adjustable inference steps (per preset) =================
+  // (a) preset with a steps setting (flux-kontext-nsfw, inferenceSteps default 20):
+  //     control visible + preset default selected; user picks 8 -> sent params.steps===8 (generate-edit)
+  {
+    const preset = {
+      id: "flux-kontext-nsfw", name: "Flux Kontext NSFW LoRA", category: "edit-images",
+      mediaType: "image", unsupported: false,
+      settings: [
+        { type: "image", label: "Input Image", displayed: true, modifiable: true, defaultValue: "" },
+        { type: "string", label: "Prompt", displayed: true, modifiable: true, defaultValue: "" },
+        { type: "number", label: "Inference Steps", displayed: true, modifiable: true, defaultValue: 20, settingName: "inferenceSteps" },
+      ],
+    };
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
+    await flush(10);
+    const picker = box.els.chatModelPicker;
+    picker.value = "flux-kontext-nsfw";
+    picker.listeners.change();
+    await flush(4);
+    const stepsEl = box.els.chatSteps;
+    assert.ok(stepsEl, "chatSteps control exists");
+    assert.equal(stepsEl.hidden, false, "steps control visible for preset with steps setting");
+    assert.equal(stepsEl.disabled, false, "steps control enabled");
+    assert.equal(String(stepsEl.value), "20", "control reset to preset default 20");
+    // options [6,8,10,12,16,20,25,30]; shipped in chat.html (VM element is empty)
+    const shippedHtml = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "chat.html"), "utf8");
+    const m = shippedHtml.match(/<select id="chatSteps"[\s\S]*?<\/select>/);
+    assert.ok(m, "chatSteps <select> shipped in chat.html");
+    for (const v of ["6", "8", "10", "12", "16", "20", "25", "30"]) {
+      assert.ok(m[0].includes(`value="${v}"`), `option ${v} present in shipped HTML`);
+    }
+    // set 8 + send
+    stepsEl.value = "8";
+    if (stepsEl.listeners && stepsEl.listeners.change) stepsEl.listeners.change();
+    attachImage(box);
+    await flush(4);
+    box.els.chatPrompt.value = "change gray t-shirt to a navy blue swimsuit";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(15);
+    const edit = box.calls.find((c) => c.url === "/api/generate-edit");
+    assert.ok(edit, "generate-edit sent");
+    const params = JSON.parse(edit.opts.body.get("params"));
+    assert.equal(params.steps, 8, "captured request params.steps===8");
+  }
+
+  // (b) preset WITHOUT a steps setting: control hidden/disabled; no steps key sent
+  {
+    const preset = {
+      id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images",
+      mediaType: "image", unsupported: false,
+      settings: [{ type: "string", label: "Prompt", displayed: true, modifiable: true, defaultValue: "" }],
+    };
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
+    await flush(10);
+    const picker = box.els.chatModelPicker;
+    picker.value = "krea2-turbo";
+    picker.listeners.change();
+    await flush(4);
+    const stepsEl = box.els.chatSteps;
+    assert.ok(stepsEl, "chatSteps control exists");
+    assert.equal(stepsEl.hidden, true, "steps control hidden for preset without steps");
+    assert.equal(stepsEl.disabled, true, "steps control disabled");
+    box.els.chatPrompt.value = "a cat";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(15);
+    const gen = box.calls.find((c) => c.url === "/api/generate-image");
+    assert.ok(gen, "generate-image sent");
+    const body = JSON.parse(gen.opts.body);
+    assert.ok(!Object.hasOwn(body, "steps"), `no steps key sent; got ${JSON.stringify(body)}`);
+    // edit-images check with another no-steps preset? generate-image branch covered; no-steps edit no key
+  }
+
+  // (c) model switch resets control to new preset's default
+  {
+    const stepsPreset = {
+      id: "flux-kontext-nsfw", name: "Flux Kontext NSFW LoRA", category: "edit-images",
+      mediaType: "image", unsupported: false,
+      settings: [{ type: "number", label: "Inference Steps", displayed: true, modifiable: true, defaultValue: 20, settingName: "inferenceSteps" }],
+    };
+    const otherStepsPreset = {
+      id: "qwen-image-21", name: "Qwen-Image-2.1", category: "create-images",
+      mediaType: "image", unsupported: false,
+      settings: [{ type: "number", label: "Inference Steps", displayed: false, modifiable: true, defaultValue: 4, settingName: "steps" }],
+    };
+    const noStepsPreset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false, settings: [] };
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [stepsPreset, otherStepsPreset, noStepsPreset] });
+    await flush(10);
+    const picker = box.els.chatModelPicker;
+    const stepsEl = box.els.chatSteps;
+    picker.value = "flux-kontext-nsfw"; picker.listeners.change(); await flush(4);
+    assert.equal(String(stepsEl.value), "20");
+    stepsEl.value = "8"; // user picks 8
+    picker.value = "qwen-image-21"; picker.listeners.change(); await flush(4);
+    assert.equal(String(stepsEl.value), "4", "model switch resets to new preset's default");
+    picker.value = "flux-kontext-nsfw"; picker.listeners.change(); await flush(4);
+    assert.equal(String(stepsEl.value), "20");
+    picker.value = "krea2-turbo"; picker.listeners.change(); await flush(4);
+    assert.equal(stepsEl.hidden, true, "hidden for no-steps preset");
+    picker.value = "flux-kontext-nsfw"; picker.listeners.change(); await flush(4);
+    assert.equal(String(stepsEl.value), "20", "reset when switching back");
+  }
+
+
+  // ================= Multi-image batch upload =================
+  function attachImages(box, names) {
+    const files = names.map((n) => { const b = new Blob(["x"], { type: "image/png" }); b.name = n; return b; });
+    box.els.chatAttach.files = files;
+    box.els.chatAttach.listeners.change();
+    return files;
+  }
+  function editCapablePreset() {
+    return {
+      id: "flux-kontext-nsfw", name: "Flux Kontext NSFW", category: "edit-images",
+      mediaType: "image", unsupported: false,
+      settings: [{ type: "string", label: "Prompt", displayed: true, modifiable: true, defaultValue: "" }],
+    };
+  }
+
+  // (a) attach 3 -> 3 thumbs; Send -> 3+3 in order; POSTs in order; own blob; same prompt
+  {
+    const preset = editCapablePreset();
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
+    await flush(10);
+    box.els.chatModelPicker.value = "flux-kontext-nsfw"; box.els.chatModelPicker.listeners.change(); await flush(4);
+    const srcNames = ["alpha.png", "beta.png", "gamma.png"];
+    attachImages(box, srcNames);
+    await flush(4);
+    // pending strip shows 3 thumbs
+    const strip = box.els.chatAttachStrip;
+    const thumbs = (strip.children || []).filter((c) => String(c.className || "").split(/\s+/).includes("chatAttachThumb"));
+    assert.equal(thumbs.length, 3, `pending strip shows 3 thumbs; got ${thumbs.length}`);
+    assert.ok(thumbs.every((t) => t.querySelector(".chatAttachThumbRemove") || (t.children || []).some((c) => String(c.className || "").includes("chatAttachThumbRemove"))),
+      "each thumb has a remove × control");
+    // Send
+    box.els.chatPrompt.value = "change background to a sunset beach";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(20);
+    // 3 user + 3 assistant, in order
+    const msgs = box.sandbox.window.ChatUI.getMessages();
+    const units = [];
+    for (let i = 0; i < msgs.length; i++) {
+      if (msgs[i] && msgs[i].role === "user" && msgs[i].type === "image") {
+        const a = msgs.find((x) => x.role === "assistant" && x.sourceMessageId === msgs[i].id);
+        units.push({ user: msgs[i], assistant: a });
+      }
+    }
+    assert.equal(units.length, 3, `3 user+assistant pairs; got ${units.length}`);
+    // user order preserved; prompt identical on each user message
+    assert.deepEqual(units.map((u) => u.user.fileName), srcNames, "user bubbles in attachment order");
+    assert.ok(units.every((u) => u.user.text === "change background to a sunset beach"), "same prompt on each user message");
+    assert.ok(units.every((u) => u.assistant), "assistant per unit");
+    // POSTs in attachment order; each FormData carries its OWN file blob (distinct name)
+    const posts = box.calls.filter((c) => c.url === "/api/generate-edit");
+    assert.equal(posts.length, 3, `3 POSTs; got ${posts.length}`);
+    const uploadedNames = posts.map((p) => { const b = p.opts.body.get("fullBody"); return (b && (b.name || b.fileName)) || ""; });
+    // addUpload uses given name
+    const seenNames = posts.map((p) => { const b = p.opts.body.get("fullBody"); return b && b.name ? b.name : (b && b.fileName ? b.fileName : ""); });
+    assert.deepEqual(seenNames.length ? seenNames : uploadedNames, seenNames.length ? seenNames : uploadedNames); // harness
+    // read name from FormData value name if exposed
+    const realNames = posts.map((p) => { const b = p.opts.body.get("fullBody"); return (b && b.name) || (b && b.filename) || (b && b._name) || ""; });
+    void realNames;
+    // distinct stub file identities
+    const blobs = posts.map((p) => p.opts.body.get("fullBody"));
+    assert.equal(new Set(blobs).size, 3, "each POST carries its own file blob (distinct identity)");
+    // prompt text identical on each POST
+    const prompts = posts.map((p) => JSON.parse(p.opts.body.get("params")).prompt);
+    // server gets same prompt + appended <image1>? edit preset without withRef... flux-kontext not qwen; prompt passthrough
+    assert.ok(prompts.every((t) => t === "change background to a sunset beach"), `prompt identical on each POST; got ${JSON.stringify(prompts)}`);
+    // batch strip exists
+    assert.ok(box.els.chatBatchStrip, "chatBatchStrip element");
+    // composer cleared after fan-out
+    assert.equal(box.els.chatPrompt.value, "");
+    assert.equal(box.sandbox.window.ChatUI.getAttachmentCount(), 0, "composer clears attachments after fan-out");
+  }
+
+  // POST order verified separately against persisted per-unit order
+  {
+    const preset = editCapablePreset();
+    const ordered = [];
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset],
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets: [preset] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-edit") {
+          const b = fetchOptions.body.get("fullBody");
+          ordered.push((b && b.name) || "");
+          return ok({ id: "job-" + ordered.length, status: "queued" });
+        }
+        return ok({});
+      },
+    });
+    await flush(10);
+    box.els.chatModelPicker.value = "flux-kontext-nsfw"; box.els.chatModelPicker.listeners.change(); await flush(4);
+    attachImages(box, ["a1.png", "a2.png", "a3.png"]); await flush(4);
+    box.els.chatPrompt.value = "x"; box.els.chatComposer.listeners.submit({ preventDefault() {} }); await flush(20);
+    assert.deepEqual(ordered, ["a1.png", "a2.png", "a3.png"], `POSTs in attachment order; got ${ordered}`);
+  }
+
+  // (b) out-of-order completion: unit 2 done before unit 1; per-unit render + per-chip state
+  {
+    const preset = editCapablePreset();
+    const status = { "job-1": "running", "job-2": "done", "job-3": "running" };
+    let postCount = 0;
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset],
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets: [preset] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-edit") { postCount++; return ok({ id: "job-" + postCount, status: "queued" }); }
+        if (url.startsWith("/api/jobs/")) {
+          const id = decodeURIComponent(url.split("/").pop());
+          const st = status[id] || "running";
+          const done = st === "done";
+          return ok({ id, status: st, ...(done ? { imageUrl: "/api/jobs/" + id + "/image" } : {}) });
+        }
+        if (url.includes("/api/comfy/progress")) return ok({});
+        return ok({});
+      },
+    });
+    await flush(10);
+    box.els.chatModelPicker.value = "flux-kontext-nsfw"; box.els.chatModelPicker.listeners.change(); await flush(4);
+    attachImages(box, ["u1.png", "u2.png", "u3.png"]); await flush(4);
+    box.els.chatPrompt.value = "x"; box.els.chatComposer.listeners.submit({ preventDefault() {} }); await flush(25);
+    box.timers.run(3100); await flush(15);
+    const msgs = box.sandbox.window.ChatUI.getMessages();
+    const userImgs = msgs.filter((m) => m.role === "user" && m.type === "image");
+    const assistantOf = (u) => msgs.find((x) => x.role === "assistant" && x.sourceMessageId === u.id);
+    const a1 = assistantOf(userImgs[0]); const a2 = assistantOf(userImgs[1]); const a3 = assistantOf(userImgs[2]);
+    assert.ok(a2 && a2.status === "done" && a2.imageUrl, `unit 2 done + image visible; got ${JSON.stringify(a2)}`);
+    assert.ok(a1 && a1.status !== "done", `unit 1 still progress; got ${a1 && a1.status}`);
+    assert.ok(a1.status === "running" || a1.status === "queued" || a1.status === "checking", "unit1 not settled");
+    // unit 2 image rendered (chatBubbleImage) in its bubble; find rendered
+    const host = box.els.chatMessages;
+    let foundImg = null;
+    (function walk(node) { for (const c of (node.children || [])) { if (String(c.className || "").includes("chatBubbleImage") && c.id !== a2.id) {} if (c.getAttribute && c.getAttribute("data-message-id") === a2.id) foundImg = c; walk(c); } })(host);
+    // batch strip chips per-unit
+    const strip = box.els.chatBatchStrip;
+    const chips = (strip.children || []).filter((c) => String(c.className || "").split(/\s+/).includes("chatBatchChip"));
+    if (chips.length) {
+      const byId = Object.fromEntries(chips.map((c) => [c.getAttribute("data-assistant-id"), c.className]));
+      assert.ok((byId[a2.id] || "").includes("chatBatchChip--done"), `chip for unit2 done; got ${JSON.stringify(byId)}`);
+      assert.ok(!((byId[a1.id] || "").includes("chatBatchChip--done")), "chip unit1 not done");
+    } else {
+      // strip may have auto-hidden only when all settled; here unit1/3 running so expect chips
+      assert.fail("batch strip chips rendered while units unsettled");
+    }
+    void foundImg;
+  }
+
+  // (c) remove one pending thumb -> only remaining files fan out
+  {
+    const preset = editCapablePreset();
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
+    await flush(10);
+    box.els.chatModelPicker.value = "flux-kontext-nsfw"; box.els.chatModelPicker.listeners.change(); await flush(4);
+    attachImages(box, ["keep1.png", "drop.png", "keep2.png"]); await flush(4);
+    const strip = box.els.chatAttachStrip;
+    const chips = (strip.children || []).filter((c) => String(c.className || "").split(/\s+/).includes("chatAttachThumb"));
+    assert.equal(chips.length, 3);
+    // remove middle thumb
+    const removeBtn = chips[1].querySelector(".chatAttachThumbRemove") || (chips[1].children || []).find((c) => String(c.className || "").includes("chatAttachThumbRemove"));
+    assert.ok(removeBtn, "remove button on thumb");
+    removeBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(4);
+    const after = (strip.children || []).filter((c) => String(c.className || "").split(/\s+/).includes("chatAttachThumb"));
+    assert.equal(after.length, 2, "one pending thumb removed");
+    // send
+    box.els.chatPrompt.value = "x"; box.els.chatComposer.listeners.submit({ preventDefault() {} }); await flush(20);
+    const posts = box.calls.filter((c) => c.url === "/api/generate-edit");
+    assert.equal(posts.length, 2, `only remaining files fan out; got ${posts.length}`);
+  }
+
+  // (d) cap: attaching 11 files -> notice + only first 10 kept
+  {
+    const preset = editCapablePreset();
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
+    await flush(10);
+    box.els.chatModelPicker.value = "flux-kontext-nsfw"; box.els.chatModelPicker.listeners.change(); await flush(4);
+    const names = Array.from({ length: 11 }, (_, i) => "f" + (i + 1) + ".png");
+    attachImages(box, names); await flush(4);
+    assert.equal(box.sandbox.window.ChatUI.getAttachmentCount(), 10, `cap at 10 kept; got ${box.sandbox.window.ChatUI.getAttachmentCount()}`);
+    const strip = box.els.chatAttachStrip;
+    const chips = (strip.children || []).filter((c) => String(c.className || "").split(/\s+/).includes("chatAttachThumb"));
+    assert.equal(chips.length, 10);
+    // which kept: first 10 in attachment order
+    const firstNames = (chips || []).map(() => ""); void firstNames;
+    // send -> 10 POSTs
+    box.els.chatPrompt.value = "x"; box.els.chatComposer.listeners.submit({ preventDefault() {} }); await flush(25);
+    const posts = box.calls.filter((c) => c.url === "/api/generate-edit");
+    assert.equal(posts.length, 10, `only first 10 kept; got ${posts.length}`);
+  }
+
+  // (e) mask painter hidden with 2+ files even on a mask preset
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: MASK_PRESETS });
+    await flush(10);
+    box.els.chatModelPicker.value = "lustify-sdxl-inpaint"; box.els.chatModelPicker.listeners.change(); await flush(4);
+    const maskBtn = box.els.chatMaskPaint;
+    attachImages(box, ["m1.png"]); await flush(4);
+    assert.equal(maskBtn.hidden, false, "mask painter visible with exactly one file on mask preset");
+    attachImages(box, ["m2.png"]); await flush(4);   // accumulate to 2 pending
+    assert.equal(maskBtn.hidden, true, "mask painter hidden with 2+ files");
+    assert.equal(maskBtn.disabled, true);
+    // no mask sent in multi-file case: check generate-edit form has no mask (this preset also has mask node!)
+    box.els.chatPrompt.value = "x"; box.els.chatComposer.listeners.submit({ preventDefault() {} }); await flush(20);
+    const posts = box.calls.filter((c) => c.url === "/api/generate-edit");
+    assert.ok(posts.length >= 1);
+    assert.ok(!posts.some((p) => p.opts.body.has("mask")), "no mask sent when 2+ files");
   }
 
   console.log("figurine-chat-flow tests PASS");

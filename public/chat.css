@@ -354,10 +354,33 @@ body {
 }
 .chatCancelJob:hover { background: #fff4f3; }
 .chatCancelJob:disabled { opacity: 0.5; cursor: default; }
-.chatAttachPreviewWrap { display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.9rem 0; background: var(--glass); }
+.chatAttachPreviewWrap { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0.4rem 0.9rem 0; background: var(--glass); }
 .chatAttachPreviewWrap[hidden] { display: none; }
 .chatAttachPreview { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); box-shadow: var(--shadow); }
 .chatAttachRemove { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 50%; background: #fff; color: #b3261e; font-size: 1.1rem; line-height: 1; cursor: pointer; }
+
+/* Multi-image pending strip + per-file thumbs */
+.chatAttachStrip { display: flex; flex-wrap: wrap; gap: 0.4rem; width: 100%; }
+.chatAttachThumb { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.15rem; width: 72px; }
+.chatAttachThumbImg { width: 56px; height: 56px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); }
+.chatAttachThumbImg.isHeicPlaceholder { opacity: 0.6; }
+.chatAttachThumbName { max-width: 72px; font-size: 0.62rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chatAttachThumbRemove { position: absolute; top: -4px; right: 4px; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; background: #fff; color: #b3261e; font-size: 0.85rem; line-height: 1; cursor: pointer; padding: 0; }
+.chatAttachThumbRemove:hover { background: #fff3f2; }
+/* Batch status strip */
+.chatBatchStrip { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.4rem 0.9rem 0; background: var(--glass); }
+.chatBatchStrip[hidden] { display: none; }
+.chatBatchChip { display: inline-flex; align-items: center; gap: 0.4rem; max-width: 100%; min-height: 32px; padding: 0.25rem 0.55rem; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font: inherit; font-size: 0.72rem; cursor: pointer; }
+.chatBatchChipThumb { width: 22px; height: 22px; object-fit: cover; border-radius: 5px; background: var(--soft); flex: none; }
+.chatBatchChipThumb.isEmpty { opacity: 0.4; }
+.chatBatchChipName { max-width: 90px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chatBatchChipState { color: var(--muted); white-space: nowrap; }
+.chatBatchChip--queued { border-color: rgba(10,132,255,.25); background: rgba(10,132,255,.08); }
+.chatBatchChip--running { border-color: rgba(10,132,255,.4); background: rgba(10,132,255,.12); }
+.chatBatchChip--done { border-color: rgba(34,197,94,.4); background: rgba(34,197,94,.12); }
+.chatBatchChip--failed { border-color: rgba(179,38,30,.4); background: rgba(179,38,30,.08); }
+.chatBatchChip--done .chatBatchChipState { color: #15803d; }
+.chatBatchChip--failed .chatBatchChipState { color: #b3261e; }
 /* Inpaint mask painter */
 .chatMaskPaint {
   min-height: 32px; padding: 0.3rem 0.7rem; flex: none;

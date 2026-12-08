@@ -79,14 +79,16 @@
       มีงานอยู่ในคิว — ส่งเพิ่มได้
     </div>
     <div id="chatAttachPreviewWrap" class="chatAttachPreviewWrap" hidden>
-      <img id="chatAttachPreview" class="chatAttachPreview" alt="ภาพที่เลือก">
+      <div id="chatAttachStrip" class="chatAttachStrip" aria-label="ไฟล์ที่แนบ"></div>
+      <img id="chatAttachPreview" class="chatAttachPreview" alt="ภาพที่เลือก" hidden>
       <button id="chatAttachRemove" type="button" class="chatAttachRemove" aria-label="ลบภาพที่เลือก">×</button>
       <span id="chatMaskIndicator" class="chatMaskIndicator" hidden>มีมาสก์</span>
       <button id="chatMaskPaint" type="button" class="chatMaskPaint" hidden title="วาดมาสก์บริเวณที่ต้องการให้ AI แก้ไข">วาดมาสก์</button>
     </div>
+    <div id="chatBatchStrip" class="chatBatchStrip" role="list" hidden></div>
     <form id="chatComposer">
       <button id="chatAttachButton" type="button" class="chatAttach" aria-label="แนบภาพ">＋</button>
-      <input id="chatAttach" name="attach" type="file" accept="image/*,.heic,.heif,image/heic,image/heif" class="chatAttachInput">
+      <input id="chatAttach" name="attach" type="file" accept="image/*,.heic,.heif,image/heic,image/heif" class="chatAttachInput" multiple>
       <textarea id="chatPrompt" name="prompt" rows="1" placeholder="พิมพ์ข้อความ..."></textarea>
       <button id="chatTranslate" type="button" title="แปลไทยเป็นอังกฤษ"><span class="chatTranslateFull">แปล TH→EN</span><span class="chatTranslateShort">แปล</span></button>
       <button id="chatSend" type="submit">ส่ง</button>

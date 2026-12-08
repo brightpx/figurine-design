@@ -23,8 +23,12 @@
   };
 
   let messages = [];
-  let pendingFile = null;
+  // Multi-image batch: up to MAX_ATTACH_FILES pending image files (ordered);
+  // one Send fans out one queued unit per file. `mask` only in exactly-one case.
+  const MAX_ATTACH_FILES = 10;
+  let pendingFiles = [];
   // Painted inpaint mask (PNG Blob) for the current attachment, sent as `mask`.
+  // Only ever set when exactly ONE file is pending.
   let pendingMask = null;
   let onSend = null;
   // Server-backed session lifecycle state.
@@ -90,7 +94,7 @@
   let presetsReady = Promise.resolve();
   let presetsSettled = false;
   let batching = false;
-  let attachObjectUrl = null;
+  let attachObjectUrls = [];   // per pending-thumbnail object URLs; revoked on re-render/clear
   // Serializes only the job-creation phase (requirements scan + POST) in
   // bubble order, so rapid consecutive sends cannot overtake each other.
   // Generation itself still runs server-side, one job at a time.
@@ -1005,7 +1009,7 @@
   function resetComposerDraft() {
     const prompt = byId("chatPrompt");
     if (prompt) prompt.value = "";
-    pendingFile = null;
+    pendingFiles = [];
     pendingMask = null;
     sourceFiles.clear();
     maskBlobs.clear();
@@ -1391,6 +1395,119 @@
     return messages;
   }
 
+  // ---- Multi-image batch status strip ---------------------------------------
+  // One chip per unit; state derived from each unit's assistant bubble (fed by
+  // existing `updateMessage` poll/reconcile hooks); click scrolls to bubble;
+  // auto-hides when ALL units are settled (done/failed).
+  let batchUnits = [];
+
+  function beginBatchStrip(_total) {
+    batchUnits = [];
+    renderBatchStrip();
+  }
+
+  function trackBatchUnit(msg, assistant, file, index, total) {
+    if (!assistant) return;
+    let name = (file && file.name) || msg.fileName || "";
+    if (!name) name = msg.text ? String(msg.text).slice(0, 24) : (msg.type === "image" ? `ภาพ ${index + 1}` : `งาน ${index + 1}`);
+    batchUnits.push({
+      assistantId: String(assistant.id || ""),
+      sourceMessageId: String(msg.id || ""),
+      name: String(name),
+      isImage: !!file || msg.type === "image",
+      index, total,
+    });
+  }
+
+  function batchChipState(m) {
+    if (!m) return "queued";
+    if (m.status === "done") return "done";
+    if (m.status === "failed") return "failed";
+    if (m.status === "running") return "running";
+    return "queued";   // checking / queued
+  }
+
+  function batchChipLabel(state) {
+    return { queued: "ต่อคิว", running: "กำลังทำ", done: "เสร็จ", failed: "พลาด" }[state] || "ต่อคิว";
+  }
+
+  function renderBatchStrip() {
+    const strip = byId("chatBatchStrip");
+    if (!strip) return;
+    if (!batchUnits.length) {
+      strip.hidden = true;
+      if (typeof strip.replaceChildren === "function") strip.replaceChildren();
+      else while (strip.children && strip.children.length && typeof strip.removeChild === "function") strip.removeChild(strip.children[0]);
+      return;
+    }
+    strip.hidden = false;
+    const chips = batchUnits.map((u, i) => {
+      const m = getMessage(u.assistantId);
+      const state = batchChipState(m);
+      const label = batchChipLabel(state);
+      const chip = doc && typeof doc.createElement === "function" ? doc.createElement("button") : null;
+      if (!chip) return null;
+      chip.type = "button";
+      chip.className = "chatBatchChip chatBatchChip--" + state;
+      if (typeof chip.setAttribute === "function") { chip.setAttribute("role", "listitem"); chip.setAttribute("data-assistant-id", u.assistantId); chip.setAttribute("data-unit", String(u.index != null ? u.index : i)); }
+      // thumbnail (user image) + name + state
+      const srcMsg = getMessage(u.sourceMessageId);
+      const thumb = doc.createElement("img");
+      thumb.className = "chatBatchChipThumb";
+      thumb.alt = "";
+      const imgUrl = (srcMsg && (srcMsg.imageUrl || srcMsg.thumbnail)) || u.thumbnail || "";
+      if (imgUrl) { const safe = safeImageUrl(imgUrl) || imgUrl; thumb.src = safe; }
+      else if (thumb.classList) thumb.classList.add("isEmpty");
+      chip.appendChild(thumb);
+      const nameEl = doc.createElement("span"); nameEl.className = "chatBatchChipName"; nameEl.textContent = u.name;
+      chip.appendChild(nameEl);
+      const stateEl = doc.createElement("span"); stateEl.className = "chatBatchChipState";
+      // progress %/step when available
+      let prog = "";
+      if (state === "running" && m) {
+        if (m.progressText) prog = String(m.progressText); else if (m.progressPct != null) prog = Math.round(Number(m.progressPct) || 0) + "%";
+      } else if (state === "queued" && m && m.queue) {
+        const contextApi = root && root.ChatContext;
+        if (contextApi && typeof contextApi.queueLabel === "function") prog = String(contextApi.queueLabel(m) || "");
+      }
+      stateEl.textContent = prog ? label + " · " + prog : label;
+      chip.appendChild(stateEl);
+      chip.addEventListener("click", (event) => {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        scrollToMessage(u.assistantId);
+      });
+      return chip;
+    }).filter(Boolean);
+    if (typeof strip.replaceChildren === "function") strip.replaceChildren(...chips);
+    else {
+      while (strip.children && strip.children.length && typeof strip.removeChild === "function") strip.removeChild(strip.children[0]);
+      for (const c of chips) if (typeof strip.appendChild === "function") strip.appendChild(c);
+    }
+  }
+
+  function syncBatchStrip() {
+    if (!batchUnits.length) return;
+    renderBatchStrip();
+    const allSettled = batchUnits.every((u) => {
+      const m = getMessage(u.assistantId);
+      return m && (m.status === "done" || m.status === "failed");
+    });
+    if (allSettled) { batchUnits = []; renderBatchStrip(); }
+  }
+
+  function scrollToMessage(id) {
+    if (!id || !doc) return;
+    let el = null;
+    if (typeof doc.querySelector === "function") { try { el = doc.querySelector('[data-message-id="' + id + '"]'); } catch (_) { el = null; } }
+    if (!el) {
+      const host = byId("chatMessages");
+      const walk = (node) => { for (const c of (node.children || [])) { if (String(c.getAttribute && c.getAttribute("data-message-id")) === String(id)) return c; const hit = walk(c); if (hit) return hit; } return null; };
+      if (host) { try { el = walk(host); } catch (_) { el = null; } }
+    }
+    if (el && typeof el.scrollIntoView === "function") { try { el.scrollIntoView({ block: "center" }); } catch (_) { try { el.scrollIntoView(); } catch (__) { /* noop */ } } }
+  }
+
   function append(msg) {
     if (!msg || typeof msg !== "object") return msg;
     messages.push(msg);
@@ -1469,6 +1586,7 @@
     messages[index] = Object.assign({}, messages[index], changes || {});
     if (!batching && (structural || !patchMessage(id, changes || {}))) render(messages);
     persist(messages);
+    syncBatchStrip();   // batch chips mirror per-unit assistant state from existing poll/reconcile
     return messages[index];
   }
 
@@ -1509,6 +1627,14 @@
     const index = messages.findIndex((item) => item && item.id === source.id);
     const uptoSource = index >= 0 ? messages.slice(0, index + 1) : messages;
     const context = contextApi.buildContext(uptoSource, message.presetId, message.resolution);
+    // Multi-image batch: each unit is an INDEPENDENT generation of the SAME
+    // prompt on ITS image; do not accumulate sibling units' prompts (nor pick
+    // a sibling's attachment as `inputImage` source). `sourceBlob(file,...)`
+    // receives this unit's own file; `context.inputImage` is only a fallback.
+    if (message.batch) {
+      context.prompt = String(message.text || "");
+      context.inputImage = (source.type === "image" && source.imageUrl) ? source.imageUrl : null;
+    }
     const preset = localPreset(String(message.presetId || ""));
     const needsSourceImage = outputType(String(message.presetId || "")) === "model3d" ||
       !!(preset && preset.category === "edit-images");
@@ -1567,7 +1693,8 @@
   function refreshMaskUI() {
     const btn = byId("chatMaskPaint");
     const indicator = byId("chatMaskIndicator");
-    const hasImage = !!pendingFile;
+    // Mask painter only in the exactly-one-file case on a mask-consuming preset.
+    const hasImage = pendingFiles.length === 1;
     const canPaint = hasImage && workflowConsumesMask(selectedPreset()) && canvasMaskSupported();
     if (btn) {
       btn.hidden = !canPaint;
@@ -1768,7 +1895,8 @@
   }
 
   async function openMaskPainter() {
-    const file = pendingFile;
+    // Only when EXACTLY ONE file is pending (multi-image batches send no mask).
+    const file = pendingFiles.length === 1 ? pendingFiles[0] : null;
     if (!file || !doc || !canvasMaskSupported()) return;
     closeMaskEditor();
 
@@ -2562,7 +2690,7 @@
     if (assistant) return assistant;
     const preset = presetsById.get(String(presetId || ""));
     assistant = {
-      id: newId(),
+      id: message.assistantId || newId(),   // multi-image batch passes per-unit id
       role: "assistant",
       type: presetId ? outputType(presetId) : "image",
       status: "checking",
@@ -3472,34 +3600,94 @@
     void input;
     const button = byId("chatAttachButton");
     if (button && button.classList) {
-      if (pendingFile) button.classList.add("hasImage");
+      if (pendingFiles.length) button.classList.add("hasImage");
       else button.classList.remove("hasImage");
     }
     refreshMaskUI();
   }
 
-  function showAttachPreview(file) {
-    const wrap = byId("chatAttachPreviewWrap");
-    const img = byId("chatAttachPreview");
-    if (!wrap || !img) return;
-    if (attachObjectUrl && root && root.URL && typeof root.URL.revokeObjectURL === "function") {
-      root.URL.revokeObjectURL(attachObjectUrl);
-      attachObjectUrl = null;
+  function revokeAttachObjectUrls() {
+    if (root && root.URL && typeof root.URL.revokeObjectURL === "function") {
+      for (const url of attachObjectUrls) { try { root.URL.revokeObjectURL(url); } catch (_) { /* noop */ } }
     }
-    if (!file) {
-      wrap.hidden = true;
-      if (typeof img.removeAttribute === "function") img.removeAttribute("src");
+    attachObjectUrls = [];
+  }
+
+  function renderAttachStrip(list) {
+    const wrap = byId("chatAttachPreviewWrap");
+    if (!wrap) return;
+    const strip = byId("chatAttachStrip");
+    revokeAttachObjectUrls();
+    const files = Array.isArray(list) ? list : (list ? [list] : []);
+    wrap.hidden = files.length === 0;
+    // Legacy single preview element: kept in DOM for compatibility; per-file
+    // thumbs render into #chatAttachStrip. Hide legacy preview.
+    const legacyImg = byId("chatAttachPreview");
+    if (legacyImg) { if (typeof legacyImg.removeAttribute === "function") legacyImg.removeAttribute("src"); legacyImg.hidden = true; }
+    if (!strip) {
+      // Fallback: render legacy single preview for environments without strip.
+      if (!files.length || !legacyImg) return;
+      legacyImg.hidden = false; wrap.hidden = false;
+      const file = files[0];
+      if (!isHeic(file)) {
+        if (root && root.URL && typeof root.URL.createObjectURL === "function") {
+          const url = root.URL.createObjectURL(file); attachObjectUrls.push(url); legacyImg.src = url;
+        } else if (typeof FileReader !== "undefined") {
+          const reader = new FileReader(); reader.onload = () => { legacyImg.src = String(reader.result || ""); }; reader.readAsDataURL(file);
+        }
+      }
       return;
     }
-    if (root && root.URL && typeof root.URL.createObjectURL === "function") {
-      attachObjectUrl = root.URL.createObjectURL(file);
-      img.src = attachObjectUrl;
-      wrap.hidden = false;
-    } else if (typeof FileReader !== "undefined") {
-      const reader = new FileReader();
-      reader.onload = () => { img.src = String(reader.result || ""); wrap.hidden = false; };
-      reader.readAsDataURL(file);
-    }
+    if (typeof strip.replaceChildren === "function") strip.replaceChildren();
+    else while (strip.children && strip.children.length) { if (typeof strip.removeChild === "function") strip.removeChild(strip.children[0]); else break; }
+    files.forEach((file, index) => {
+      if (!doc || typeof doc.createElement !== "function") return;
+      const chip = doc.createElement("span");
+      chip.className = "chatAttachThumb";
+      const img = doc.createElement("img");
+      img.className = "chatAttachThumbImg";
+      img.alt = String((file && file.name) || "ภาพ");
+      if (isHeic(file)) { if (img.classList) img.classList.add("isHeicPlaceholder"); }
+      else if (root && root.URL && typeof root.URL.createObjectURL === "function") {
+        try { const url = root.URL.createObjectURL(file); attachObjectUrls.push(url); img.src = url; } catch (_) { /* placeholder */ }
+      } else if (typeof FileReader !== "undefined") {
+        const reader = new FileReader(); reader.onload = () => { img.src = String(reader.result || ""); }; reader.readAsDataURL(file);
+      }
+      chip.appendChild(img);
+      const nameEl = doc.createElement("span");
+      nameEl.className = "chatAttachThumbName";
+      nameEl.textContent = String((file && file.name) || ("ภาพ " + (index + 1))); // name; no injection
+      chip.appendChild(nameEl);
+      const rm = doc.createElement("button");
+      rm.type = "button";
+      rm.className = "chatAttachThumbRemove";
+      rm.textContent = "×";
+      rm.setAttribute("aria-label", "ลบภาพ");
+      if (typeof rm.setAttribute === "function") rm.setAttribute("title", "ลบภาพ");
+      rm.addEventListener("click", (event) => {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        removePendingFileAt(index);
+      });
+      chip.appendChild(rm);
+      strip.appendChild(chip);
+    });
+  }
+
+  function showAttachPreview(files) {
+    renderAttachStrip(files);
+  }
+
+  function removePendingFileAt(index) {
+    const i = Number(index);
+    if (!Number.isInteger(i) || i < 0 || i >= pendingFiles.length) return;
+    pendingFiles.splice(i, 1);
+    // removing/replacing any attachment clears painted mask (only exists in exactly-one case)
+    clearPendingMask();   // clearPendingMask refreshes UI
+    renderAttachStrip(pendingFiles);
+    const attach = byId("chatAttach");
+    if (attach) { attach.value = ""; }
+    refreshAttach(attach);
   }
 
   async function copyText(value) {
@@ -3586,11 +3774,12 @@
     const input = byId("chatPrompt");
     if (!input) return;
     const text = String(input.value || "").trim();
-    const file = pendingFile;
-    // Snapshot the painted inpaint mask at submit time (like file/sessionId).
-    const mask = pendingMask;
+    // Snapshot pending images at submit time (like sessionId/file); ordered; cap MAX_ATTACH_FILES.
+    const files = pendingFiles.slice(0, MAX_ATTACH_FILES);
+    // Snapshot the painted inpaint mask at submit time; only ever set when exactly ONE file pending.
+    const mask = files.length === 1 ? pendingMask : null;
     // Prompt-less sends are valid when an image is attached (e.g. the 3D flow).
-    if (!text && !file) return;
+    if (!text && !files.length) return;
 
     // Snapshot user-adjustable inference steps at SUBMIT time (a mid-flight
     // model switch must not retarget). Sent ONLY when the selected preset
@@ -3613,42 +3802,72 @@
     const resolution = byId("chatResolution");
     const resRaw = resolution ? String(resolution.value || "") : "";
     const requested = /^\d+x\d+$/.test(resRaw) ? resRaw : Number(resRaw || 1024);
-    const msg = {
-      id: newId(),
-      role: "user",
-      type: file ? "image" : "text",
-      text,
-      presetId: picker ? String(picker.value || "") : "",
-      resolution: typeof requested === "string" ? requested : (Number.isFinite(requested) ? requested : 1024),
-      createdAt: Date.now(),
-    };
-    if (file) msg.fileName = file.name;
-    if (stepsSnapshot !== null) msg.steps = stepsSnapshot;   // captured at submit; bound to session+send
+    const resolutionValue = typeof requested === "string" ? requested : (Number.isFinite(requested) ? requested : 1024);
+    const presetId = picker ? String(picker.value || "") : "";
+
+    // Fan-out: one unit per pending image (in attachment order); zero files =>
+    // one text-only unit. Same prompt text on each. N per unit = independent
+    // queued generation; submitted through `creationChain` in order; per unit
+    // sessionId + file + mask + steps + rest snapshotted at submit per existing
+    // rules; `stillBound` checks per unit in `send`. Composer clears after fan-out.
+    const unitFiles = files.length ? files : [null];
+    const batchTotal = unitFiles.length;
 
     try {
-      append(msg);
       // Capture the owning session at append time (when the user bubble is
       // appended); a queued send must stay bound to the session the user
       // bubble was appended to, not to whichever session is active when the
       // chain reaches it. No owning session means no send at all (the bubble
       // simply flushes nowhere).
       const sessionId = activeSessionId;
-      input.value = "";
-      pendingFile = null;
-      pendingMask = null;   // mask consumed by this send; indicator clears
-      const attach = byId("chatAttach");
-      if (attach) {
-        attach.value = "";
-        showAttachPreview(null);
-        refreshAttach(attach);
-      }
-      refreshMaskUI();   // pending mask consumed; indicator clears
-
       const handler = typeof api.send === "function" ? api.send : onSend;
-      if (typeof handler === "function" && sessionId !== null && sessionId !== undefined && sessionId !== "") {
-        const run = () => handler(msg, file, sessionId, mask);
-        creationChain = creationChain.then(run, run).catch(() => {});
+      const canSend = typeof handler === "function" && sessionId !== null && sessionId !== undefined && sessionId !== "";
+
+      // Batch status strip state (one chip per unit); synced from updateMessage.
+      beginBatchStrip(batchTotal);
+
+      for (let unitIndex = 0; unitIndex < unitFiles.length; unitIndex++) {
+        const unitFile = unitFiles[unitIndex] || null;
+        const msg = {
+          id: newId(),
+          role: "user",
+          type: unitFile ? "image" : "text",
+          text,
+          presetId,
+          resolution: resolutionValue,
+          createdAt: Date.now(),
+        };
+        if (unitFile) msg.fileName = unitFile.name;
+        if (stepsSnapshot !== null) msg.steps = stepsSnapshot;   // per unit; bound to session+send
+        if (batchTotal > 1) msg.batch = { index: unitIndex, total: batchTotal };   // multi-image batch unit
+        const assistantId = newId();
+        msg.assistantId = assistantId;   // per-unit; `send`→`assistantFor` uses it; session checks gate append
+
+        append(msg);
+        // Register per-unit source file for retry / context per image.
+        if (unitFile) sourceFiles.set(msg.id, unitFile);
+
+        // Batch chip (thumbnail + name + state) linked to THIS unit's assistant bubble.
+        trackBatchUnit(msg, { id: assistantId }, unitFile, unitIndex, batchTotal);
+        renderBatchStrip();
+
+        if (canSend) {
+          // mask only in exactly-one-file case
+          const unitMask = files.length === 1 ? mask : null;
+          const run = () => handler(msg, unitFile, sessionId, unitMask);
+          creationChain = creationChain.then(run, run).catch(() => {});
+        }
       }
+
+      // Composer clears attachments after fan-out.
+      input.value = "";
+      pendingFiles = [];
+      pendingMask = null;
+      const attach = byId("chatAttach");
+      if (attach) { attach.value = ""; }
+      showAttachPreview(null);
+      if (attach) refreshAttach(attach);
+      refreshMaskUI();
     } finally {
       updateActiveNotice();
     }
@@ -3727,10 +3946,10 @@
     });
     const attachRemove = byId("chatAttachRemove");
     if (attachRemove) attachRemove.addEventListener("click", () => {
-      pendingFile = null;
+      pendingFiles = [];
       attach.value = "";
       showAttachPreview(null);
-      clearPendingMask();   // removing the attachment clears any painted mask
+      clearPendingMask();   // removing/replacing attachments clears any painted mask
       refreshAttach(attach);
     });
     // Mask painter: only shown when a mask preset + attachment + canvas support.
@@ -3753,30 +3972,27 @@
       attachButton.addEventListener("click", () => attach.click());
     }
     attach.addEventListener("change", () => {
-      const file = attach.files && attach.files[0] ? attach.files[0] : null;
-      pendingFile = null;
-      clearPendingMask();   // replacing/removing the attachment clears any painted mask
-      if (!file) {
-        showAttachPreview(null);
-        refreshAttach(attach);
-        return;
+      // Multi-image batch: accumulate picked images (in order), per-file checks,
+      // cap MAX_ATTACH_FILES=10 + notice; clear painted mask on any change.
+      const incoming = attach.files ? Array.from(attach.files) : [];
+      if (!incoming.length) return;   // cancelled picker / empty change: keep pending
+      clearPendingMask();   // replacing/removing attachments clears any painted mask
+      let rejectedType = 0, rejectedSize = 0;
+      const accepted = [];
+      for (const file of incoming) {
+        if (!/^image\//i.test(String((file && file.type) || "")) && !isHeic(file)) { rejectedType++; continue; }
+        if (Number(file && file.size) > MAX_UPLOAD_BYTES) { rejectedSize++; continue; }
+        accepted.push(file);
       }
-      if (!/^image\//i.test(String(file.type || ""))) {
-        showNotice("แนบได้เฉพาะภาพ");
-        attach.value = "";
-        showAttachPreview(null);
-        refreshAttach(attach);
-        return;
-      }
-      if (Number(file.size) > MAX_UPLOAD_BYTES) {
-        showNotice("ภาพมีขนาดเกิน 15MB");
-        attach.value = "";
-        showAttachPreview(null);
-        refreshAttach(attach);
-        return;
-      }
-      pendingFile = file;
-      showAttachPreview(file);
+      if (rejectedType) showNotice("แนบได้เฉพาะภาพ");
+      else if (rejectedSize) showNotice("ภาพมีขนาดเกิน 15MB");
+      // cap batch at 10 files total; keep first MAX_ATTACH_FILES in attachment order
+      const room = Math.max(0, MAX_ATTACH_FILES - pendingFiles.length);
+      const willAdd = accepted.slice(0, room);
+      if (accepted.length > willAdd.length) showNotice(`แนบได้สูงสุด ${MAX_ATTACH_FILES} ภาพต่อชุด — เก็บ ${MAX_ATTACH_FILES} ภาพแรก`);
+      pendingFiles = pendingFiles.concat(willAdd).slice(0, MAX_ATTACH_FILES);
+      attach.value = "";   // allow picking the same file again; strip keeps pending list
+      renderAttachStrip(pendingFiles);
       refreshAttach(attach);
     });
 
@@ -3814,7 +4030,9 @@
     getSessionList() { return sessionList.slice(); },
     getActiveSessionId() { return activeSessionId; },
     getProfile() { return profileName; },
-    getAttachment() { return pendingFile; },
+    getAttachment() { return pendingFiles[0] || null; },   // legacy single; first pending
+    getAttachments() { return pendingFiles.slice(); },    // multi-image batch list
+    getAttachmentCount() { return pendingFiles.length; },
     getPendingMask() { return pendingMask; },
   };
   if (root) root.ChatUI = api;
