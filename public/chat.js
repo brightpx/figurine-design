@@ -60,6 +60,27 @@
   const RECENT_SECTION_LABEL = "ล่าสุด";
   let modelPickerGroups = [];                 // [{name, presets:[...]}] selectable groups
   let selectablePresetById = new Map();       // id -> preset (only panel-selectable)
+  let listedPresets = [];                     // chat-listed presets (duplicate display-name scope)
+  // Curated display-name overrides for generic Playground aliases, keyed by
+  // preset id. Evidence per preset (workflow loaders + requiredModels):
+  // flux-kontext: flux1-dev-kontext_fp8_scaled UNET + FLUX.1-Turbo-Alpha LoRA;
+  // flux2-klein-edit: flux-2-klein-4b UNET; flux: flux-2-klein-4b-fp8 UNET;
+  // z-image: z_image_turbo_bf16 UNET; ernie-image: ernie-image-turbo UNET;
+  // manual: Juggernaut-XL_v9 checkpoint (Model setting default, LoRA None);
+  // sdxl: Juggernaut-XL_v9 checkpoint; sd15: DreamShaper_8_pruned checkpoint;
+  // 3d-image-to-model: Hunyuan3D-2mini dit-v2-mini-turbo loader. Display
+  // names duplicated across listed presets gain a " (<preset-id>)" suffix.
+  const PRESET_DISPLAY_OVERRIDES = {
+    "flux-kontext": "FLUX.1 Kontext dev (Turbo LoRA)",
+    "flux2-klein-edit": "FLUX.2 Klein 4B Edit",
+    "flux": "FLUX.2 Klein 4B",
+    "z-image": "Z-Image Turbo",
+    "ernie-image": "ERNIE-Image Turbo",
+    "manual": "Juggernaut-XL v9",
+    "sdxl": "Juggernaut-XL v9",
+    "sd15": "DreamShaper 8",
+    "3d-image-to-model": "Hunyuan3D-2 Mini Turbo",
+  };
   let modelPickerSections = [];               // built section records for filtering
   let modelPickerItems = [];                  // built item records for filtering/keyboard
   let activeModelIndex = -1;                  // keyboard highlight index into visible items
@@ -1230,14 +1251,15 @@
         img.loading = "lazy";
         if (img.style) img.style.cursor = "zoom-in";
         if (typeof img.addEventListener === "function") {
-          img.addEventListener("click", () => openImageViewer(url, msg.modelName));
+          img.addEventListener("click", () => openImageViewer(url, bubbleModelDisplayName(msg)));
         }
         el.appendChild(img);
       }
-      if (role === "assistant" && msg.modelName) {
+      const modelLabel = role === "assistant" ? bubbleModelDisplayName(msg) : "";
+      if (role === "assistant" && modelLabel) {
         const caption = doc.createElement("span");
         caption.className = "chatBubbleModel";
-        caption.textContent = "รูปนี้ Gen จาก " + String(msg.modelName);
+        caption.textContent = "รูปนี้ Gen จาก " + String(modelLabel);
         el.appendChild(caption);
       }
       if (role === "assistant" && /^\/api\/jobs\//.test(url)) {
@@ -2059,10 +2081,68 @@
     }
   }
 
+  function presetBaseDisplayName(preset) {
+    if (!preset) return "";
+    const override = PRESET_DISPLAY_OVERRIDES[String(preset.id || "")];
+    if (override) return override;
+    return String(preset.name || preset.id || "").trim();
+  }
+
+  // Real model display name for a preset: curated override when the catalog
+  // name is a generic alias, else preset.name verbatim. When the resolved
+  // base name occurs more than once among the listed presets, append
+  // " (<preset-id>)" to disambiguate (all occurrences).
+  function presetDisplayName(preset, allPresets) {
+    if (!preset) return "";
+    const base = presetBaseDisplayName(preset);
+    const list = Array.isArray(allPresets) && allPresets.length ? allPresets : listedPresets;
+    if (base && list && list.length > 1) {
+      let count = 0;
+      for (const other of list) {
+        if (other && presetBaseDisplayName(other) === base) count++;
+      }
+      if (count > 1) return base + " (" + String(preset.id || "") + ")";
+    }
+    return base;
+  }
+
+  function displayNameForPresetId(presetId) {
+    const id = String(presetId || "");
+    if (!id) return "";
+    const preset = presetsById.get(id) || selectablePresetById.get(id) || null;
+    if (!preset) return "";
+    const list = listedPresets.length ? listedPresets : Array.from(presetsById.values());
+    return presetDisplayName(preset, list);
+  }
+
+  // Model label for an assistant bubble: resolve by the message's presetId
+  // (falling back to its source user message's presetId for live bubbles
+  // that carry no presetId) through the same display-name resolver as the
+  // dropdown. Falls back to the stored modelName snapshot when the preset
+  // is absent/unknown or presets are not loaded yet (restore() re-renders
+  // after presets load, so labels resolve then). Display-only: stored
+  // records are never rewritten for this.
+  function bubbleModelDisplayName(msg) {
+    if (!msg) return "";
+    let presetId = typeof msg.presetId === "string" && msg.presetId.trim() ? msg.presetId.trim() : "";
+    if (!presetId && msg.sourceMessageId) {
+      const origin = messages.find((item) => item && item.id === msg.sourceMessageId);
+      if (origin && typeof origin.presetId === "string" && origin.presetId.trim()) {
+        presetId = origin.presetId.trim();
+      }
+    }
+    if (presetId) {
+      const resolved = displayNameForPresetId(presetId);
+      if (resolved) return resolved;
+    }
+    return typeof msg.modelName === "string" ? msg.modelName.trim() : "";
+  }
+
   function appendModelItem(sectionEl, section, preset, selectedId) {
     if (!doc) return;
     const id = String(preset.id || "");
     const name = preset.name || id;
+    const displayName = presetDisplayName(preset, listedPresets) || name;
     const strength = presetStrengthText(id);
     const item = doc.createElement("button");
     item.type = "button";
@@ -2082,7 +2162,7 @@
 
     const nameEl = doc.createElement("span");
     nameEl.className = "chatModelName";
-    nameEl.textContent = name; // Thai-safe: textContent, never HTML parsing
+    nameEl.textContent = displayName; // Thai-safe: textContent, never HTML parsing
     item.appendChild(nameEl);
 
     const strengthEl = doc.createElement("span");
@@ -2117,7 +2197,12 @@
     });
 
     sectionEl.appendChild(item);
-    const record = { el: item, section, id, name, strength };
+    // Search haystack covers display name + original catalog name + preset
+    // id + strength, so the old alias and the real name both find the item.
+    const record = {
+      el: item, section, id, name: displayName, strength,
+      searchText: (displayName + " " + name + " " + id + " " + strength).toLowerCase(),
+    };
     section.items.push(record);
     modelPickerItems.push(record);
   }
@@ -2168,7 +2253,7 @@
   function applyModelFilter(query) {
     const q = String(query || "").trim().toLowerCase();
     for (const item of modelPickerItems) {
-      const haystack = (item.name + " " + item.strength).toLowerCase();
+      const haystack = item.searchText || (item.name + " " + item.strength).toLowerCase();
       const visible = !q || haystack.includes(q);
       item.el.hidden = !visible;
       if (!visible) item.el.classList.remove("isActive");
@@ -2189,7 +2274,7 @@
     const id = currentPickerId();
     if (button) {
       const preset = id ? (selectablePresetById.get(id) || presetsById.get(id)) : null;
-      const name = preset ? (preset.name || preset.id) : "";
+      const name = preset ? (presetDisplayName(preset, listedPresets) || preset.name || preset.id) : "";
       button.textContent = name || DEFAULT_MODEL_LABEL;
     }
     renderModelList(id);
@@ -3220,6 +3305,7 @@
         const order = ["3D", "Image Gen", "Image Edit"];
         // Custom panel mirrors the same grouped, selectable catalog.
         modelPickerGroups = groups;
+        listedPresets = chatPresets; // duplicate display-name scope
         const nextSelectable = new Map();
         for (const group of groups) {
           for (const preset of group.presets) nextSelectable.set(String(preset.id), preset);

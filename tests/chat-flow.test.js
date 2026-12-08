@@ -1684,6 +1684,122 @@ function boot(options) {
       "downloaded tag renders in Recent items too (same render path)");
   }
 
+  // Scenario DN1: dropdown shows REAL model names (preset display-name
+  // resolver): generic aliases resolve from workflow evidence, duplicated
+  // display names get " (<preset-id>)" on ALL occurrences, singletons stay
+  // verbatim. Search matches display name, original name and preset id;
+  // the trigger label equals the display name after selection.
+  {
+    const dnPresets = [
+      { id: "flux-kontext", name: "Edit By Prompt", category: "edit-images", mediaType: "image", unsupported: false },
+      { id: "flux2-klein-edit", name: "Edit by Prompt 2", category: "edit-images", mediaType: "image", unsupported: false },
+      { id: "flux2-klein-4b-edit", name: "FLUX.2 Klein 4B Edit", category: "edit-images", mediaType: "image", unsupported: false },
+      { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
+    ];
+    const box = boot({ profile: "", presets: dnPresets });
+    await flush(10);
+    const findCls = (node, cls) => {
+      let hit = null;
+      (function walk(n) {
+        if (!n || hit) return;
+        if (String(n.className || "").split(/\s+/).includes(cls)) { hit = n; return; }
+        (n.children || []).forEach(walk);
+      })(node);
+      return hit;
+    };
+    const itemFor = (id) => collectModelItems(box.els.chatModelList)
+      .find((i) => i.getAttribute("data-preset-id") === id);
+    const nameOf = (id) => {
+      const item = itemFor(id);
+      assert.ok(item, id + " must appear in the dropdown");
+      const nameEl = findCls(item, "chatModelName");
+      assert.ok(nameEl, id + " item must render .chatModelName");
+      return String(nameEl.textContent || "");
+    };
+    assert.equal(nameOf("flux-kontext"), "FLUX.1 Kontext dev (Turbo LoRA)",
+      "flux-kontext generic alias must resolve to the real model name");
+    assert.equal(nameOf("flux2-klein-edit"), "FLUX.2 Klein 4B Edit (flux2-klein-edit)",
+      "duplicated Klein edit base must carry the preset-id suffix");
+    assert.equal(nameOf("flux2-klein-4b-edit"), "FLUX.2 Klein 4B Edit (flux2-klein-4b-edit)",
+      "duplicated Klein edit base must carry the preset-id suffix on all occurrences");
+    assert.equal(nameOf("krea2-turbo"), "Krea 2 Turbo",
+      "singleton real names stay verbatim with no suffix");
+    // Search by the OLD alias and by the REAL name both find the item.
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    await flush(4);
+    const search = box.els.chatModelSearch;
+    search.value = "Edit By Prompt";
+    search.listeners.input({});
+    assert.equal(itemFor("flux-kontext").hidden, false,
+      "searching the old alias must find the item (original name in haystack)");
+    search.value = "Kontext";
+    search.listeners.input({});
+    assert.equal(itemFor("flux-kontext").hidden, false,
+      "searching the real name must find the item (display name in haystack)");
+    search.value = "flux-kontext";
+    search.listeners.input({});
+    assert.equal(itemFor("flux-kontext").hidden, false,
+      "searching the preset id must find the item (id in haystack)");
+    search.value = "";
+    search.listeners.input({});
+    // Trigger label equals the display name after selection.
+    box.els.chatModelPicker.value = "flux-kontext";
+    box.els.chatModelPicker.listeners.change();
+    await flush(4);
+    assert.equal(box.els.chatModelButton.textContent, "FLUX.1 Kontext dev (Turbo LoRA)",
+      "trigger label must show the display name after selection: " + box.els.chatModelButton.textContent);
+  }
+
+  // Scenario DN2: already-generated assistant bubbles resolve their model
+  // label at render time via the same resolver (by presetId), falling back
+  // to the stored modelName snapshot when presetId is absent/unknown.
+  // Stored records are NOT rewritten.
+  {
+    const dnBubblePresets = [
+      { id: "flux-kontext", name: "Edit By Prompt", category: "edit-images", mediaType: "image", unsupported: false },
+      { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
+    ];
+    const box = boot({
+      profile: "",
+      sessions: [{
+        id: "s1", title: "Bubbles",
+        messages: [
+          { id: "u1", role: "user", type: "text", text: "edit this", presetId: "flux-kontext" },
+          { id: "a1", role: "assistant", type: "image", status: "done", imageUrl: "/api/jobs/j1/image", presetId: "flux-kontext", modelName: "Edit By Prompt", sourceMessageId: "u1" },
+          { id: "a2", role: "assistant", type: "image", status: "done", imageUrl: "/api/jobs/j2/image", modelName: "Stored Only Name" },
+          { id: "a3", role: "assistant", type: "image", status: "done", imageUrl: "/api/jobs/j3/image", presetId: "no-such-preset", modelName: "Edit By Prompt" },
+        ],
+      }],
+      presets: dnBubblePresets,
+    });
+    await flush(14);
+    const findCls = (node, cls) => {
+      let hit = null;
+      (function walk(n) {
+        if (!n || hit) return;
+        if (String(n.className || "").split(/\s+/).includes(cls)) { hit = n; return; }
+        (n.children || []).forEach(walk);
+      })(node);
+      return hit;
+    };
+    const labelOf = (id) => {
+      const bubble = bubbleById(box.els.chatMessages, id);
+      assert.ok(bubble, "bubble " + id + " must render");
+      const label = findCls(bubble, "chatBubbleModel");
+      assert.ok(label, "bubble " + id + " must render its model label");
+      return String(label.textContent || "");
+    };
+    assert.equal(labelOf("a1"), "รูปนี้ Gen จาก FLUX.1 Kontext dev (Turbo LoRA)",
+      "stored generic snapshot must render as the real model name");
+    assert.equal(labelOf("a2"), "รูปนี้ Gen จาก Stored Only Name",
+      "absent presetId keeps the stored modelName fallback");
+    assert.equal(labelOf("a3"), "รูปนี้ Gen จาก Edit By Prompt",
+      "unknown presetId keeps the stored modelName fallback");
+    const stored = box.chatApi.store.get("s1");
+    assert.equal(stored.messages.find((m) => m.id === "a1").modelName, "Edit By Prompt",
+      "stored bubble records must not be rewritten (display-only resolution)");
+  }
+
   // Review fix (Important): pending edit + delete active + DELETE fails non-404
   // -> dirty restored + re-armed; hide-flush (or retry) PUTs edited messages.
   {

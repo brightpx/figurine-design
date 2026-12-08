@@ -296,6 +296,9 @@ assert.ok(js.includes("isRealisticModel") && js.includes("chatModelRealTag") && 
 assert.ok(/\.chatModelDlTag\s*\{/.test(css), ".chatModelDlTag pill must be styled");
 assert.ok(js.includes("chatModelDlTag") && js.includes("โหลดแล้ว") && js.includes("downloaded"),
   "dropdown render must append the downloaded tag for downloaded models");
+assert.ok(js.includes("presetDisplayName") && js.includes("PRESET_DISPLAY_OVERRIDES") &&
+  js.includes("FLUX.1 Kontext dev (Turbo LoRA)"),
+  "chat.js must resolve real model display names for generic preset aliases");
 assert.ok(/\.chatModelSelectHidden\s*\{[^}]*opacity:\s*0/.test(css) &&
   /\.chatModelSelectHidden\s*\{[^}]*pointer-events:\s*none/.test(css),
   "native select must be visually hidden without display:none");
