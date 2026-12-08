@@ -2090,6 +2090,16 @@
     strengthEl.textContent = strength; // muted standout strength; may be empty
     item.appendChild(strengthEl);
 
+    // Downloaded-models icon: only when the catalog payload says this
+    // preset's files are already downloaded (older payloads without the
+    // field render nothing). Same render path serves Recent + groups.
+    if (preset.downloaded === true) {
+      const dlTag = doc.createElement("span");
+      dlTag.className = "chatModelDlTag";
+      dlTag.textContent = "⬇ โหลดแล้ว"; // Thai-safe: textContent, never HTML
+      item.appendChild(dlTag);
+    }
+
     const contextApi = root && root.ChatContext;
     const isRealistic = contextApi && typeof contextApi.isRealisticModel === "function"
       ? contextApi.isRealisticModel(id) : false;

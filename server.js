@@ -674,8 +674,8 @@ function sharedModelMap(ids) {
   return result;
 }
 
-function missingModels(preset) {
-  const installed = modelCatalog.list();
+function missingModels(preset, installedList) {
+  const installed = installedList || modelCatalog.list();
   const missing = [];
   const seen = new Set();
   for (const reqModel of preset.requiredModels || []) {
@@ -700,7 +700,19 @@ app.get("/api/presets/:id/requirements", (req, res) => {
 });
 
 app.get("/api/presets", (_req, res) => {
-  return res.json({ presets: presetCatalog.all() });
+  // Additive `downloaded` flag per preset: true iff every required model
+  // file is present (same missing-files logic as the requirements endpoint,
+  // computed against one catalog snapshot for the whole response).
+  // Presets with empty requiredModels (legacy node pipelines, nothing to
+  // download) are NOT downloaded — nothing to download is not a downloaded
+  // model, and showing the icon for them would be misleading.
+  const installed = modelCatalog.list();
+  const presets = presetCatalog.all().map((preset) => {
+    const downloaded = (preset.requiredModels || []).length > 0 &&
+      missingModels(preset, installed).missing.length === 0;
+    return { ...preset, downloaded };
+  });
+  return res.json({ presets });
 });
 
 app.get("/api/presets/:id", (req, res) => {

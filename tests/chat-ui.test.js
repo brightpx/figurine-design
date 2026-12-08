@@ -293,6 +293,9 @@ assert.ok(/\.chatModelItem\.isRealistic\s*\{/.test(css), ".chatModelItem.isReali
 assert.ok(/\.chatModelRealTag\s*\{/.test(css), ".chatModelRealTag pill must be styled");
 assert.ok(js.includes("isRealisticModel") && js.includes("chatModelRealTag") && js.includes("สมจริง"),
   "dropdown render must append the สมจริง tag for realistic models");
+assert.ok(/\.chatModelDlTag\s*\{/.test(css), ".chatModelDlTag pill must be styled");
+assert.ok(js.includes("chatModelDlTag") && js.includes("โหลดแล้ว") && js.includes("downloaded"),
+  "dropdown render must append the downloaded tag for downloaded models");
 assert.ok(/\.chatModelSelectHidden\s*\{[^}]*opacity:\s*0/.test(css) &&
   /\.chatModelSelectHidden\s*\{[^}]*pointer-events:\s*none/.test(css),
   "native select must be visually hidden without display:none");

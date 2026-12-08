@@ -270,6 +270,14 @@ body {
   content: ""; flex: none; width: 6px; height: 6px; margin-right: 4px;
   border-radius: 50%; background: #16a34a;
 }
+/* Downloaded pill (blue/slate), distinct from the green สมจริง tag and the
+   selected check; sits on the name line at the right (order 3). */
+.chatModelDlTag {
+  order: 3; margin-left: auto; flex: none; display: inline-flex; align-items: center; white-space: nowrap;
+  padding: 0.12rem 0.5rem; border-radius: 999px;
+  background: #e8eef7; color: #33516b;
+  font-size: 0.68rem; font-weight: 700; line-height: 1.4;
+}
 .chatModelSelectHidden {
   position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;
   border: 0; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap;

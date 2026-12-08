@@ -76,6 +76,46 @@ async function main() {
       "requirements must report the Noct DiT missing iff it is absent on disk");
     const models = (await (await fetch(base + "/api/models")).json()).models;
     assert.ok(models.some((m) => m.name === name), "/api/models must expose the Noct DiT");
+    // GET /api/presets items carry a boolean `downloaded` (all required
+    // model files present, mirroring the requirements endpoint). Disk-guarded
+    // like the check above: expectations follow actual file presence.
+    const presetsList = (await (await fetch(base + "/api/presets")).json()).presets;
+    assert.ok(Array.isArray(presetsList) && presetsList.length > 0, "/api/presets must list presets");
+    const presetById = (id) => presetsList.find((p) => p.id === id);
+    const filePresent = (presetId) => {
+      const preset = presetsList.find((p) => p.id === presetId);
+      return (preset.requiredModels || [])
+        .filter((r) => r.type !== "openvino-image")
+        .every((r) => {
+          const e = modelCatalog.all().find((m) => m.name === r.model && m.type === r.type) ||
+            modelCatalog.all().find((m) => m.name === r.model);
+          if (!e) return false;
+          const p = modelCatalog.installedPath(e);
+          return fs.existsSync(p) && fs.statSync(p).size > 0;
+        });
+    };
+    for (const id of ["qwen-image-21-edit", "ernie-image"]) {
+      const item = presetById(id);
+      assert.ok(item, "/api/presets must include " + id);
+      assert.equal(typeof item.downloaded, "boolean", id + " downloaded must be boolean");
+      const requirements = await (await fetch(base + "/api/presets/" + id + "/requirements")).json();
+      const expected = (item.requiredModels || []).length > 0 && requirements.missing.length === 0;
+      assert.equal(item.downloaded, expected,
+        id + " downloaded must mirror requirements missing (missing=" + requirements.missing.length + ")");
+    }
+    if ((presetById("qwen-image-21-edit").requiredModels || []).length > 0 && filePresent("qwen-image-21-edit")) {
+      assert.equal(presetById("qwen-image-21-edit").downloaded, true,
+        "qwen-image-21-edit files are on disk here -> downloaded:true");
+    }
+    if (!filePresent("ernie-image")) {
+      assert.equal(presetById("ernie-image").downloaded, false,
+        "ernie-image files are absent here -> downloaded:false");
+    }
+    // Empty requiredModels (legacy node pipelines) -> downloaded:false.
+    const colorize = presetById("colorize");
+    if (colorize && !(colorize.requiredModels || []).length) {
+      assert.equal(colorize.downloaded, false, "empty requiredModels preset must not claim downloaded");
+    }
     // krea2-noct-edit removed: requirements 404, no chat strength.
     const gone = await fetch(base + "/api/presets/krea2-noct-edit/requirements");
     assert.equal(gone.status, 404, "requirements for removed krea2-noct-edit -> 404");

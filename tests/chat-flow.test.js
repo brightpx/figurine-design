@@ -1631,6 +1631,59 @@ function boot(options) {
     assert.ok(control.every((i) => realTagText(i) === ""), "control item must not carry สมจริง tag");
   }
 
+  // Scenario D8: downloaded models show a "⬇ โหลดแล้ว" tag in the dropdown
+  // (chatModelDlTag); not-downloaded/absent-flag models show none; a
+  // realistic+downloaded model shows both tags. Recent items reuse the
+  // same render path, so the tag applies there too.
+  {
+    const dlPresets = [
+      { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false, downloaded: true },
+      { id: "krea2-noct", name: "Krea 2 Noct", category: "create-images", mediaType: "image", unsupported: false, downloaded: false },
+      { id: "qwen-image-21-edit-25", name: "Qwen Edit 25", category: "edit-images", mediaType: "image", unsupported: false, downloaded: true },
+      { id: "flux-kontext", name: "Flux Kontext", category: "edit-images", mediaType: "image", unsupported: false },
+    ];
+    const box = boot({ profile: "", presets: dlPresets });
+    await flush(10);
+    const findCls = (node, cls) => {
+      let hit = null;
+      (function walk(n) {
+        if (!n || hit) return;
+        if (String(n.className || "").split(/\s+/).includes(cls)) { hit = n; return; }
+        (n.children || []).forEach(walk);
+      })(node);
+      return hit;
+    };
+    const itemsFor = (id) => collectModelItems(box.els.chatModelList)
+      .filter((i) => i.getAttribute("data-preset-id") === id);
+    const dlTagOf = (id) => {
+      const items = itemsFor(id);
+      assert.ok(items.length > 0, id + " must appear in the dropdown");
+      return findCls(items[0], "chatModelDlTag");
+    };
+    const turboTag = dlTagOf("krea2-turbo");
+    assert.ok(turboTag, "downloaded model item must render .chatModelDlTag");
+    assert.ok(String(turboTag.textContent || "").includes("โหลดแล้ว"),
+      "downloaded tag must say โหลดแล้ว: " + String(turboTag.textContent || ""));
+    assert.ok(String(turboTag.textContent || "").includes("⬇"),
+      "downloaded tag must carry the ⬇ icon: " + String(turboTag.textContent || ""));
+    assert.equal(dlTagOf("krea2-noct"), null, "not-downloaded model renders no .chatModelDlTag");
+    assert.equal(dlTagOf("flux-kontext"), null, "absent downloaded flag renders no .chatModelDlTag");
+    const bothItem = itemsFor("qwen-image-21-edit-25")[0];
+    assert.ok(findCls(bothItem, "chatModelDlTag"), "realistic+downloaded renders the downloaded tag");
+    assert.ok(findCls(bothItem, "chatModelRealTag"), "realistic+downloaded also renders the realistic tag");
+    // Recent section uses the same render path: select krea2-turbo, reopen,
+    // and every krea2-turbo item (Recent + group) must carry the tag.
+    box.els.chatModelPicker.value = "krea2-turbo";
+    box.els.chatModelPicker.listeners.change();
+    await flush(4);
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    await flush(4);
+    const turboItems = itemsFor("krea2-turbo");
+    assert.ok(turboItems.length >= 2, "selected model appears in Recent + its group after reopen");
+    assert.ok(turboItems.every((i) => findCls(i, "chatModelDlTag")),
+      "downloaded tag renders in Recent items too (same render path)");
+  }
+
   // Review fix (Important): pending edit + delete active + DELETE fails non-404
   // -> dirty restored + re-armed; hide-flush (or retry) PUTs edited messages.
   {
