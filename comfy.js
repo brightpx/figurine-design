@@ -32,6 +32,81 @@ let child = null;
 let progressSocket = null;
 let progressWatch = null;
 let lastProgress = null;
+// Resident-preset tracking (perf): signature of the preset whose models are
+// currently loaded in ComfyUI VRAM, or null when unknown/unloaded. Lets
+// consecutive jobs with the SAME preset (e.g. a multi-image batch) skip the
+// pre-gen /free; preset switches still clear caches/offload for >14GB models.
+let residentPresetSignature = null;
+
+// Signature for resident-preset matching. Prefer `preset.id` (server passes
+// full catalog preset objects; generate() call sites in server.js/runner.js
+// supply id-bearing presets); fall back to a workflow/model-filename signature
+// if id is unreliable.
+function presetSignature(preset) {
+  if (!preset) return null;
+  if (preset.id) return "id:" + String(preset.id);
+  try {
+    const files = [];
+    for (const m of preset.requiredModels || []) { if (m && m.model) files.push(String(m.model)); }
+    const MODEL_KEYS = ["unet_name", "ckpt_name", "clip_name", "clip_name1", "clip_name2", "vae_name", "lora_name", "model_name"];
+    for (const n of Object.values(preset.workflow || {})) {
+      const inp = (n && n.inputs) || {};
+      for (const k of MODEL_KEYS) { if (inp[k]) files.push(String(inp[k])); }
+    }
+    const name = String(preset.name || "");
+    const sig = [name, ...files.sort()].join("|");
+    return sig ? "workflow:" + sig : "workflow:unknown";
+  } catch (_) { return String((preset && (preset.id || preset.name)) || "unknown"); }
+}
+
+// ---- Idle VRAM release -------------------------------------------------------
+// Once the generation queue has been idle for COMFY_IDLE_FREE_MS (default
+// 300_000 ms = 5 minutes; read at arm time; `0` disables entirely), release
+// VRAM once per idle stretch: freeMemory({ unloadModels: true }) (ComfyUI's
+// /free records unload_models=true — the value its post-prompt check reads).
+// Cancels + re-arms on any generate() start; re-arms once on every generate()
+// completion (success or throw; finally). Fires only while generateInFlight===0;
+// does NOT re-arm after firing — only the next generate() completion re-arms.
+// Fire-once per idle stretch. Shares resident-preset invalidation inside
+// freeMemory (no duplicate state). timer.unref?.() keeps process/tests unblocked;
+// no explicit shutdown needed. COMFY_FREE_BEFORE_GEN=0 does NOT affect this.
+const IDLE_FREE_DEFAULT_MS = 300000;
+let idleFreeTimer = null;
+let generateInFlight = 0;
+
+function idleFreeMs() {
+  const raw = process.env.COMFY_IDLE_FREE_MS;
+  if (raw === undefined || raw === null || String(raw).trim() === "") return IDLE_FREE_DEFAULT_MS;
+  const v = Number(raw);   // parse int-style; 0 disables; invalid -> default
+  if (!Number.isFinite(v)) return IDLE_FREE_DEFAULT_MS;
+  return Math.max(0, Math.floor(v));
+}
+
+function cancelIdleFree() {
+  if (idleFreeTimer) { try { clearTimeout(idleFreeTimer); } catch (_) { /* noop */ } idleFreeTimer = null; }
+}
+
+function armIdleFree() {
+  cancelIdleFree();
+  const ms = idleFreeMs();
+  if (ms <= 0) return;   // disabled
+  idleFreeTimer = setTimeout(async () => {
+    idleFreeTimer = null;
+    if (generateInFlight > 0) return;   // no re-arm; next generate() completion re-arms
+    await freeMemory({ unloadModels: true });   // release VRAM; invalidates resident-preset
+  }, ms);
+  if (idleFreeTimer && typeof idleFreeTimer.unref === "function") idleFreeTimer.unref();
+}
+
+function noteGenerateStart() {
+  generateInFlight++;
+  cancelIdleFree();   // any generate() start cancels pending idle-free
+}
+
+function noteGenerateEnd() {
+  generateInFlight = Math.max(0, generateInFlight - 1);
+  if (generateInFlight === 0) armIdleFree();   // re-arm; only arm after ComfyUI has actually been used
+}
 
 async function alive() {
   try {
@@ -61,6 +136,8 @@ function comfyArgs(port) {
 async function ensure() {
   if (await alive()) return true;
   if (!fs.existsSync(PY) || !fs.existsSync(path.join(DIR, "main.py"))) return false;
+  // ComfyUI (re)started: nothing is resident in VRAM anymore.
+  residentPresetSignature = null;
   fs.mkdirSync(ROOT, { recursive: true });
   for (const d of ["output", "user", "temp", "input"]) fs.mkdirSync(path.join(ROOT, d), { recursive: true });
   const env = {
@@ -87,6 +164,7 @@ async function ensure() {
 function stop() {
   if (child && !child.killed) child.kill();
   child = null;
+  residentPresetSignature = null;   // process gone; VRAM no longer holds our models
 }
 
 async function api(pathname, { method = "GET", body } = {}) {
@@ -447,7 +525,20 @@ async function interrupt() {
 
 // Krea 2 Turbo loads >14GB on a 16GB Arc; leftover models cause an XPU OOM on
 // the next run. /free unloads them and empties PyTorch's cached memory.
+//
+// ComfyUI flag truth (verified in installed source):
+//   server.py post_free: `if unload_models: set_flag(..., "unload_models", True)` —
+//     a FALSE value is NEVER recorded as a flag; `free_memory:true` IS recorded.
+//   main.py per-prompt end: `flags.get("unload_models", free_memory)` — key
+//     absent → defaults to free_memory=True → `unload_all_models()` +
+//     `soft_empty_cache()`. Sending `unload_models:false` alone does NOT keep
+//     models in VRAM! (comfy.js ~520 pre-gen free passes unloadModels:false but
+//     can only avoid `unload_all_models` by skipping this call entirely.)
 async function freeMemory({ unloadModels = true } = {}) {
+  // Any /free (unload or cache-free) invalidates the resident-preset claim;
+  // conservative. Callers (generate pre-gen, idle release, stopGeneration,
+  // server free route) rely on this single reset.
+  residentPresetSignature = null;
   try {
     await api("/free", { method: "POST", body: { unload_models: unloadModels, free_memory: true } });
     return true;
@@ -514,10 +605,22 @@ async function withComfyRetry(fn, onRetry, isCancelled) {
 
 async function generate(preset, opts, onLog = () => {}) {
   const isCancelled = opts && typeof opts.isCancelled === "function" ? opts.isCancelled : null;
+  // idle-release timer (if any) cancels; in-flight tracked; re-armed in finally
+  noteGenerateStart();
+  try {
   if (!(await ensure())) throw new Error("ComfyUI could not start from the installed AI Playground code");
+  const presetSig = presetSignature(preset);
   if (process.env.COMFY_FREE_BEFORE_GEN !== "0") {
-    onLog(" emptying XPU cache before generation");
-    await freeMemory({ unloadModels: false });
+    // Keep models resident between consecutive jobs on the SAME preset
+    // (e.g. multi-image batch). Preset switch → /free (offload + empty cache)
+    // for >14GB-model safety on 16GB. COMFY_FREE_BEFORE_GEN=0 skips entirely.
+    if (residentPresetSignature === presetSig && presetSig) {
+      onLog(" keeping models resident (same preset; skipping pre-gen free)");
+    } else {
+      onLog(" emptying XPU cache before generation");
+      await freeMemory({ unloadModels: false });   // NOTE: frees VRAM anyway unless we skip; see freeMemory comment
+      // resident invalidated inside freeMemory
+    }
   }
   const wf = buildWorkflow(preset, opts);
   const jobId = opts && opts.jobId ? String(opts.jobId) : null;
@@ -635,12 +738,27 @@ async function generate(preset, opts, onLog = () => {}) {
   throw new Error(`ComfyUI generation timed out after ${elapsedS}s (${causeText}; prompt ${id} interrupted, VRAM freed)`);
   }
 
-  return withComfyRetry(submitAndPoll, async () => {
-    onLog("ComfyUI crashed mid-generation — restarting and retrying once");
-    if (jobId) jobLog.logJob(jobId, "ComfyUI crashed mid-generation (connection lost); restarting ComfyUI and retrying once");
-    stop();
-    if (!(await ensure())) throw new Error("ComfyUI could not restart after crash");
-  }, isCancelled);
+    const result = await withComfyRetry(submitAndPoll, async () => {
+      onLog("ComfyUI crashed mid-generation — restarting and retrying once");
+      if (jobId) jobLog.logJob(jobId, "ComfyUI crashed mid-generation (connection lost); restarting ComfyUI and retrying once");
+      stop();   // invalidates resident-preset signature
+      if (!(await ensure())) throw new Error("ComfyUI could not restart after crash");
+      // pre-gen /free for THIS job already happened; after a restart nothing is
+      // resident; conservative reset (signature would mismatch anyway).
+      residentPresetSignature = null;
+    }, isCancelled);
+    // Success: models for `presetSig` remain loaded in ComfyUI VRAM
+    // (ComfyUI would otherwise unload_all_models; we intentionally skipped/let
+    // it happen on preset switch, and this job loaded THIS preset).
+    residentPresetSignature = presetSig;
+    return result;
+  } catch (err) {
+    // Conservative: ComfyUI unloads all on OOM/exceptions; unknown state.
+    residentPresetSignature = null;
+    throw err;
+  } finally {
+    noteGenerateEnd();   // re-arm idle-free timer
+  }
 }
 
 module.exports = {
