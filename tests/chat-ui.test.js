@@ -539,7 +539,8 @@ async function main() {
           const owner = decodeURIComponent(ownerMatch[1]);
           list = list.filter((record) => record.owner === owner);
         }
-        list.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+        list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) ||
+          String(b.updatedAt).localeCompare(String(a.updatedAt)));
         return okJson(list.map(summary));
       }
       if (path === "/api/chats" && method === "POST") {

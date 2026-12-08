@@ -195,7 +195,8 @@ function createChatApi(seedSessions, defaultOwner) {
         const owner = normalizeOwner(u.searchParams.get("owner"));
         list = list.filter((record) => record.owner === owner);
       }
-      list.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+      list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) ||
+        String(b.updatedAt).localeCompare(String(a.updatedAt)));
       return ok(list.map(summary));
     }
     // POST /api/chats/claim-owner: carry history on profile rename (must be
@@ -571,7 +572,7 @@ function boot(options) {
     });
     await flush(10);
     assert.ok(bubbleTexts(box.els.chatMessages).includes("session one"),
-      "the most recent session must open first");
+      "the newest-created session must open first");
     const rows = box.els.chatSessionList.children;
     const secondItem = rows
       .map((row) => (row.children || []).find((c) => String(c.className || "").split(/\s+/).includes("chatSessionItem")))
@@ -2973,6 +2974,39 @@ function boot(options) {
       "(c) stale cancel response must not render into the new session");
     assert.ok(!box.sandbox.window.ChatUI.getMessages().some((m) => m.id === "sa-run"),
       "(c) new session messages must stay untouched by the stale cancel");
+  }
+
+  // Stable sidebar ordering: list is createdAt desc; opening/viewing a
+  // session (and the flush PUT bumping its updatedAt) must NOT reshuffle it.
+  // Seeds deliberately invert updatedAt vs createdAt so only createdAt order passes.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [
+        { id: "s-new", title: "Newest created", createdAt: "2026-12-06T03:00:00.000Z", updatedAt: "2026-12-06T01:00:00.000Z", messages: [{ id: "un", role: "user", type: "text", text: "newest created" }] },
+        { id: "s-mid", title: "Middle created", createdAt: "2026-12-06T02:00:00.000Z", updatedAt: "2026-12-06T02:00:00.000Z", messages: [{ id: "um", role: "user", type: "text", text: "middle created" }] },
+        { id: "s-old", title: "Oldest created", createdAt: "2026-12-06T01:00:00.000Z", updatedAt: "2026-12-06T03:00:00.000Z", messages: [{ id: "uo", role: "user", type: "text", text: "oldest created" }] },
+      ],
+    });
+    await flush(10);
+    const orderOf = () => box.sandbox.window.ChatUI.getSessionList().map((s) => s.id);
+    const before = orderOf();
+    assert.deepEqual(before, ["s-new", "s-mid", "s-old"],
+      "sidebar order is createdAt desc (not updatedAt desc): " + before.join(","));
+    // Open the oldest-created session, edit it (flush PUT bumps updatedAt),
+    // switch away and back: order must be identical.
+    await box.sandbox.window.ChatUI.openSession("s-old");
+    await flush(8);
+    assert.deepEqual(orderOf(), before, "opening the oldest session must not reorder the sidebar");
+    box.sandbox.window.ChatUI.append({ id: "uo2", role: "user", type: "text", text: "edit oldest" });
+    await box.sandbox.window.ChatUI.openSession("s-new");
+    await flush(10);
+    assert.deepEqual(orderOf(), before,
+      "flush PUT bumping updatedAt must not reorder the sidebar: " + orderOf().join(","));
+    await box.sandbox.window.ChatUI.openSession("s-old");
+    await flush(8);
+    assert.deepEqual(orderOf(), before,
+      "switching away and back must not reorder the sidebar: " + orderOf().join(","));
   }
 
   console.log("figurine-chat-flow tests PASS");

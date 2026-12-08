@@ -118,10 +118,11 @@ function list(ownerFilter) {
       messageCount: session.messages.length,
     });
   }
-  // ISO timestamps sort lexicographically; newest activity first.
+  // ISO timestamps sort lexicographically; newest-CREATED first so viewing
+  // a session (which only bumps updatedAt) never reshuffles the list.
   out.sort((a, b) =>
-    String(b.updatedAt).localeCompare(String(a.updatedAt)) ||
-    String(b.createdAt).localeCompare(String(a.createdAt)));
+    String(b.createdAt).localeCompare(String(a.createdAt)) ||
+    String(b.updatedAt).localeCompare(String(a.updatedAt)));
   return out;
 }
 

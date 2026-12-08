@@ -390,8 +390,9 @@
       const prev = prevById.get(id) || {};
       merged.push(Object.assign({}, prev, summaryFromRecord(session)));
     }
-    // Server order preserved.
     sessionList = merged;
+    // Final local order is always createdAt desc, regardless of merge path.
+    sortSessions();
     renderSessionList();
   }
 
@@ -453,9 +454,11 @@
   }
 
   function sortSessions() {
+    // Stable sidebar order: newest-CREATED first (tie-break updatedAt desc).
+    // Opening/flushing a session only bumps updatedAt, so it never moves.
     sessionList.sort((a, b) =>
-      String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")) ||
-      String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+      String(b.createdAt || "").localeCompare(String(a.createdAt || "")) ||
+      String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
   }
 
   function summaryFromRecord(record, listOverride) {
@@ -861,6 +864,10 @@
         if (Array.isArray(session.activeJobs)) summary.activeJobs = session.activeJobs;
         return summary;
       });
+    // Local order is createdAt desc regardless of server/merge order; this
+    // also makes the sessionList[0] fallback below the newest-CREATED
+    // session (stored last-active still takes precedence above it).
+    sortSessions();
     renderSessionList();
     if (!sessionList.length) {
       const legacy = readLegacyHistory();
@@ -880,7 +887,8 @@
       await createSession();
     } else {
       // Target selection: in-memory activeSessionId if still listed ->
-      // remembered session for requestedProfile if listed -> most recent.
+      // remembered session for requestedProfile if listed -> newest-created
+      // (sessionList[0] under createdAt ordering).
       // A stored id from another profile can never match: it is keyed by
       // profile and only accepted when present in this profile's list, and
       // openSession re-checks ownership.

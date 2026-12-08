@@ -130,16 +130,28 @@ async function main() {
     const kept = await (await request("PUT", "/api/chats/" + s1.id, { messages })).json();
     assert.equal(kept.title, "ชื่อใหม่");
 
-    // List order follows updatedAt desc.
+    // List order follows createdAt desc (newest-CREATED first); a PUT that
+    // only bumps updatedAt must NOT reorder the list.
     await sleep(15);
     const s3 = await (await request("POST", "/api/chats", {})).json();
     await sleep(15);
-    await request("PUT", "/api/chats/" + s2.id, { messages: [] });
+    const o1 = await (await request("POST", "/api/chats", {})).json();
+    await sleep(15);
+    const o2 = await (await request("POST", "/api/chats", {})).json();
+    await sleep(15);
+    const o3 = await (await request("POST", "/api/chats", {})).json();
+    await sleep(15);
+    // Bump the OLDEST-created session's updatedAt to newest; order must hold.
+    await request("PUT", "/api/chats/" + o1.id, { messages: [] });
     list = await (await request("GET", "/api/chats")).json();
     const order = list.map((s) => s.id);
-    assert.equal(order[0], s2.id, "most recently updated session sorts first");
+    assert.equal(order[0], o3.id, "newest-created session sorts first");
+    assert.ok(order.indexOf(o3.id) < order.indexOf(o2.id),
+      "createdAt desc: o3 before o2");
+    assert.ok(order.indexOf(o2.id) < order.indexOf(o1.id),
+      "createdAt desc holds even after PUT bumps the oldest session's updatedAt");
     assert.ok(order.indexOf(s3.id) < order.indexOf(s1.id),
-      "older sessions keep their relative recency order");
+      "older sessions keep their relative creation order");
 
     // Long histories (thumbnails) exceed express.json's 100kb default.
     const bigText = "x".repeat(300 * 1024);
