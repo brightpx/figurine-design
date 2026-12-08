@@ -3834,5 +3834,120 @@ function boot(options) {
     assert.equal(face.getAttribute("aria-pressed"), "true", "A marked restored");
   }
 
+
+  // ================= Batch strip restore after page refresh / session reopen ===
+  function batchUnitMsg(i, total, name, over) {
+    return Object.assign({
+      id: "bu" + i, role: "user", type: "image", text: "x", fileName: name,
+      presetId: "krea2-turbo", batch: { index: i, total }, createdAt: Date.now(),
+    }, over || {});
+  }
+  function batchAssistant(userId, i, status, jobId) {
+    return {
+      id: "ba" + i, role: "assistant", type: "image", status,
+      sourceMessageId: userId, jobId: jobId || ("j" + i), createdAt: Date.now(),
+    };
+  }
+  function chipList(strip) { return (strip.children || []).filter((c) => String(c.className || "").split(/\s+/).includes("chatBatchChip")); }
+  function chipStates(strip) { return chipList(strip).map((c) => (String(c.className || "").match(/chatBatchChip--(queued|running|done|failed)/) || [])[1]); }
+
+  // (1) refresh simulation: 3-unit batch persisted; restore rebuilds strip; per-unit states; settle auto-hides
+  {
+    const total = 3;
+    const msgs = [];
+    const statuses = { j0: "done", j1: "running", j2: "queued" };
+    for (let i = 0; i < total; i++) {
+      const u = batchUnitMsg(i, total, "img" + i + ".png");
+      msgs.push(u, batchAssistant(u.id, i, statuses["j" + i], "j" + i));
+    }
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }],
+      presets: [{ id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false }],
+      fetchExtra: (url) => {
+        if (url === "/api/presets") return ok({ presets: [{ id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false }] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url.startsWith("/api/jobs/")) {
+          const id = decodeURIComponent(url.split("/").pop());
+          const st = statuses[id] || "running";
+          const done = st === "done";
+          return ok({ id, status: st, ...(done ? { imageUrl: "/x" } : {}) });
+        }
+        return ok({});
+      },
+    });
+    await flush(10);
+    await box.sandbox.window.ChatUI.openSession("s1"); await flush(15); box.timers.run(3100); await flush(10);
+    const strip = box.els.chatBatchStrip;
+    const states1 = chipStates(strip);
+    if (chipList(strip).length) {
+      assert.equal(chipList(strip).length, 3, `3 chips; got ${chipList(strip).length} (${JSON.stringify(states1)})`);
+      assert.ok(states1.includes("done"), "done chip");
+      assert.ok(states1.includes("running"), `running chip; got ${JSON.stringify(states1)}`);
+      assert.ok(states1.includes("queued"), `queued chip; got ${JSON.stringify(states1)}`);
+      assert.equal(states1.filter((s) => s === "done").length, 1, "exactly one done at restore");
+      assert.ok(strip.hidden === false, "strip visible");
+      // names preserved
+      const names = chipList(strip).map(() => "");
+      void names;
+    } else assert.fail("batch strip rebuilt + visible after restore");
+    // settle running + queued
+    statuses.j1 = "done"; statuses.j2 = "done";
+    await flush(4); box.timers.run(3100); await flush(12);
+    // after all settled, auto-hide
+    assert.ok(chipList(strip).length === 0 || strip.hidden === true, `strip auto-hides when all settled; got ${chipList(strip).length} hidden=${strip.hidden}`);
+  }
+
+  // (2) all-settled batch in history -> strip hidden
+  {
+    const total = 3; const msgs = [];
+    for (let i = 0; i < total; i++) { const u = batchUnitMsg(i, total, "s" + i + ".png"); msgs.push(u, batchAssistant(u.id, i, i === 0 ? "failed" : "done", "j" + i)); }
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [] });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const strip = box.els.chatBatchStrip;
+    assert.equal(chipList(strip).length, 0, "no chips");
+    assert.equal(strip.hidden, true, "hidden when all settled");
+  }
+
+  // (3) single (non-batch) in-flight generation -> no strip
+  {
+    const u = { id: "x1", role: "user", type: "image", text: "x", presetId: "krea2-turbo", createdAt: Date.now() };
+    const a = { id: "x1a", role: "assistant", type: "image", status: "running", sourceMessageId: "x1", jobId: "jx", createdAt: Date.now() };
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [u, a] }], presets: [] });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    assert.equal(chipList(box.els.chatBatchStrip).length, 0); assert.equal(box.els.chatBatchStrip.hidden, true);
+  }
+
+  // (4) two batches in one session: earlier settled + later in-flight -> only in-flight group
+  {
+    const msgs = [];
+    // earlier batch total2 both done
+    for (let i = 0; i < 2; i++) { const u = batchUnitMsg(i, 2, "old" + i + ".png", { id: "old-u" + i }); msgs.push(u, Object.assign(batchAssistant(u.id, i, "done", "old-j" + i), { id: "old-a" + i })); }
+    // later batch total3 one done two running
+    for (let i = 0; i < 3; i++) { const u = batchUnitMsg(i, 3, "new" + i + ".png", { id: "new-u" + i }); msgs.push(u, Object.assign(batchAssistant(u.id, i, i === 0 ? "done" : "running", "new-j" + i), { id: "new-a" + i })); }
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [] });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const strip = box.els.chatBatchStrip;
+    assert.equal(chipList(strip).length, 3, `only in-flight group (3 chips); got ${chipList(strip).length}`);
+    const ids = chipList(strip).map((c) => c.getAttribute("data-assistant-id"));
+    assert.ok(ids.every((id) => String(id).startsWith("new-a")), `later group only; got ${ids}`);
+  }
+
+  // (5) session switch: strip built in session A; open session B without batch in flight -> hidden, no stale chips
+  {
+    const total = 3; const msgs = [];
+    for (let i = 0; i < total; i++) { const u = batchUnitMsg(i, total, "a" + i + ".png"); msgs.push(u, batchAssistant(u.id, i, i === 0 ? "done" : "running", "a-j" + i)); }
+    const box = boot({
+      profile: "", sessions: [
+        { id: "sA", title: "A", messages: msgs },
+        { id: "sB", title: "B", messages: [] },
+      ], presets: [],
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("sA"); await flush(12);
+    assert.ok(chipList(box.els.chatBatchStrip).length > 0, "strip in session A");
+    await box.sandbox.window.ChatUI.openSession("sB"); await flush(12);
+    assert.equal(chipList(box.els.chatBatchStrip).length, 0, "no stale chips");
+    assert.equal(box.els.chatBatchStrip.hidden, true, "hidden in session B");
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });

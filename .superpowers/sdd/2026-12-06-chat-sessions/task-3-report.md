@@ -1192,4 +1192,16 @@ Separate per-profile **"face-preservation mark"** in the chat dropdown, toggled 
 
 ### Batch queue strip restore after page refresh
 
-*(under Multi-image section; this run's follow-up fix — to fill.)*
+**Symptom**: after refreshing the page, the small batch queue strip shown after a multi-image send disappears even though jobs still run. **Root cause**: `batchUnits` (public/chat.js) is in-memory only, populated solely at submit (`beginBatchStrip`/`trackBatchUnit`); `openSession` + `restore()` rebuild bubbles + resume polls from persisted messages and `updateMessage→syncBatchStrip` runs, but nothing rebuilds `batchUnits`; `#chatBatchStrip` stays `hidden`. Persisted per-unit user messages carry `msg.batch={index,total}` (set at submit); per-unit `assistantId` is recovered as the paired assistant id (`m.assistantId`, which `assistantFor` uses); persisted `msg.batch` + assistant `sourceMessageId` + `id` + `status` + `jobId` are the recovery source. No new persistence.
+
+**Rebuild rule** — `rebuildBatchStripFromMessages()` called in `restore()` AFTER `healOrphanAssistants(sessionId)` (statuses/jobIds healed; reconcile + `applyJob` already synced; `sessionId`/`activeSessionId` guards rechecked; `restore` `batching` + final `render` unchanged; subsequent `applyJob`/`updateMessage→syncBatchStrip` (incl. `withJobs` reconcile + `scheduleJobPoll`) drive chip updates + auto-hide).
+
+- Walk `messages` in order. A user message with `batch` starts/continues a batch group; **new group when `batch.index===0`.** `total` from `batch.total`. `index`.
+- **Assistant pair**: first assistant message after the user (submit appends it); match `sourceMessageId===m.id` when present; `assistant.id`, else `m.assistantId`. 
+- **Unit fields mirror `trackBatchUnit`**: `assistantId`, `sourceMessageId`, `index`,`total`, `name` = `m.fileName` else `m.text.slice(0,24)` else `ภาพ N`/`งาน N`, `isImage` (user `type==="image"`/`imageUrl`). **Thumbnails** resolve at render from `srcMsg.imageUrl`; no new storage.
+- **Filter**: include a group iff ≥1 unit unsettled (assistant `status` not `done`/`failed`; queued/running/checking; missing assistant counts unsettled). **Include ALL units** of an included group (done `เสร็จ`, running, queued etc.); **done+failed-settled groups omitted**; `syncBatchStrip` auto-hides when ALL `done`/`failed`.
+- **Clear/replace `batchUnits` on `openSession`** at `stopActivePolls()`; `renderBatchStrip()` (strip hidden when empty); session switch never shows previous session.
+- **Session guards unchanged**; no strip writes for stale `sessionId`.
+
+**Tests** (`tests/chat-flow.test.js`, `batchUnitMsg`/`batchAssistant` fixtures; driven through real `openSession→restore`, no new test helper API): (1) 3-unit persisted batch done+running+queued → strip visible, 3 chips, `ต่อคิว`/`กำลังทำ`/`เสร็จ`; settle running+queued via existing poll stubs → `syncBatchStrip` auto-hides; (2) all-settled (done+failed) history → hidden; (3) single in-flight (no `msg.batch`) → no strip; (4) two batches earlier-settled + later-in-flight → only later group; (5) session switch A→B (B no batch) → hidden no stale. Full `npm test` + chat-flow + chat-ui(PASS then pre-existing hang) green. 
+

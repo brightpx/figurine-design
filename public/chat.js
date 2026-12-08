@@ -758,6 +758,9 @@
       if (typeof resolve === "function") resolve();
     }
     pollTimers.clear();
+    // Session switch / reopen: never show previous session's batch chips.
+    batchUnits = [];
+    renderBatchStrip();
   }
 
   function pollSleep(ms) {
@@ -1486,6 +1489,56 @@
       while (strip.children && strip.children.length && typeof strip.removeChild === "function") strip.removeChild(strip.children[0]);
       for (const c of chips) if (typeof strip.appendChild === "function") strip.appendChild(c);
     }
+  }
+
+  // Rebuild `batchUnits` from current session messages (e.g. after reload /
+  // session restore): recover in-flight batches persisted per-unit `msg.batch`
+  // markers + paired assistant bubbles; restore chips for groups with at least
+  // one unsettled unit; all units of an included group render (done chips too)
+  // until `syncBatchStrip` auto-hides when everything settles. Single (non-batch)
+  // in-flight generations produce no strip. Already-settled batches omitted.
+  function rebuildBatchStripFromMessages() {
+    const list = Array.isArray(messages) ? messages : [];
+    const unsettled = (u) => {
+      const m = getMessage(u.assistantId);
+      return !m || (m.status !== "done" && m.status !== "failed");   // queued/running/checking
+    };
+    const groups = [];
+    let current = null;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!m) continue;
+      if (m.role !== "user" || !m.batch) continue;
+      const total = Number(m.batch.total) || 0;
+      const index = Number(m.batch.index);
+      if (index === 0) { current = { total, units: [] }; groups.push(current); }
+      if (!current) { current = { total, units: [] }; groups.push(current); }
+      // assistant pair: first assistant after this user message (submit path
+      // appends it immediately; match sourceMessageId when present).
+      let assistant = null;
+      for (let j = i + 1; j < list.length; j++) {
+        const x = list[j];
+        if (!x) continue;
+        if (x.role === "assistant" && (x.sourceMessageId === m.id || !x.sourceMessageId)) { assistant = x; break; }
+        if (x.role === "assistant" && !assistant) { assistant = x; break; }
+      }
+      if (!assistant) { // scan full list for matching sourceMessageId
+        assistant = list.find((x) => x && x.role === "assistant" && x.sourceMessageId === m.id) || null;
+      }
+      const assistantId = String((assistant && assistant.id) || m.assistantId || "");
+      if (!assistantId) continue;
+      const unitIndex = Number.isInteger(index) ? index : current.units.length;
+      let name = m.fileName || "";
+      if (!name) name = m.text ? String(m.text).slice(0, 24) : ((m.type === "image" ? "ภาพ " : "งาน ") + (unitIndex + 1));
+      current.units.push({
+        assistantId, sourceMessageId: String(m.id || ""),
+        name: String(name), isImage: m.type === "image" || !!m.imageUrl,
+        index: unitIndex, total,
+      });
+    }
+    const active = groups.filter((g) => g.units.some(unsettled));
+    batchUnits = active.flatMap((g) => g.units);
+    renderBatchStrip();
   }
 
   function syncBatchStrip() {
@@ -3544,6 +3597,9 @@
     // below; unmatched ones are marked failed instead of stuck running.
     if (activeSessionId !== sessionId) return [];
     await healOrphanAssistants(sessionId);
+    if (activeSessionId !== sessionId) return [];
+    // Rebuild batch strip chips from persisted per-unit `msg.batch` markers + healed assistants.
+    rebuildBatchStripFromMessages();   // statuses/jobIds healed; sync via applyJob/updateMessage
     if (activeSessionId !== sessionId) return [];
     const withJobs = messages.filter((message) => message && message.jobId &&
       message.status !== "done" && message.status !== "failed");
