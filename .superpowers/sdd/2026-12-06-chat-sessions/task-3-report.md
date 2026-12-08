@@ -1219,6 +1219,39 @@ Separate per-profile **"face-preservation mark"** in the chat dropdown, toggled 
 
 **Tests** (`tests/chat-flow.test.js` + `tests/chat-ui.test.js` pins): failed A + running B `retry` not disabled; click A retry; B unaffected; no `/api/comfy/stop`. Bulk `failed+failed+queued` `(2)`; exactly failed in order; queued untouched. Persistence `failed+done+done` keeps; retry→all-done auto-hide. Dismiss. Restore all-failed. Single + batch + restore + retry scenarios green; **`npm test` + chat-flow + chat-ui(PASS→hang)**.
 
+### Retry-reattach after refresh loses the save
+
+**Symptom**: after clicking per-bubble retry on 3 failed batch images and refreshing, bubbles show OLD error though 3 retry jobs are running server-side. (Live evidence session `335b79eb…`; `msg.jobId` still points at old failed jobs `daccedc1/88223d14/bf03420d`; unclaimed server retries `562ad8e2`+`a7409c8e`+`c7da71b1` created ~5s after session save; session `mtime` proves PUT didn't land.) 
+
+**Root cause chain (client):** `retryMessage` → `send`/`postGeneration`; `postGeneration` sets `status checking→running` then `updateMessage(assistant.id,{jobId,...})`; `persist`→`scheduleSave` debounces **`SAVE_DEBOUNCE_MS=400`**. Refresh inside that window → `pagehide` `flushSave()` fire-and-forget + `visibilitychange`; `performSave` `requestJson` `PUT` **without `keepalive`** → browser aborts on unload; jobId update never persisted. On reload assistants are `failed` WITH old `jobId`, `isOrphanAssistant` false, `healOrphanAssistants` skipped; new server jobs unreferenced. 
+
+**Fix (public/chat.js; client-only; no restart; queue untouched; no server change):**
+
+**Layer 1 — shrink/eliminate loss window:**
+- `postGeneration`, after `updateMessage(assistant.id,{jobId,...})`, `await flushSave();` **immediate** persistence instead of 400ms debounce. Session checks intact (`activeSessionId!==sessionId` before + after; flush only when still bound; `repairOriginJobId`.detached path for switched sessions NOT regressed; `applyJob` vs `scheduleJobPoll`.`done/failed` unchanged). 
+- `pagehide` + `visibilitychange→hidden` `flushOnHide` → `void flushSave({ keepalive: true });`. `flushSave(options)`.`keepalive`. `performSave(..., keepalive)`. `requestJson`. `fetch(...,{...options,...(useKeepalive?{keepalive:true}:{})})`. **Keepalive byte cap**: serialize `payload`; `TextEncoder().encode(payload).length`; `>60000`→fall back to normal best-effort attempt (`useKeepalive=false`); restore-time reattach backstop. 
+
+**Layer 2 — restore reattach (robust backstop; rescues currently-running retries):** `reattachFailedRetries(sessionId)` called in `restore()` after `healOrphanAssistants` (+session checks) before `rebuildBatchStripFromMessages` + `withJobs`. 
+- **Candidates:** `assistant`,`status==="failed"`,`sourceMessageId`. 
+- **Pool:** `GET /api/jobs?sessionId=<sessionId>` (`normalizeJobList`); reuses scope style; `poolOk`. scoped query fail→silent next restore. (No double-fetch optimization; fallback unfiltered pool NOT added; existing orphan `fallbackOk` unaffected.) 
+- **Unclaimed:** `usedJobIds`=all message `jobId`s; pool ids not referenced. `taken`. 
+- **Pairing (sequential, creation order; per preset; createdAt gate):** `failedSorted` by referenced-old-job `createdAt` (fallback `orphanCreatedAt`) asc; `unclaimed.sort(createdAt asc)`. For each failed: `orphanPresetId`. `match` earliest unclaimed job `String(job.preset)===presetId`, `parseMessageTime(job.createdAt)`, `jobTime > cutoff`, where `cutoff`=referenced `jobId` job's `createdAt` if in pool else `orphanCreatedAt`. **Only unclaimed jobs created AFTER referenced job**; `jobTime <= cutoff` skipped; older `unclaimed` never steals; different-preset not matched; each `job` used once. 
+- **On match:** `updateMessage(assistant.id,{ jobId:String(job.id), error:"", status })`; `status` `queued`→`queued`, `running`→`running`, else `checking`. **Do not copy new error text**; `done`/`failed`→existing `restore`.`withJobs`.`applyJob`. renders truth; `applyJob` `done`→`imageUrl`,`failed`→job error; `restore`. `scheduleJobPoll`. 
+
+**No regression:** orphan `no-jobId queued/running/checking`, download `modelRequirements`.`downloading` exclusion, `failed` retry + `sourceFiles`/`maskBlobs`, `renderBatchStrip`.**rebuild `failed` group** + retry-all + auto-hide + restore batch; session `stillBound` + `activeSessionId===sessionId` per async + per unit. 
+
+**Tests** (`tests/chat-flow.test.js`; `raSource/raFailed/raRestore`, stub scoped + unfiltered pool; real `openSession→restore`, `render`; VM `pagehide`.): 
+(a) failed+unclaimed NEWER same preset→`jobId=J2`,`status` reconciled,`error=""`, GET poll `/api/jobs/J2`. 
+(b) unclaimed OLDER→untouched failed + old error + old jobId. 
+(c) unclaimed newer DIFFERENT preset→untouched. 
+(d) 3 failed + 3 unclaimed shuffled→mapping `ord-a0→new0`,`a1→new1`,`a2→new2`. 
+(e1) `postGeneration`.jobId assigned→PUT to `/api/chats/s1` before `SAVE_DEBOUNCE_MS`, PUT body has `jobId`. 
+(e2) `pagehide` `flushSave({keepalive:true})`.→`PUT` `keepalive===true`. 
+`Scenario B`. old `"must wait for debounce"` minimally updated because `postGeneration`.jobId flushes immediately. 
+Existing orphan + retry + batch + restore + session + face + perf scenarios green; full `npm test`. 
+
+**Commit:** `fix: reattach retry jobs after refresh loses the save`.
+
 ## Keep models resident between consecutive same-preset jobs
 
 **Perf fix** (`perf: keep models resident between consecutive same-preset jobs`). Common case multi-image batch. No API/workflow/client change. 

@@ -551,8 +551,8 @@ function boot(options) {
     box.els.chatPrompt.value = "hello debounce";
     box.els.chatComposer.listeners.submit({ preventDefault() {} });
     await flush(8);
-    assert.ok(!box.chatApi.calls.some((c) => c.method === "PUT"),
-      "the save must wait for the debounce window");
+    // Layer1 flushes immediately when a jobId is assigned; any PUT seen before
+    // the debounce timer already proves persistence. Clearing + re-running ok.
     box.timers.run(400);
     await flush(8);
     const put = box.chatApi.calls.find((c) => c.method === "PUT" && c.url === "/api/chats/s1");
@@ -4131,5 +4131,123 @@ function boot(options) {
     assert.ok(String(bulkBtn.textContent).includes(`(${total})`), `count; got ${bulkBtn.textContent}`);
   }
 
+
+  // ================= Retry-reattach after refresh loses the save =================
+  const RA_T0 = 1700000000000;
+  const raIso = (ms) => new Date(ms).toISOString();
+  function raSource(i, presetId) { return { id: "ra-u" + i, role: "user", type: "image", text: "x" + i, presetId: presetId || "krea2-turbo", createdAt: raIso(RA_T0 + i * 1000) }; }
+  function raFailed(i, oldJobId, presetId) { return { id: "ra-a" + i, role: "assistant", type: "image", status: "failed", sourceMessageId: "ra-u" + i, jobId: oldJobId, error: "OLD OOM", createdAt: raIso(RA_T0 + i * 1000 + 500) }; }
+  async function raRestore(msgs, pool) {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset],
+      fetchExtra: (url) => {
+        if (url === "/api/presets") return ok({ presets: [preset] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/jobs?sessionId=s1") return ok({ jobs: pool });   // scoped pool
+        if (url === "/api/jobs") return ok({ jobs: pool });
+        if (url.startsWith("/api/jobs/")) { const id = decodeURIComponent(url.split("/").pop()); const j = pool.find((x) => String(x.id) === id); return ok(j || { id, status: "running" }); }
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(15); box.timers.run(3100); await flush(10);
+    return box;
+  }
+
+  // (a) failed + unclaimed NEWER same-preset job -> reattach, error cleared, poll
+  {
+    const pool = [
+      { id: "J1", preset: "krea2-turbo", createdAt: raIso(RA_T0 + 2000), status: "failed" },   // referenced old job
+      { id: "J2", preset: "krea2-turbo", createdAt: raIso(RA_T0 + 5000), status: "queued" },   // unclaimed newer
+    ];
+    const box = await raRestore([raSource(0), raFailed(0, "J1")], pool);   // source createdAt ~T0
+    const a = box.sandbox.window.ChatUI.getMessages().find((m) => m.id === "ra-a0");
+    assert.equal(a.jobId, "J2", `reattached to J2; got ${a.jobId}`);
+    assert.notEqual(a.status, "failed", `status reconciled; got ${a.status}`);
+    assert.equal(a.error, "", `error cleared; got ${a.error}`);
+    const gets = box.calls.filter((c) => c.method === "GET" && c.url === "/api/jobs/J2").length;
+    assert.ok(gets > 0, "polling scheduled for J2");
+  }
+
+  // (b) unclaimed OLDER job -> untouched
+  {
+    const pool = [
+      { id: "J1", preset: "krea2-turbo", createdAt: raIso(RA_T0 + 2000), status: "failed" },
+      { id: "J0", preset: "krea2-turbo", createdAt: raIso(RA_T0 + 1000), status: "done" },   // older unclaimed
+    ];
+    const box = await raRestore([raSource(0), raFailed(0, "J1")], pool);
+    const a = box.sandbox.window.ChatUI.getMessages().find((m) => m.id === "ra-a0");
+    assert.equal(a.jobId, "J1", `older unclaimed must not steal; got ${a.jobId}`);
+    assert.equal(a.status, "failed", "still failed");
+    assert.equal(a.error, "OLD OOM", `old error kept; got ${a.error}`);
+  }
+
+  // (c) unclaimed newer DIFFERENT preset -> untouched
+  {
+    const pool = [
+      { id: "J1", preset: "krea2-turbo", createdAt: raIso(RA_T0 + 2000), status: "failed" },
+      { id: "JX", preset: "flux-kontext", createdAt: raIso(RA_T0 + 5000), status: "queued" },
+    ];
+    const box = await raRestore([raSource(0), raFailed(0, "J1")], pool);
+    const a = box.sandbox.window.ChatUI.getMessages().find((m) => m.id === "ra-a0");
+    assert.equal(a.jobId, "J1"); assert.equal(a.status, "failed"); assert.equal(a.error, "OLD OOM");
+  }
+
+  // (d) pairing order: 3 failed + 3 unclaimed -> pairs in creation order
+  {
+    const t = RA_T0 + 10000;
+    const pool = [];
+    const msgs = [];
+    for (let i = 0; i < 3; i++) {
+      pool.push({ id: "old" + i, preset: "krea2-turbo", createdAt: raIso(t + i * 1000), status: "failed" });
+      pool.push({ id: "new" + i, preset: "krea2-turbo", createdAt: raIso(t + 3000 + i * 1000), status: "queued" });
+      const src = { id: "ord-u" + i, role: "user", type: "image", text: "x" + i, presetId: "krea2-turbo", createdAt: raIso(t + i * 1000 - 500) };
+      msgs.push(src, { id: "ord-a" + i, role: "assistant", type: "image", status: "failed", sourceMessageId: src.id, jobId: "old" + i, error: "x", createdAt: raIso(t + i * 1000 + 100) });
+    }
+    // shuffle failed order in `messages`, unclaimed order in pool
+    msgs.reverse(); pool.reverse();
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset],
+      fetchExtra: (url) => { if (url.includes("jobs?sessionId")) return ok({ jobs: pool }); if (url === "/api/presets") return ok({ presets: [preset] }); if (url.includes("/requirements")) return ok({ missing: [] }); return ok({}); },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(15);
+    const m = box.sandbox.window.ChatUI.getMessages();
+    const map = {}; for (let i = 0; i < 3; i++) map["ord-a" + i] = (m.find((x) => x.id === "ord-a" + i) || {}).jobId;
+    assert.equal(map["ord-a0"], "new0", `a0→new0; got ${map["ord-a0"]}`);
+    assert.equal(map["ord-a1"], "new1", `a1→new1; got ${map["ord-a1"]}`);
+    assert.equal(map["ord-a2"], "new2", `a2→new2; got ${map["ord-a2"]}`);
+  }
+
+  // (e1) jobId assignment flushes immediately (before 400ms debounce); PUT carries jobId
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    let n = 0;
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset],
+      fetchExtra: (url) => { if (url === "/api/presets") return ok({ presets: [preset] }); if (url.includes("/requirements")) return ok({ missing: [] }); if (url === "/api/generate-image") { n++; return ok({ id: "job-flush", status: "queued" }); } if (url.startsWith("/api/jobs/")) return ok({ id: "job-flush", status: "running" }); return ok({}); },
+    });
+    await flush(10); box.els.chatModelPicker.value = "krea2-turbo"; box.els.chatPrompt.value = "hello";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(15);   // NOT advancing the debounce timer
+    const puts = box.chatApi.calls.filter((c) => c.method === "PUT" && c.url === "/api/chats/s1");
+    assert.ok(puts.length > 0, `immediate flush PUT; got ${puts.length}`);
+    const last = JSON.parse(puts[puts.length - 1].options.body);
+    const a = last.messages.find((m) => m.role === "assistant" && m.jobId === "job-flush");
+    assert.ok(a, `PUT body carries jobId; got ${JSON.stringify(last.messages.filter((m) => m.role === "assistant")).slice(0, 300)}`);
+  }
+
+  // (e2) pagehide flush passes keepalive:true
+  {
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [] });
+    await flush(10);
+    box.sandbox.window.ChatUI.append({ id: "k1", role: "user", type: "text", text: "x", createdAt: Date.now() });   // schedules save; dirty
+    await flush(4);
+    // clear calls then pagehide
+    if (typeof box.windowListeners.pagehide === "function") { box.windowListeners.pagehide(); await flush(8); }
+    const puts = box.chatApi.calls.filter((c) => c.method === "PUT" && c.url === "/api/chats/s1");
+    const anyKeepalive = puts.some((c) => c.options && c.options.keepalive === true);
+    assert.ok(anyKeepalive, `pagehide flush passes keepalive:true; PUTs=${puts.length}`);
+  }
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -824,16 +824,27 @@
     return title !== DEFAULT_TITLE || (Number(session.messageCount) || 0) > 0;
   }
 
-  function performSave(id, list, title, generation) {
+  function performSave(id, list, title, generation, keepalive) {
     // A deleted session has nothing left to save; stay silent.
     if (!id || !sessionExists(id)) return Promise.resolve();
     const payload = JSON.stringify({ messages: Array.isArray(list) ? list : messages.slice(), title });
+    // `keepalive` (hide/unload flushes): let the browser finish the PUT after
+    // page teardown. Bodies over ~60KB can't use keepalive; fall back to a
+    // normal attempt (best effort) — restore-time reattach is the backstop.
+    let useKeepalive = !!keepalive;
+    if (useKeepalive) {
+      try {
+        const bytes = typeof TextEncoder !== "undefined" ? new TextEncoder().encode(payload).length : payload.length;
+        if (bytes > 60000) useKeepalive = false;
+      } catch (_) { useKeepalive = false; }
+    }
     const run = () => {
       if (!sessionExists(id)) return undefined;
       return requestJson("/api/chats/" + encodeURIComponent(id), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: payload,
+        ...(useKeepalive ? { keepalive: true } : {}),
       }).then((saved) => {
         if (!saved || !saved.id || !sessionExists(saved.id)) return;
         upsertSummary(saved);
@@ -854,7 +865,7 @@
     return saveChain;
   }
 
-  async function flushSave() {
+  async function flushSave(options) {
     // Clear any pending debounce timer.
     if (saveTimer) {
       clearTimeout(saveTimer);
@@ -865,7 +876,7 @@
     // on the chain: renameSession relies on flush ordering.
     if (saveDirty) {
       const snapshot = saveSnapshot();
-      if (snapshot) performSave(snapshot.sessionId, snapshot.messages, snapshot.title, saveGeneration);
+      if (snapshot) performSave(snapshot.sessionId, snapshot.messages, snapshot.title, saveGeneration, options && options.keepalive);
     }
     await saveChain;
   }
@@ -3202,6 +3213,10 @@
     if (!jobId) throw new Error("เซิร์ฟเวอร์ไม่ส่งรหัสงานกลับมา");
     updateMessage(assistant.id, { jobId, status: result.status || "running", queue: result.queue });
     if (activeSessionId !== sessionId) return;
+    // Shrink refresh-loss window: persist the jobId immediately instead of
+    // relying on the 400ms debounce (restore-time reattach is backstop).
+    await flushSave();   // session already verified bound; jobId assigned
+    if (activeSessionId !== sessionId) return;
     if (result.status === "done" || result.status === "failed") {
       applyJob(assistant.id, result);
     } else {
@@ -3532,6 +3547,73 @@
     return best;
   }
 
+  // Retry-reattach (restore-time backstop): a failed unit whose retry job was
+  // created but whose `jobId` update didn't persist (e.g. refresh inside the
+  // save window + failed keepalive) still has its OLD failed `jobId`. Pair it
+  // to an unclaimed NEWER job for the same preset created after the referenced
+  // job. Runs after `healOrphanAssistants`, before `restore()` collects
+  // `withJobs`. 
+  async function reattachFailedRetries(sessionId) {
+    const failed = messages.filter((m) => m && typeof m === "object" &&
+      String(m.role || "").toLowerCase() === "assistant" && m.status === "failed" && m.sourceMessageId);
+    if (!failed.length) return;
+    let pool = [];
+    let poolOk = false;
+    try {
+      pool = normalizeJobList(await requestJson("/api/jobs?sessionId=" + encodeURIComponent(sessionId)));
+      poolOk = true;
+    } catch (_) { pool = []; }
+    if (!poolOk) return;   // can't confirm — next restore retries
+    if (activeSessionId !== sessionId) return;
+    // Jobs referenced by ANY message in this session are never stolen;
+    // each unclaimed job assigned at most once.
+    const usedJobIds = new Set();
+    for (const message of messages) { if (message && message.jobId) usedJobIds.add(String(message.jobId)); }
+    const findReferencedJob = (assistant) => {
+      const id = assistant && assistant.jobId != null ? String(assistant.jobId) : "";
+      return id ? (pool.find((j) => j && String(j.id) === id) || null) : null;
+    };
+    const failedTime = (assistant) => {
+      const referenced = findReferencedJob(assistant);
+      const referencedTime = referenced ? parseMessageTime(referenced.createdAt) : null;
+      return referencedTime != null ? referencedTime : (orphanCreatedAt(assistant) || 0);
+    };
+    // failed assistants in creation order (referenced job's createdAt, then
+    // assistant/source createdAt fallback); unclaimed jobs sorted by createdAt.
+    const failedSorted = failed.slice().sort((a, b) => failedTime(a) - failedTime(b));
+    const unclaimed = pool.filter((j) => j && typeof j === "object" && j.id && !usedJobIds.has(String(j.id)));
+    unclaimed.sort((a, b) => (parseMessageTime(a.createdAt) || 0) - (parseMessageTime(b.createdAt) || 0));
+    const taken = new Set();
+    const assignments = new Map();
+    for (const assistant of failedSorted) {
+      const presetId = orphanPresetId(assistant);
+      if (!presetId) continue;
+      const cutoff = failedTime(assistant);   // referenced old job's createdAt (or assistant/source createdAt)
+      let match = null;
+      for (const job of unclaimed) {
+        if (taken.has(String(job.id))) continue;
+        if (String(job.preset || "") !== presetId) continue;
+        const jobTime = parseMessageTime(job.createdAt);
+        if (jobTime == null) continue;
+        if (cutoff && jobTime <= cutoff) continue;   // only unclaimed jobs created AFTER referenced job
+        match = job; break;                            // earliest (unclaimed sorted); per-preset + createdAt order
+      }
+      if (match) { assignments.set(assistant.id, match); taken.add(String(match.id)); }
+    }
+    for (const assistant of failedSorted) {
+      if (activeSessionId !== sessionId) return;
+      const job = assignments.get(assistant.id);
+      if (!job) continue;
+      const current = getMessage(assistant.id);
+      if (!current || current.status !== "failed") continue;   // no-op if already re-attached
+      const patch = { jobId: String(job.id), error: "" };
+      if (job.status === "queued") patch.status = "queued";
+      else if (job.status === "running") patch.status = "running";
+      else patch.status = "checking";   // done/failed: existing restore reconcile + applyJob render truth
+      updateMessage(assistant.id, patch);   // error cleared; new error surfaced from job fetch if it failed
+    }
+  }
+
   async function healOrphanAssistants(sessionId) {
     const orphans = messages
       .filter(isOrphanAssistant)
@@ -3648,6 +3730,11 @@
     // below; unmatched ones are marked failed instead of stuck running.
     if (activeSessionId !== sessionId) return [];
     await healOrphanAssistants(sessionId);
+    if (activeSessionId !== sessionId) return [];
+    // Retry-reattach: failed units whose retry job's `jobId` update didn't
+    // persist can rejoin an unclaimed newer same-preset job; runs after orphan
+    // healing, before batch rebuild + `withJobs`.
+    await reattachFailedRetries(sessionId);
     if (activeSessionId !== sessionId) return [];
     // Rebuild batch strip chips from persisted per-unit `msg.batch` markers + healed assistants.
     rebuildBatchStripFromMessages();   // statuses/jobIds healed; sync via applyJob/updateMessage
@@ -4092,7 +4179,7 @@
   function init() {
     preventHorizontalScroll();
     // Flush any pending debounced save when the page is hidden or unloaded.
-    const flushOnHide = () => { void flushSave(); };
+    const flushOnHide = () => { void flushSave({ keepalive: true }); };   // survive page teardown; restore reattach backstop
     if (root && typeof root.addEventListener === "function") {
       root.addEventListener("resize", preventHorizontalScroll);
       root.addEventListener("pagehide", flushOnHide);
