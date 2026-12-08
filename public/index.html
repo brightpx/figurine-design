@@ -762,7 +762,38 @@ function renderSettings(panel, preset) {
             });
             const data = await r.json();
             if (r.ok && data.text) input.value = data.text;
-          } catch { /* keep original text */ }
+            else throw new Error((data && data.error) || "translation unavailable");
+          } catch {
+            // Server providers can both fail (quota/blocked IP); retry
+            // directly from this browser via MyMemory before giving up.
+            try {
+              const src = input.value.trim();
+              const chunks = [];
+              let rest = src;
+              while (rest.length > 450) {
+                let cut = rest.lastIndexOf("\n", 450);
+                if (cut <= 0) cut = rest.lastIndexOf(" ", 450);
+                if (cut <= 0) cut = 450;
+                chunks.push(rest.slice(0, cut));
+                rest = rest.slice(cut);
+              }
+              if (rest) chunks.push(rest);
+              const parts = [];
+              for (const chunk of chunks) {
+                const u = "https://api.mymemory.translated.net/get?q=" + encodeURIComponent(chunk) +
+                  "&langpair=" + encodeURIComponent("th|en");
+                const dr = await fetch(u);
+                const dd = await dr.json();
+                const v = dd && dd.responseData && dd.responseData.translatedText;
+                if (!v || /MYMEMORY WARNING|YOU USED ALL AVAILABLE|INVALID LANGUAGE PAIR|MAX ALLOWED QUERY/i.test(v)) {
+                  throw new Error("direct translation failed");
+                }
+                parts.push(String(v).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).trim());
+              }
+              const joined = parts.join("").trim();
+              if (joined) input.value = joined;
+            } catch { /* keep original text */ }
+          }
           btn.textContent = "แปล TH→EN";
           btn.disabled = false;
         });

@@ -56,6 +56,20 @@ async function main() {
   assert.notEqual(longBody.text, "MAX ALLOWED QUERY : 500 CHARS");
   process.env.TRANSLATE_MOCK = "astronaut";
 
+  // Server cache: identical text must not burn provider quota twice.
+  process.env.TRANSLATE_MOCK = "cache-first";
+  const cacheText = "ข้อความทดสอบแคชการแปล";
+  const cacheReq = () => fetch(base + "/api/translate", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: cacheText }),
+  }).then((r) => r.json());
+  const c1 = await cacheReq();
+  assert.equal(c1.text, "cache-first");
+  process.env.TRANSLATE_MOCK = "cache-second";
+  const c2 = await cacheReq();
+  assert.equal(c2.text, "cache-first", "identical text must be served from server cache");
+  process.env.TRANSLATE_MOCK = "astronaut";
+
   await new Promise((resolve) => listener.close(resolve));
   listener.stopRunner();
   console.log("figurine-translate tests PASS");

@@ -52,6 +52,8 @@ assert.ok(/chatBubbleText[\s\S]*addEventListener\("click"[\s\S]*copyText/.test(j
   "message text bubbles must wire the copy handler");
 assert.ok(js.includes("presetStrength("), "dropdown options must append each model's standout description");
 assert.ok(js.includes("/api/translate"), "chat translate button must call the translation endpoint");
+assert.ok(js.includes("api.mymemory.translated.net/get") && js.includes("translateDirect"),
+  "chat must fall back to browser-side MyMemory when the server providers fail");
 assert.ok(js.includes("/api/chats?owner=") && /localStorage\.setItem\(PROFILE_KEY/.test(js) &&
   js.includes('PROFILE_KEY = "figurineProfile"'),
   "chat must persist sessions on the server and remember the chosen profile");

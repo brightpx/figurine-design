@@ -398,11 +398,19 @@ app.post("/api/import-glb", uploadGlb.single("glb"), async (req, res) => {
 });
 
 // Model Manager: catalog from presets + on-demand Hugging Face downloads.
+// Translation cache: identical (text,from,to) is served without burning the
+// daily provider quota (MyMemory anonymous quota exhausts fast on this IP).
+const translateCache = new Map();
+const TRANSLATE_CACHE_MAX = 200;
 app.post("/api/translate", async (req, res) => {
   const text = String((req.body && req.body.text) || "").trim();
   if (!text) return res.status(400).json({ error: "text required" });
   const from = String((req.body && req.body.from) || "th");
   const to = String((req.body && req.body.to) || "en");
+  const cacheKey = from + "|" + to + "|" + text;
+  if (translateCache.has(cacheKey)) {
+    return res.json({ text: translateCache.get(cacheKey), from, to, provider: "cache" });
+  }
 
   function decodeEntities(value) {
     return String(value || "")
@@ -486,7 +494,14 @@ app.post("/api/translate", async (req, res) => {
         parts.push(translated);
       }
       const joined = parts.join("").trim();
-      if (joined) return res.json({ text: joined, from, to, provider: service.name });
+      if (joined) {
+        translateCache.set(cacheKey, joined);
+        if (translateCache.size > TRANSLATE_CACHE_MAX) {
+          const oldest = translateCache.keys().next();
+          if (!oldest.done) translateCache.delete(oldest.value);
+        }
+        return res.json({ text: joined, from, to, provider: service.name });
+      }
     } catch (_) { /* try the next service */ }
   }
   return res.status(502).json({ error: "translation unavailable" });
