@@ -675,18 +675,6 @@
       {
         "type": "facerestore",
         "model": "gmk123/GFPGAN/GFPGANv1.4.pth"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       }
     ],
     "workflow": {
@@ -854,18 +842,6 @@
       {
         "type": "vae",
         "model": "Comfy-Org/ERNIE-Image/vae/flux2-vae.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       },
       {
         "type": "unet",
@@ -1171,18 +1147,6 @@
       {
         "type": "facerestore",
         "model": "gmk123/GFPGAN/GFPGANv1.4.pth"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       },
       {
         "type": "checkpoints",
@@ -2381,18 +2345,6 @@
         "model": "stabilityai/control-lora/control-LoRAs-rank128/control-lora-canny-rank128.safetensors"
       },
       {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
-      },
-      {
         "type": "checkpoint",
         "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
       },
@@ -3045,18 +2997,6 @@
       {
         "type": "vae",
         "model": "Comfy-Org/Lumina_Image_2.0_Repackaged/split_files/vae/ae.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       }
     ],
     "workflow": {
@@ -3553,18 +3493,6 @@
       {
         "type": "vae",
         "model": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/vae/flux2-vae.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       }
     ],
     "workflow": {
@@ -3921,18 +3849,6 @@
       {
         "type": "vae",
         "model": "Comfy-Org/vae-text-encorder-for-flux-klein-4b/split_files/vae/flux2-vae.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       }
     ],
     "workflow": {
@@ -5112,18 +5028,6 @@
         "model": "Lykon/dreamshaper-8-inpainting/vae/diffusion_pytorch_model.safetensors"
       },
       {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
-      },
-      {
         "type": "checkpoint",
         "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
       },
@@ -5535,18 +5439,6 @@
       {
         "type": "checkpoints",
         "model": "Lykon/DreamShaper/DreamShaper_8_pruned.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       }
     ],
     "workflow": {
@@ -6348,18 +6240,6 @@
       {
         "type": "vae",
         "model": "Lykon/dreamshaper-8-inpainting/vae/diffusion_pytorch_model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       },
       {
         "type": "checkpoint",
@@ -7467,18 +7347,6 @@
         "model": "Lykon/DreamShaper/DreamShaper_8_pruned.safetensors"
       },
       {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
-      },
-      {
         "type": "lora",
         "model": "latent-consistency/lcm-lora-sdv1-5/pytorch_lora_weights.safetensors"
       },
@@ -7789,18 +7657,6 @@
       {
         "type": "checkpoints",
         "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       },
       {
         "type": "lora",
@@ -8247,18 +8103,6 @@
       {
         "type": "vae",
         "model": "Comfy-Org/z_image_turbo/split_files/vae/ae.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       }
     ],
     "workflow": {
@@ -11433,18 +11277,6 @@
       {
         "type": "vae",
         "model": "Comfy-Org/Lumina_Image_2.0_Repackaged/split_files/vae/ae.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/config.json"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/model.safetensors"
-      },
-      {
-        "type": "nsfwdetector",
-        "model": "AdamCodd/vit-base-nsfw-detector/preprocessor_config.json"
       },
       {
         "type": "lora",
