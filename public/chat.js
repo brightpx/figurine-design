@@ -61,10 +61,12 @@
   const RECENT_MODELS_KEY = "figurineRecentModels";
   const RECENT_MODELS_MAX = 5;
   const FAVORITE_MODELS_KEY = "figurineFavoriteModelsByProfile";
+  const FACE_FAVORITES_KEY = "figurineFaceFavoritesByProfile";   // per-profile face-preservation marks (separate from favorites)
   const DEFAULT_MODEL_LABEL = "เลือกโมเดล";
   const RECENT_SECTION_LABEL = "ล่าสุด";
   const FAVORITES_SECTION_LABEL = "★ รายการโปรด";
   let currentFavoriteIds = new Set();           // snapshot for the current panel render
+  let currentFaceFavoriteIds = new Set();       // per-profile face-preservation marks (edit+image models); separate from favorites
   let modelPickerGroups = [];                 // [{name, presets:[...]}] selectable groups
   let selectablePresetById = new Map();       // id -> preset (only panel-selectable)
   let listedPresets = [];                     // chat-listed presets (duplicate display-name scope)
@@ -2214,6 +2216,76 @@
     } catch (_) { /* storage disabled */ }
   }
 
+  // ---- Face-preservation mark (per profile) ---------------------------------
+  // localStorage["figurineFaceFavoritesByProfile"]: JSON object mapping
+  // normalized profile name -> array of preset ids (deduped). SEPARATE from
+  // normal favorites (figurineFavoriteModelsByProfile); independent toggle;
+  // a model can be starred AND face-marked. Same try/catch both ways,
+  // null-prototype map, normalizeProfile keys, string-only filtering.
+  function readFaceFavoritesMap() {
+    const empty = () => Object.create(null);
+    try {
+      if (typeof localStorage === "undefined") return empty();
+      const raw = localStorage.getItem(FACE_FAVORITES_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return empty();
+      const map = empty();
+      for (const key of Object.keys(parsed)) {
+        const value = parsed[key];
+        if (!Array.isArray(value)) continue;
+        const seen = new Set();
+        const ids = [];
+        for (const item of value) {
+          const id = String(item || "");
+          if (!id || seen.has(id)) continue;
+          seen.add(id); ids.push(id);
+        }
+        map[key] = ids;
+      }
+      return map;
+    } catch (_) { return empty(); }
+  }
+
+  function readFaceFavorites(profile) {
+    const list = readFaceFavoritesMap()[normalizeProfile(profile)];
+    return Array.isArray(list) ? list.slice() : [];
+  }
+
+  function writeFaceFavorites(profile, list) {
+    try {
+      if (typeof localStorage === "undefined") return;
+      const map = readFaceFavoritesMap();
+      const seen = new Set();
+      const ids = [];
+      for (const item of list || []) {
+        const id = String(item || "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id); ids.push(id);
+      }
+      map[normalizeProfile(profile)] = ids;
+      localStorage.setItem(FACE_FAVORITES_KEY, JSON.stringify(map));
+    } catch (_) { /* storage disabled */ }
+  }
+
+  // Face icon applies only to image-edit models: category edit-images + mediaType
+  // image. 3D presets also carry category edit-images in this catalog but are
+  // excluded; mirrors chat-context groupPresets Image Edit grouping rule.
+  function isFaceEligible(preset) {
+    return !!preset && preset.category === "edit-images" &&
+      String(preset.mediaType || "").toLowerCase() === "image";
+  }
+
+  function toggleFaceFavoriteModel(presetId) {
+    const id = String(presetId || "");
+    if (!id) return;
+    const marks = readFaceFavorites(profileName);
+    const at = marks.indexOf(id);
+    if (at >= 0) marks.splice(at, 1);
+    else marks.push(id);   // append; independent of favorites ordering
+    writeFaceFavorites(profileName, marks);
+    renderModelList(currentPickerId());   // re-render; selection + panel open untouched
+  }
+
   // Toggle one preset in the CURRENT profile's favorites, then rebuild the
   // panel list (star states + Favorites section) without touching selection
   // or panel open state.
@@ -2408,6 +2480,27 @@
     });
     item.appendChild(star);
 
+    // Face-preservation mark (per profile): icon toggles whether this edit
+    // model does not change the face from the original. Only image-edit models.
+    // Click does NOT select the model or close the panel (same contract as star).
+    if (isFaceEligible(preset)) {
+      const marked = currentFaceFavoriteIds.has(id);
+      const faceBtn = doc.createElement("button");
+      faceBtn.type = "button";
+      faceBtn.className = "chatModelFace" + (marked ? " isFaceMarked" : "");
+      faceBtn.setAttribute("aria-pressed", marked ? "true" : "false");
+      const faceLabel = marked ? "นำออกจากรายการรักษาหน้า" : "ทำเครื่องหมายว่ารักษาหน้าเดิม";
+      faceBtn.setAttribute("aria-label", faceLabel);
+      if (typeof faceBtn.setAttribute === "function") faceBtn.setAttribute("title", faceLabel);
+      faceBtn.textContent = marked ? "☻" : "☺"; // renderable face glyph; state also via class + aria-pressed
+      faceBtn.addEventListener("click", (event) => {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        toggleFaceFavoriteModel(id);
+      });
+      item.appendChild(faceBtn);
+    }
+
     item.addEventListener("click", (event) => {
       if (event && typeof event.preventDefault === "function") event.preventDefault();
       selectModel(id);
@@ -2451,6 +2544,7 @@
     // Favorites snapshot for this render (current profile, read at render
     // time so profile switches are reflected on the next rebuild).
     currentFavoriteIds = new Set(readFavoriteModels(profileName));
+    currentFaceFavoriteIds = new Set(readFaceFavorites(profileName));   // per-profile face marks; rebuilt on render/profile switch
     // Favorites section first (above Recent), then Recent; both only when
     // they have items, and hidden entirely while searching.
     if (!query) {

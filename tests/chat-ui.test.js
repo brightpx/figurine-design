@@ -181,7 +181,7 @@ assert.ok(html.includes('id="chatClear"'), "header must expose a clear/new-chat 
 assert.ok(html.includes('id="chatModelStrength"'), "picker must expose a model strength line");
 assert.ok(!/id="chatPrompt"[^>]*\srequired/.test(html),
   "prompt must not be required — the 3D flow sends without text");
-assert.ok(js.includes("if (!text && !file) return;"),
+assert.ok(js.includes("if (!text && !files.length) return;"),
   "empty prompt must still send when an image is attached");
 assert.ok(js.includes("presetStrength"), "chat must render the preset strength map");
 
@@ -308,6 +308,9 @@ assert.ok(/\.chatModelFavoritesSection\s*\{/.test(css), ".chatModelFavoritesSect
 assert.ok(js.includes("figurineFavoriteModelsByProfile") && js.includes("chatModelStar") &&
   js.includes("รายการโปรด") && js.includes("toggleFavoriteModel"),
   "chat.js must implement per-profile favorite models with a star toggle");
+// Face-preservation mark (per profile)
+assert.ok(/\.chatModelFace\s*\{/.test(css), ".chatModelFace CSS");
+assert.ok(js.includes("figurineFaceFavoritesByProfile"), "face favorites storage key");
 assert.ok(/\.chatModelSelectHidden\s*\{[^}]*opacity:\s*0/.test(css) &&
   /\.chatModelSelectHidden\s*\{[^}]*pointer-events:\s*none/.test(css),
   "native select must be visually hidden without display:none");

@@ -3708,5 +3708,131 @@ function boot(options) {
     assert.ok(!posts.some((p) => p.opts.body.has("mask")), "no mask sent when 2+ files");
   }
 
+
+  // ================= Face-preservation mark (per profile) =================
+  function findModelItem(list, id) {
+    return collectModelItems(list).find((i) => i.getAttribute("data-preset-id") === id) || null;
+  }
+  function findFaceBtn(item) {
+    if (!item) return null;
+    const direct = (item.children || []).find((c) => String(c.className || "").split(/\s+/).includes("chatModelFace"));
+    if (direct) return direct;
+    return item.querySelector ? item.querySelector(".chatModelFace") : null;
+  }
+  function hasClass(el, cls) { return String((el && el.className) || "").split(/\s+/).includes(cls); }
+
+  // (a) applicability: Image Edit + image items only; not Image Gen; not 3D (even with edit-images category)
+  {
+    const presets = [
+      { id: "flux-kontext-nsfw", name: "Flux Kontext NSFW", category: "edit-images", mediaType: "image", unsupported: false },
+      { id: "krea2-noct", name: "Krea 2 Noct", category: "create-images", mediaType: "image", unsupported: false },
+      { id: "hunyuan3d-21", name: "Hunyuan3D 2.1", category: "edit-images", mediaType: "model3d", unsupported: false },
+    ];
+    const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets });
+    await flush(10);
+    box.els.chatModelPicker.value = "flux-kontext-nsfw";
+    const list = box.els.chatModelList;
+    const editItem = findModelItem(list, "flux-kontext-nsfw");
+    const genItem = findModelItem(list, "krea2-noct");
+    const threeDItem = findModelItem(list, "hunyuan3d-21");
+    assert.ok(editItem, "edit item rendered");
+    assert.ok(findFaceBtn(editItem), "face button on Image Edit image item");
+    assert.ok(!findFaceBtn(genItem), "no face button on Image Gen");
+    assert.ok(!findFaceBtn(threeDItem), "no face button on 3D (model3d) item despite edit-images category");
+    // renders in group + recent + favorites sections share render path; at least group here
+    const faceBtn = findFaceBtn(editItem);
+    assert.equal(faceBtn.getAttribute("aria-pressed"), "false");
+    const label = faceBtn.getAttribute("aria-label") || "";
+    assert.ok(label.includes("รักษาหน้าเดิม"), `Thai aria-label unmarked; got ${label}`);
+  }
+
+  // (b) toggle on/off; per-profile storage; panel stays open; selection unchanged
+  {
+    const preset = { id: "flux-kontext-nsfw", name: "Flux Kontext NSFW", category: "edit-images", mediaType: "image", unsupported: false };
+    const box = boot({ profile: "Alice", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
+    await flush(10);
+    const picker = box.els.chatModelPicker;
+    const panel = box.els.chatModelPanel;
+    picker.value = "flux-kontext-nsfw";
+    picker.listeners.change();
+    await flush(4);
+    // open panel
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    await flush(4);
+    assert.equal(panel.hidden, false, "panel open");
+    const list = box.els.chatModelList;
+    let item = findModelItem(list, "flux-kontext-nsfw");
+    let face = findFaceBtn(item);
+    assert.ok(face, "face button");
+    // mark
+    face.listeners.click({ preventDefault() {}, stopPropagation() {} });
+    await flush(4);
+    // storage
+    const raw = box.store.get("figurineFaceFavoritesByProfile");
+    const map = JSON.parse(raw || "{}");
+    assert.ok(Array.isArray(map["alice"]) || Array.isArray(map["Alice"]) || Object.values(map).some((v) => Array.isArray(v) && v.includes("flux-kontext-nsfw")),
+      `storage has id under profile; got ${raw}`);
+    // current profile key normalized (mirror normalizeProfile)
+    const profileKey = Object.keys(map).find((k) => (map[k] || []).includes("flux-kontext-nsfw"));
+    assert.ok(profileKey, "profile key present");
+    // aria-pressed on re-render
+    item = findModelItem(list, "flux-kontext-nsfw");
+    face = findFaceBtn(item);
+    assert.equal(face.getAttribute("aria-pressed"), "true", "aria-pressed true");
+    assert.ok(hasClass(face, "isFaceMarked") || hasClass(item, "isFaceMarked"), "marked visual state class");
+    const markedLabel = face.getAttribute("aria-label") || "";
+    assert.ok(markedLabel.includes("นำออกจากรายการรักษาหน้า"), `marked label; got ${markedLabel}`);
+    // picker selection + panel open unchanged
+    assert.equal(picker.value, "flux-kontext-nsfw", "selection unchanged");
+    assert.equal(panel.hidden, false, "panel still open");
+    // independent from normal favorites
+    const favMap = JSON.parse(box.store.get("figurineFavoriteModelsByProfile") || "{}");
+    assert.ok(!Object.values(favMap).some((v) => Array.isArray(v) && v.includes("flux-kontext-nsfw")),
+      "face mark separate from favorites; normal favorites untouched");
+    // unmark
+    face.listeners.click({ preventDefault() {}, stopPropagation() {} });
+    await flush(4);
+    item = findModelItem(list, "flux-kontext-nsfw");
+    face = findFaceBtn(item);
+    assert.equal(face.getAttribute("aria-pressed"), "false", "aria-pressed false");
+    const map2 = JSON.parse(box.store.get("figurineFaceFavoritesByProfile") || "{}");
+    assert.ok(!Object.values(map2).some((v) => Array.isArray(v) && v.includes("flux-kontext-nsfw")), "removed from storage");
+  }
+
+  // (c) per-profile isolation
+  {
+    const preset = { id: "flux2-klein-4b-edit", name: "FLUX.2 Klein 4B Edit", category: "edit-images", mediaType: "image", unsupported: false };
+    const box = boot({ profile: "Alice", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
+    await flush(10);
+    const profileInput = box.els.chatProfileName;
+    const list = box.els.chatModelList;
+    const applyProfile = box.sandbox.window.ChatUI; // noop
+    void applyProfile;
+    // helper re-render
+    async function render() { box.sandbox.window.ChatUI && null; await flush(4); }
+    async function switchProfile(name) {
+      profileInput.value = name;
+      // applyProfile reads chatProfileName
+      if (typeof box.sandbox.window.ChatUI.applyProfile === "function") await box.sandbox.window.ChatUI.applyProfile();
+      else if (profileInput.listeners && profileInput.listeners.change) profileInput.listeners.change();
+      await flush(8);
+      return findFaceBtn(findModelItem(list, "flux2-klein-4b-edit"));
+    }
+    let face = await switchProfile("Alice");
+    assert.ok(face, "face button under profile A");
+    assert.equal(face.getAttribute("aria-pressed"), "false");
+    // mark under A
+    face.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(4);
+    face = findFaceBtn(findModelItem(list, "flux2-klein-4b-edit"));
+    assert.equal(face.getAttribute("aria-pressed"), "true", "A marked");
+    // switch to B
+    face = await switchProfile("Bob");
+    assert.ok(face, "face button under profile B");
+    assert.equal(face.getAttribute("aria-pressed"), "false", "B unmarked");
+    // back to A
+    face = await switchProfile("Alice");
+    assert.equal(face.getAttribute("aria-pressed"), "true", "A marked restored");
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });

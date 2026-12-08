@@ -289,6 +289,15 @@ body {
 }
 .chatModelStar:hover { background: rgba(217, 119, 6, 0.12); }
 .chatModelStar[aria-pressed="true"], .chatModelStar.isFavorite { color: #d97706; }
+.chatModelFace {
+  order: 4; flex: none; margin-left: 0.1rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 36px; min-height: 36px; padding: 0;
+  border: 0; border-radius: 999px; background: transparent;
+  color: var(--muted); font: inherit; font-size: 1.05rem; line-height: 1; cursor: pointer;
+}
+.chatModelFace:hover { background: rgba(59, 130, 246, 0.12); }
+.chatModelFace[aria-pressed="true"], .chatModelFace.isFaceMarked { color: #d97706; background: rgba(245, 158, 11, 0.16); }
 .chatModelFavoritesSection { color: #92600a; }
 .chatModelSelectHidden {
   position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;
