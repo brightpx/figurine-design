@@ -699,16 +699,7 @@
     "preset": "Krea 2 Turbo",
     "gb": 0.25
   },
-  {
-    "id": "Y2hlY2twb2ludHM6OkNvbWZ5LU9yZy9IaURyZWFtLU8xLUltYWdlL2NoZWNrcG9pbnRzL2hpZHJlYW1fbzFfaW1hZ2VfZnA4X3NjYWxlZC5zYWZldGVuc29ycw",
-    "name": "Comfy-Org/HiDream-O1-Image/checkpoints/hidream_o1_image_fp8_scaled.safetensors",
-    "type": "checkpoints",
-    "backend": "comfyui",
-    "repoId": "Comfy-Org/HiDream-O1-Image",
-    "filename": "checkpoints/hidream_o1_image_fp8_scaled.safetensors",
-    "preset": "HiDream-O1 Image",
-    "gb": 8.07
-  },
+  
   {
     "id": "Y2hlY2twb2ludHM6OlNHMTYxMjIyL1JlYWxWaXNYTF9WNS4wL1JlYWxWaXNYTF9WNS4wX2ZwMTYuc2FmZXRlbnNvcnM",
     "name": "SG161222/RealVisXL_V5.0/RealVisXL_V5.0_fp16.safetensors",

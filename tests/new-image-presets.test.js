@@ -1,4 +1,4 @@
-// tests/new-image-presets.test.js — Krea 2 / FLUX.2 klein / HiDream O1 presets
+// tests/new-image-presets.test.js — Krea 2 / FLUX.2 klein presets
 const assert = require("node:assert/strict");
 const os = require("node:os");
 const path = require("node:path");
@@ -12,7 +12,6 @@ const comfy = require("../comfy");
 const expected = {
   "krea2-turbo": { name: "Krea 2 Turbo", nodes: 9, models: 3, gb: 18.6 },
   "flux2-klein-4b": { name: "FLUX.2 Klein 4B", nodes: 13, models: 3, gb: 8.3 },
-  "hidream-o1": { name: "HiDream-O1 Image", nodes: 10, models: 1, gb: 8.1 },
 };
 
 function main() {
