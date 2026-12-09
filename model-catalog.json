@@ -893,5 +893,16 @@
     "preset": "Qwen-Image-Edit-2511 NSFW",
     "gb": 0.55,
     "root": "D:\\figurine-models"
+  },
+  {
+    "id": "Y2FwdGlvbjo6bWljcm9zb2Z0L0Zsb3JlbmNlLTItbGFyZ2UvbW9kZWwuc2FmZXRlbnNvcnM",
+    "name": "microsoft/Florence-2-large/model.safetensors",
+    "type": "caption",
+    "backend": "comfyui",
+    "repoId": "microsoft/Florence-2-large",
+    "filename": "model.safetensors",
+    "preset": "Image-to-prompt caption",
+    "gb": 1.55,
+    "root": "D:\\figurine-models"
   }
 ]
