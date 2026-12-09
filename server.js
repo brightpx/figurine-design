@@ -1598,6 +1598,17 @@ app.put("/api/assistant-chats/:id", (req, res) => {
   return res.json(session);
 });
 
+app.delete("/api/assistant-chats/:id", (req, res) => {
+  const id = req.params.id;
+  if (!assistantChats.isValidId(id)) return res.status(400).json({ error: "invalid id" });
+  const existing = assistantChats.get(id);
+  if (!existing) return res.status(404).json({ error: "assistant chat not found" });
+  const profile = String(req.query.profile || req.query.owner || "");
+  if (profile && existing.owner !== assistantChats.normalizeOwner(profile)) return res.status(404).json({ error: "assistant chat not found" });
+  if (!assistantChats.remove(id)) return res.status(404).json({ error: "assistant chat not found" });
+  return res.json({ deleted: true, id });
+});
+
 app.delete("/api/chats/:id", (req, res) => {
   const id = req.params.id;
   if (!isValidId(id)) return res.status(400).json({ error: "invalid id" });

@@ -8,8 +8,12 @@ body { margin:0; font-family:system-ui,"Segoe UI",Tahoma,sans-serif; color:var(-
 .assistantProfile { font-size:.78rem; color:var(--muted); }
 .assistantProfile input, .assistantHeader select { width:100%; margin-top:.25rem; padding:.35rem; border:1px solid var(--line); border-radius:8px; background:#fff; }
 .assistantSessionList { overflow:auto; display:flex; flex-direction:column; gap:.35rem; }
-.assistantSessionItem { text-align:left; border:1px solid var(--line); background:#fff; border-radius:8px; padding:.45rem; cursor:pointer; }
+.assistantSessionRow { display:flex; gap:.35rem; align-items:stretch; }
+.assistantSessionItem { flex:1; min-width:0; text-align:left; border:1px solid var(--line); background:#fff; border-radius:8px; padding:.45rem; cursor:pointer; }
 .assistantSessionItem.active { border-color:var(--accent); }
+.assistantSessionRow.active .assistantSessionItem { border-color:var(--accent); }
+.assistantSessionDelete { flex:none; width:34px; border:1px solid var(--line); background:#fff; color:var(--muted); border-radius:8px; cursor:pointer; font-size:.85rem; }
+#assistantClear { margin-top:.35rem; border:1px solid var(--line); background:#fff; border-radius:8px; padding:.45rem; cursor:pointer; }
 .assistantMain { display:flex; flex-direction:column; min-width:0; height:100vh; }
 .assistantHeader { display:flex; align-items:end; gap:.8rem; padding:.8rem 1rem; border-bottom:1px solid var(--line); }
 .assistantHeader strong { flex:1; }

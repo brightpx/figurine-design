@@ -901,6 +901,182 @@ async function copyDraftTests() {
   }
 }
 
+// ---------------- Clear / delete assistant chats ----------------
+// Sidebar: per-session ✕ with two-click confirm (armed "แน่ใจ?", auto
+// disarm), and a clear-current button with the same two-click pattern.
+// Clearing wipes messages + draftPrompt + imageContext via existing PUT.
+async function clearDeleteTests() {
+  function bootClearDelete() {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const clearBtn = replyEl("button"); clearBtn.textContent = "ล้างบทสนทนานี้";
+    const sessionList = replyEl("div");
+    const notice = replyEl("p");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantClear: clearBtn,
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: sessionList, assistantNotice: notice, assistantSend: replyEl("button"),
+    };
+    const sessions = {
+      s1: {
+        id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+        messages: [{ id: "m1", role: "user", text: "hi", createdAt: 1 }], draftPrompt: "A fox.", imageContext: ["ผู้ใช้อัปโหลดรูป: A fox."],
+        presetId: "", resolution: 1024, source: "assistant",
+      },
+      s2: {
+        id: "s2", title: "Two", owner: "", createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z",
+        messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+      },
+    };
+    const calls = [];
+    const puts = [];
+    let deleteImpl = async (id) => { delete sessions[id]; return { ok: true, json: async () => ({ deleted: true, id }) }; };
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      const opts = options || {};
+      calls.push({ url: u, method: String(opts.method || "GET").toUpperCase() });
+      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: Object.values(sessions).map((s) => ({ id: s.id, title: s.title })) }) };
+      if (u === "/api/assistant-chats") {
+        if (String(opts.method || "GET").toUpperCase() === "POST") {
+          const fresh = {
+            id: "s3", title: "Fresh", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+            messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+          };
+          sessions.s3 = fresh; return { ok: true, json: async () => fresh };
+        }
+        return { ok: true, json: async () => sessions.s1 };
+      }
+      if (u.startsWith("/api/assistant-chats/") && !u.includes("?")) {
+        const id = u.split("/")[3];
+        if (String(opts.method || "GET").toUpperCase() === "DELETE") return deleteImpl(id);
+        if (String(opts.method || "").toUpperCase() === "PUT") {
+          const body = JSON.parse(opts.body); puts.push({ id, body }); Object.assign(sessions[id], body); return { ok: true, json: async () => sessions[id] };
+        }
+        return { ok: true, json: async () => sessions[id] };
+      }
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "ok" }) };
+      return { ok: true, json: async () => ({}) };
+    }
+    const timers = []; let timerSeq = 1;
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise,
+      setTimeout(fn) { const id = timerSeq++; timers.push({ id, fn }); return id; },
+      clearTimeout(id) { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, prompt, form, sessions, calls, puts, timers, notice, clearBtn, sessionList,
+      api: moduleObj.exports, setDeleteImpl(fn) { deleteImpl = fn; } };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
+  function hasClass(node, cls) { return String((node && node.className) || "").split(/\s+/).includes(cls); }
+  function deleteButtons(listHost) { return findReply(listHost, (n) => hasClass(n, "assistantSessionDelete")); }
+  function rowTitles(listHost) {
+    return findReply(listHost, (n) => hasClass(n, "assistantSessionItem")).map((n) => String(n.textContent));
+  }
+
+  function rowForTitle(listHost, title) {
+    const rows = findReply(listHost, (n) => hasClass(n, "assistantSessionRow"));
+    return rows.find((r) => textTree(r).includes(title));
+  }
+  async function armAndConfirm(t, title) {
+    let row = rowForTitle(t.sessionList, title);
+    assert.ok(row, `row for ${title} rendered`);
+    findReply(row, (n) => n.className === "assistantSessionDelete")[0].click();
+    await settle(10);
+    row = rowForTitle(t.sessionList, title);
+    findReply(row, (n) => n.className === "assistantSessionDelete")[0].click();
+    await settle(20);
+  }
+
+  // (a) two-click delete: first click arms (no DELETE), second deletes.
+  {
+    const t = bootClearDelete();
+    await settle(10);
+    assert.ok(deleteButtons(t.sessionList).length >= 2, "each session row has a delete button");
+    findReply(rowForTitle(t.sessionList, "Two"), (n) => n.className === "assistantSessionDelete")[0].click();
+    await settle(10);
+    assert.equal(t.calls.filter((c) => c.method === "DELETE").length, 0, "single click does not delete");
+    assert.ok(findReply(rowForTitle(t.sessionList, "Two"), (n) => n.className === "assistantSessionDelete")
+      .some((d) => String(d.textContent).includes("แน่ใจ")), "first click arms confirm");
+    findReply(rowForTitle(t.sessionList, "Two"), (n) => n.className === "assistantSessionDelete")[0].click();
+    await settle(10);
+    const deletes = t.calls.filter((c) => c.method === "DELETE");
+    assert.equal(deletes.length, 1, "second click sends DELETE");
+    assert.ok(String(deletes[0].url).includes("/api/assistant-chats/s2"), "delete hits assistant route");
+    assert.deepEqual(rowTitles(t.sessionList), ["One"], "deleted session leaves the list");
+    t.api.stopAllJobPollers();
+  }
+
+  // (b) clear-current empties messages + draft + imageContext via PUT.
+  {
+    const t = bootClearDelete();
+    await settle(10);
+    t.clearBtn.click();
+    await settle(10);
+    assert.equal(t.puts.length, 0, "first click only arms, no save yet");
+    assert.ok(String(t.clearBtn.textContent).includes("แน่ใจ"), "clear button arms confirm");
+    t.clearBtn.click();
+    await settle(10);
+    const lastPut = t.puts[t.puts.length - 1];
+    assert.ok(lastPut, "clear persists via PUT");
+    assert.deepEqual(lastPut.body.messages, [], "messages cleared");
+    assert.equal(lastPut.body.draftPrompt, "", "draft cleared with the conversation");
+    assert.deepEqual(lastPut.body.imageContext, [], "image context cleared with the conversation");
+    t.api.stopAllJobPollers();
+  }
+
+  // (c) deleting the active session opens the remaining one; deleting the
+  // last one creates a fresh session.
+  {
+    const t = bootClearDelete();
+    await settle(10);
+    await armAndConfirm(t, "One");   // s1 is active
+    assert.deepEqual(rowTitles(t.sessionList), ["Two"], "active session gone, other remains");
+    t.prompt.value = "hi";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(30);
+    const s2puts = t.puts.filter((p) => p.id === "s2");
+    assert.ok(s2puts.length >= 1, "follow-up send persists into the newly opened session");
+    t.api.stopAllJobPollers();
+  }
+  {
+    const t = bootClearDelete();
+    await settle(10);
+    await armAndConfirm(t, "Two");   // delete non-active first
+    assert.deepEqual(rowTitles(t.sessionList), ["One"], "non-active delete keeps current session");
+    await armAndConfirm(t, "One");   // delete the last one
+    const posts = t.calls.filter((c) => c.url === "/api/assistant-chats" && c.method === "POST");
+    assert.ok(posts.length >= 1, "fresh session auto-created when none remain");
+    t.api.stopAllJobPollers();
+  }
+
+  // (d) failed DELETE keeps the session and shows a notice.
+  {
+    const t = bootClearDelete();
+    await settle(10);
+    t.setDeleteImpl(async () => ({ ok: false, json: async () => ({ error: "boom" }) }));
+    deleteButtons(t.sessionList)[0].click();
+    await settle(10);
+    deleteButtons(t.sessionList)[0].click();
+    await settle(10);
+    assert.ok(String(t.notice.textContent).includes("ลบ"), `failure notice shown; got: ${t.notice.textContent}`);
+    assert.ok(rowTitles(t.sessionList).length >= 2, "session kept after failed delete");
+    t.api.stopAllJobPollers();
+  }
+}
+
 // ---------------- Server endpoint (LLM_MOCK) ----------------
 async function serverTests() {
   const DATA_DIR = path.join(os.tmpdir(), "figurine-assistant-test-" + process.pid);
@@ -962,9 +1138,25 @@ async function serverTests() {
   const listBob = await listBobRes.json();
   assert.ok(!listBob.sessions.some((s) => s.id === created.id), "per-profile memory");
 
+  // DELETE /api/assistant-chats/:id: invalid id, unknown id, owner isolation, delete-then-GET.
+  const badDel = await fetch(base + "/api/assistant-chats/!!!", { method: "DELETE" });
+  assert.equal(badDel.status, 400, await badDel.text());
+  const missingDel = await fetch(base + "/api/assistant-chats/deadbeef-dead-beef-dead-beefdeadbeef", { method: "DELETE" });
+  assert.equal(missingDel.status, 404, await missingDel.text());
+  const wrongOwnerDel = await fetch(base + "/api/assistant-chats/" + created.id + "?profile=Bob", { method: "DELETE" });
+  assert.equal(wrongOwnerDel.status, 404, await wrongOwnerDel.text());
+  const stillThere = await fetch(base + "/api/assistant-chats/" + created.id);
+  assert.equal(stillThere.status, 200, "wrong-owner delete keeps the session");
+  const delRes = await fetch(base + "/api/assistant-chats/" + created.id, { method: "DELETE" });
+  const delText = await delRes.text();
+  assert.equal(delRes.status, 200, delText);
+  assert.deepEqual(JSON.parse(delText), { deleted: true, id: created.id });
+  const goneRes = await fetch(base + "/api/assistant-chats/" + created.id);
+  assert.equal(goneRes.status, 404, "deleted session is gone");
+
   await new Promise((resolve) => listener.close(resolve));
   listener.stopRunner();
 }
 
-replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(copyDraftTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });

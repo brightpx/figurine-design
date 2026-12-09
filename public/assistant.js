@@ -425,6 +425,7 @@
 
   let profileName = readStored("figurineProfile");
   let session = null;
+  let sessionEpoch = 0;   // bumped on session switch/clear/delete; in-flight attach work checks it
   let pendingFile = null;
   let pendingCaptionPromise = null;
   let pendingDraftPromise = null;   // in-flight background PROMPT derivation for the attached image
@@ -468,18 +469,133 @@
     } catch (_) { /* keep current session */ }
     host.replaceChildren();
     for (const item of sessions) {
+      const row = doc.createElement("div");
+      row.className = "assistantSessionRow" + (session && session.id === item.id ? " active" : "");
       const btn = doc.createElement("button");
       btn.type = "button";
       btn.className = "assistantSessionItem" + (session && session.id === item.id ? " active" : "");
       btn.textContent = item.title || "Assistant";
       btn.addEventListener("click", () => { void openSession(item.id); });
-      host.appendChild(btn);
+      const del = doc.createElement("button");
+      del.type = "button";
+      del.className = "assistantSessionDelete";
+      del.textContent = (deleteArmedId === String(item.id) && Date.now() - deleteArmedAt < DELETE_ARM_MS) ? "แน่ใจ?" : "×";
+      del.setAttribute("aria-label", "ลบห้องแชท " + (item.title || "Assistant"));
+      del.addEventListener("click", (event) => {
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        void confirmDeleteSession(item.id);
+      });
+      row.appendChild(btn);
+      row.appendChild(del);
+      host.appendChild(row);
     }
+  }
+
+  // Two-click session delete: first click arms "แน่ใจ?" (auto-disarm after a
+  // few seconds), second click deletes. After deleting the active session,
+  // open the newest remaining one, or auto-create a fresh session.
+  const DELETE_ARM_MS = 4000;
+  let deleteArmedId = null;
+  let deleteArmedAt = 0;
+  let deleteArmedTimer = 0;
+
+  function disarmDelete() {
+    deleteArmedId = null;
+    if (deleteArmedTimer && typeof clearTimeout === "function") {
+      try { clearTimeout(deleteArmedTimer); } catch (_) { /* noop */ }
+    }
+    deleteArmedTimer = 0;
+  }
+
+  async function confirmDeleteSession(id) {
+    const key = String(id || "");
+    if (!key) return;
+    if (deleteArmedId !== key) {
+      disarmDelete();
+      deleteArmedId = key;
+      deleteArmedAt = Date.now();
+      await renderSessionList();   // show the armed แน่ใจ?
+      if (typeof setTimeout === "function") {
+        deleteArmedTimer = setTimeout(() => { disarmDelete(); void renderSessionList(); }, DELETE_ARM_MS);
+      }
+      return;
+    }
+    disarmDelete();
+    await deleteSession(key);
+  }
+
+  async function deleteSession(id) {
+    let result = null;
+    try {
+      result = await requestJson("/api/assistant-chats/" + encodeURIComponent(String(id)), { method: "DELETE" });
+    } catch (error) {
+      showNotice("ลบห้องแชทไม่สำเร็จ: " + errorText(error));
+      await renderSessionList();
+      return;
+    }
+    if (!result || result.deleted !== true) {
+      showNotice("ลบห้องแชทไม่สำเร็จ: ไม่ทราบสาเหตุ");
+      await renderSessionList();
+      return;
+    }
+    stopAllJobPollers();
+    sessionEpoch++;
+    pendingCaptionPromise = null;
+    pendingDraftPromise = null;
+    if (session && String(session.id || "") === String(id)) {
+      await loadSessions();   // active deleted: newest remaining, or fresh when none
+    } else {
+      await renderSessionList();
+    }
+  }
+
+  // Two-click clear of the current session's messages. Clearing also resets
+  // draftPrompt + imageContext (documented choice): a wiped conversation must
+  // not leak a stale draft or stale image context into what follows it.
+  let clearArmed = false;
+  let clearArmedTimer = 0;
+
+  function setClearArmed(armed) {
+    clearArmed = armed;
+    const btn = byId("assistantClear");
+    if (btn) btn.textContent = armed ? "แน่ใจ? ล้างแชทนี้" : "ล้างบทสนทนานี้";
+  }
+
+  async function clearCurrentSession() {
+    if (!session || !session.id) return;
+    if (!clearArmed) {
+      setClearArmed(true);
+      if (typeof setTimeout === "function") {
+        if (clearArmedTimer && typeof clearTimeout === "function") {
+          try { clearTimeout(clearArmedTimer); } catch (_) { /* noop */ }
+        }
+        clearArmedTimer = setTimeout(() => { setClearArmed(false); }, DELETE_ARM_MS);
+      }
+      return;
+    }
+    setClearArmed(false);
+    if (clearArmedTimer && typeof clearTimeout === "function") {
+      try { clearTimeout(clearArmedTimer); } catch (_) { /* noop */ }
+    }
+    clearArmedTimer = 0;
+    stopAllJobPollers();
+    sessionEpoch++;
+    pendingCaptionPromise = null;
+    pendingDraftPromise = null;
+    hideCaptionLoading();
+    session.messages = [];
+    session.draftPrompt = "";
+    session.imageContext = [];
+    render(session.messages);
+    try { await persist(); showNotice("ล้างบทสนทนาแล้ว"); }
+    catch (error) { showNotice("ล้างบทสนทนาไม่สำเร็จ: " + errorText(error)); }
+    await renderSessionList();
   }
 
   async function openSession(id) {
     replyTargetId = null;   // session switching clears reply target
     stopAllJobPollers();   // stale pollers never follow into another session
+    sessionEpoch++;
     renderQuoteBar();
     session = await requestJson("/api/assistant-chats/" + encodeURIComponent(id));
     session.messages = Array.isArray(session.messages) ? session.messages : [];
@@ -493,6 +609,7 @@
   async function createSession() {
     replyTargetId = null;   // new session clears reply target
     stopAllJobPollers();
+    sessionEpoch++;
     renderQuoteBar();
     session = await requestJson("/api/assistant-chats", {
       method: "POST",
@@ -609,7 +726,7 @@
   // One background PROMPT derivation per attached image: focused instruction +
   // attach caption as the image context; the PROMPT block becomes the session
   // draft (silent, no message). Never throws; draft failure keeps the caption.
-  async function draftPromptForCaption(captionLine, draftSession) {
+  async function draftPromptForCaption(captionLine, draftSession, draftEpoch) {
     const caption = String(captionLine || "").replace(/^ผู้ใช้อัปโหลดรูป:\s*/, "").trim();
     if (!caption) return "";
     const target = draftSession || session;
@@ -617,7 +734,7 @@
       [{ role: "user", text: "จากรูปนี้ เขียน PROMPT ภาษาอังกฤษบรรทัดเดียวสำหรับสั่ง gen ภาพ" }],
       [caption], "");
     const draft = extractPromptDraft(String(result && result.text ? result.text : ""));
-    if (draft && target && session === target) {
+    if (draft && target && session === target && draftEpoch === sessionEpoch) {
       session.draftPrompt = draft;
       try { await persist(); } catch (error) { showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)); }
     }
@@ -830,17 +947,19 @@
         // A background PROMPT derivation follows the caption (loader spans both).
         const file = pendingFile;
         const draftSession = session;
+        const draftEpoch = sessionEpoch;
         loadingPhase = "caption";
         showCaptionLoading();
         pendingCaptionPromise = captionFile(file).then(imageContextLine).catch((error) => {
           showNotice("อ่านภาพไม่สำเร็จ: " + errorText(error)); return "";
         });
         pendingDraftPromise = pendingCaptionPromise.then((line) => {
-          if (!line || session !== draftSession) { hideCaptionLoading(); return ""; }
+          // Stale attach work (session switched/cleared/deleted meanwhile) touches nothing.
+          if (!line || session !== draftSession || draftEpoch !== sessionEpoch) { hideCaptionLoading(); return ""; }
           loadingPhase = "draft";
           showDraftLoading();
           showNotice("กำลังเตรียม prompt...");
-          return draftPromptForCaption(line, draftSession).then((draft) => {
+          return draftPromptForCaption(line, draftSession, draftEpoch).then((draft) => {
             hideCaptionLoading();
             if (draft) showNotice("เตรียม prompt แล้ว พิมพ์เจนเลยเพื่อสร้าง");
             else showNotice("อ่านภาพแล้ว");
@@ -855,6 +974,8 @@
     });
     const newSession = byId("assistantNew");
     if (newSession) newSession.addEventListener("click", () => { void createSession(); });
+    const clear = byId("assistantClear");
+    if (clear) clear.addEventListener("click", () => { void clearCurrentSession(); });
     const profile = byId("assistantProfileName");
     if (profile) profile.addEventListener("change", () => {
       profileName = String(profile.value || "");

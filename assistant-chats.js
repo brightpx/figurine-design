@@ -120,4 +120,16 @@ function save(id, patch = {}) {
   return clone(session);
 }
 
-module.exports = { get, list, create, save, normalizeOwner, isValidId };
+function remove(id) {
+  if (!isValidId(id)) return false;
+  const file = sessionPath(id);
+  if (!fs.existsSync(file)) return false;
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {
+    return false;
+  }
+  return !fs.existsSync(file);
+}
+
+module.exports = { get, list, create, save, remove, normalizeOwner, isValidId };
