@@ -781,6 +781,101 @@ async function saveRaceTests() {
   }
 }
 
+// ---------------- App-switch survival ----------------
+// Switching apps suspends the tab and the browser aborts in-flight fetches:
+// the caption chain dies with "Failed to fetch". That case auto-resumes
+// once per attach when the tab becomes visible again.
+async function appSwitchTests() {
+  function bootSwitch(captionImpl) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const notice = replyEl("p");
+    const docFake = {
+      getElementById: (id) => els[id] || null, createElement: replyEl,
+      querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body"),
+    };
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    const calls = [];
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      calls.push(u);
+      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: "s1" }] }) };
+      if (u === "/api/assistant-chats" || u === "/api/assistant-chats/s1") return { ok: true, json: async () => session };
+      if (u === "/api/caption") return captionImpl();
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A switched fox running.\n```" }) };
+      return { ok: true, json: async () => ({}) };
+    }
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: docFake,
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, notice, session, calls, docFake, attach, api: moduleObj.exports };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
+  const skels = (host) => findReply(host, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
+
+  // Caption aborted while hidden resumes once on visible; duplicate return does not re-run.
+  {
+    let captionCalls = 0;
+    const t = bootSwitch(async () => {
+      captionCalls++;
+      if (captionCalls === 1) throw new Error("Failed to fetch");
+      return { ok: true, json: async () => ({ text: "A switched fox." }) };
+    });
+    await settle(10);
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    t.docFake.visibilityState = "hidden";   // app switched away immediately
+    await settle(20);
+    assert.ok(t.calls.filter((u) => u === "/api/caption").length >= 1, "caption attempted");
+    assert.ok(String(t.notice.textContent).includes("อ่านภาพไม่สำเร็จ"), "hidden kill surfaces the error notice");
+    t.docFake.visibilityState = "visible";   // user returns
+    const resumeP = t.api.maybeResumeHiddenWork();
+    assert.ok(skels(t.host).length >= 3, "skeleton shown again for the resumed run");
+    assert.equal(await resumeP, true, "visible tab resumes the killed caption");
+    await settle(40);
+    assert.equal(t.session.draftPrompt, "A switched fox running.", "resumed run completes the draft");
+    const resumedAgain = await t.api.maybeResumeHiddenWork();
+    assert.equal(resumedAgain, false, "no second auto-resume for the same attach");
+    assert.equal(t.calls.filter((u) => u === "/api/caption").length, 2, "caption fetched exactly twice (fail + resume)");
+    t.api.stopAllJobPollers();
+  }
+
+  // No resume when a draft is already ready.
+  {
+    const t = bootSwitch(async () => ({ ok: true, json: async () => ({ text: "A fox." }) }));
+    await settle(10);
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(40);
+    assert.ok(t.session.draftPrompt, "draft ready");
+    t.docFake.visibilityState = "hidden";
+    await settle(5);
+    t.docFake.visibilityState = "visible";
+    assert.equal(await t.api.maybeResumeHiddenWork(), false, "no resume when draft already exists");
+    t.api.stopAllJobPollers();
+  }
+}
+
 // ---------------- Reload survival ----------------
 // A refresh wipes the file input and all in-memory caption state. The attach
 // is stashed (sessionStorage dataURL, best-effort) and captioning restarts on
@@ -1461,5 +1556,5 @@ async function serverTests() {
   listener.stopRunner();
 }
 
-replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(appSwitchTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });

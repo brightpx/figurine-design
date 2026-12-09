@@ -562,7 +562,7 @@
   const api = {
     GEN_COMMANDS, matchGenCommand, extractPromptDraft, planSend, combineSentWithDraft,
     render, requestChatReply, setReplyTarget, clearReplyTarget, renderQuoteBar, excerpt,
-    openSession, createSession, pollJobOnce, trackJob, stopAllJobPollers,
+    openSession, createSession, pollJobOnce, trackJob, stopAllJobPollers, maybeResumeHiddenWork,
   };
   if (root) root.AssistantChat = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
@@ -757,8 +757,11 @@
     clearArmedTimer = 0;
     stopAllJobPollers();
     sessionEpoch++;
+    pendingFile = null;
     pendingCaptionPromise = null;
     pendingDraftPromise = null;
+    hiddenDeath = false;
+    resumedFile = null;
     clearPendingImageStash();   // cleared conversation has nothing to resume
     hideCaptionLoading();
     session.messages = [];
@@ -861,15 +864,8 @@
       node.className = "assistantMsg assistant";
       if (typeof node.setAttribute === "function") node.setAttribute("id", "assistantPendingBubble");
       try { node.id = "assistantPendingBubble"; } catch (_) { /* noop */ }
-      if (pendingThumbUrl) {
-        try {
-          const thumb = doc.createElement("img");
-          thumb.className = "assistantPendingThumb";
-          thumb.alt = "";
-          thumb.src = pendingThumbUrl;
-          node.appendChild(thumb);
-        } catch (_) { /* thumbnail is best-effort */ }
-      }
+      host.appendChild(node);
+      pendingNode = node;
       for (let i = 0; i < 3; i++) {
         const line = doc.createElement("span");
         line.className = "assistantSkeletonLine";
@@ -878,10 +874,27 @@
       const lab = doc.createElement("div");
       lab.className = "assistantPendingLabel";
       node.appendChild(lab);
-      host.appendChild(node);
-      pendingNode = node;
+    }
+    // The thumbnail is made asynchronously and usually arrives after the
+    // bubble is already on screen: add it once (first child), then never again.
+    if (pendingThumbUrl && !pendingNodeHasThumb(node)) {
+      try {
+        const thumb = doc.createElement("img");
+        thumb.className = "assistantPendingThumb";
+        thumb.alt = "";
+        thumb.src = pendingThumbUrl;
+        if (typeof node.insertBefore === "function") node.insertBefore(thumb, node.firstChild || null);
+        else if (Array.isArray(node.children)) { node.children.unshift(thumb); try { thumb.parentElement = node; } catch (_) {} }
+        else if (typeof node.appendChild === "function") node.appendChild(thumb);
+      } catch (_) { /* thumbnail is best-effort */ }
     }
     updatePendingLabel(pendingLabel);
+  }
+  function pendingNodeHasThumb(node) {
+    if (!node) return false;
+    const kids = node.children ? Array.from(node.children) : [];
+    return kids.some((c) => String(c.className || "").split(/\s+/).includes("assistantPendingThumb")) ||
+      (typeof node.querySelector === "function" && !!node.querySelector(".assistantPendingThumb"));
   }
   function updatePendingLabel(label) {
     pendingLabel = String(label == null ? pendingLabel : label);
@@ -971,6 +984,30 @@
 
   function imageContextLine(caption) { return "ผู้ใช้อัปโหลดรูป: " + String(caption || "").trim(); }
 
+  // ---- App-switch survival (mobile) --------------------------------------
+  // Switching apps suspends the tab and the browser aborts in-flight
+  // fetches: the caption/draft chain dies with "Failed to fetch" and the
+  // skeleton is gone when the user returns. Track that case and transparently
+  // resume once (per attached file) when the tab becomes visible again.
+  let hiddenDeath = false;
+  let resumedFile = null;
+  function markHiddenDeath() {
+    try {
+      if (doc && doc.visibilityState === "hidden") hiddenDeath = true;
+    } catch (_) { /* noop */ }
+  }
+  async function maybeResumeHiddenWork() {
+    if (!hiddenDeath || !pendingFile) return false;
+    if (pendingCaptionPromise || pendingDraftPromise) return false;
+    if (resumedFile === pendingFile) return false;   // one auto-resume per attach
+    if (session && session.draftPrompt) return false;   // draft already ready
+    hiddenDeath = false;
+    resumedFile = pendingFile;
+    showNotice("กลับมาทำต่อให้ครับ...");
+    beginAttachCaption(pendingFile);
+    return true;
+  }
+
   // Shared attach entry: picker change AND post-reload resume both funnel
   // here so the skeleton, cache, draft derivation and stash stay identical.
   function beginAttachCaption(file) {
@@ -999,6 +1036,7 @@
       if (caption) stashPendingImage({ captionLine: imageContextLine(caption) });
       return imageContextLine(caption);
     }).catch((error) => {
+      markHiddenDeath();
       showNotice("อ่านภาพไม่สำเร็จ: " + errorText(error)); return "";
     });
     pendingDraftPromise = pendingCaptionPromise.then((line) => {
@@ -1032,10 +1070,29 @@
           showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error));
         }
         return finalDraft;
-      }).catch(() => { hideCaptionLoading(); showNotice("อ่านภาพแล้ว"); return ""; });
+      }).catch(() => { hideCaptionLoading(); markHiddenDeath(); showNotice("อ่านภาพแล้ว"); return ""; });
     });
+    // Settle bookkeeping: a finished chain must not look in-flight (that
+    // would block send's await-shortcut and the app-switch resume check).
+    // Identity-guarded so a newer attach is never cleared by an older one.
+    const capP = pendingCaptionPromise, draftP = pendingDraftPromise;
+    const clearIfCurrent = () => {
+      if (pendingCaptionPromise === capP) pendingCaptionPromise = null;
+      if (pendingDraftPromise === draftP) pendingDraftPromise = null;
+    };
+    capP.then(clearIfCurrent, clearIfCurrent);
+    draftP.then(clearIfCurrent, clearIfCurrent);
     showNotice("กำลังอ่านภาพ...");
     void pendingCaptionPromise.then((line) => { if (line && loadingPhase === "caption") showNotice("กำลังอ่านภาพ..."); });
+  }
+
+  function bindVisibilityResume() {
+    if (!doc || typeof doc.addEventListener !== "function") return;
+    doc.addEventListener("visibilitychange", () => {
+      try {
+        if (doc.visibilityState === "visible") void maybeResumeHiddenWork().catch(() => {});
+      } catch (_) { /* noop */ }
+    });
   }
 
   function pickEditPreset() {
@@ -1143,6 +1200,9 @@
     if (input) input.value = "";
     pendingFile = null;
     pendingCaptionPromise = null;
+    pendingDraftPromise = null;
+    hiddenDeath = false;
+    resumedFile = null;
     clearPendingImageStash();   // file consumed by this send; nothing to resume
     hideCaptionLoading();
     if (attach) attach.value = "";
@@ -1225,6 +1285,7 @@
   function bind() {
     const form = byId("assistantComposer");
     if (form) form.addEventListener("submit", (event) => { event.preventDefault(); void send(); });
+    bindVisibilityResume();
     // Best-effort flush when the page hides/closes: an unsaved bubble plus
     // a reload is exactly how content silently vanishes on flaky links.
     const flushOnHide = () => { try { void persist().catch(() => {}); } catch (_) { /* noop */ } };
@@ -1247,6 +1308,8 @@
       pendingFile = attach.files ? (Array.from(attach.files)[0] || null) : null;
       pendingCaptionPromise = null;
       pendingDraftPromise = null;
+      hiddenDeath = false;   // new attach = new attempt budget
+      resumedFile = null;
       if (pendingFile) beginAttachCaption(pendingFile);
       else hideCaptionLoading();
     });
