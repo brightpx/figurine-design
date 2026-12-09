@@ -315,7 +315,8 @@ async function attachLoadingTests() {
     return { els, loadingWrap, loadingText, notice, attach };
   }
 
-  // Success path.
+  // Success path (no PROMPT block in LLM reply -> English caption itself
+  // becomes the visible draft).
   {
     const t = await bootWithCaption(async () => ({ ok: true, json: async () => ({ text: "A cat." }) }));
     const file = new Blob(["fake-png-bytes"], { type: "image/png" });
@@ -325,7 +326,9 @@ async function attachLoadingTests() {
     assert.ok(String(t.loadingText.textContent).includes("กำลังอ่านภาพ"), "loading label in Thai");
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
     assert.equal(t.loadingWrap.hidden, true, "spinner hides after caption resolves");
-    assert.equal(t.notice.textContent, "อ่านภาพแล้ว", "notice confirms read");
+    assert.equal(t.notice.textContent, "เตรียม prompt แล้ว กด 🎨 สร้างภาพได้เลย", "ready notice shown");
+    const drafts = findReply(t.els.assistantMessages, (n) => n.attributes["data-message-id"] && String(textTree(n)).includes("A cat."));
+    assert.ok(drafts.length >= 1, "prepared English prompt is posted visibly");
   }
 
   // Failure path hides the spinner too.
@@ -588,7 +591,11 @@ async function autoDraftTests() {
     assert.equal(t.loadingWrap.hidden, true, "loader hidden after draft ready");
     assert.ok(String(t.notice.textContent).includes("เตรียม prompt แล้ว"), `ready notice; got: ${t.notice.textContent}`);
     assert.equal(t.session.draftPrompt, "A red fox running.", "draft stored in session");
-    assert.equal(t.session.messages.length, 0, "silent preparation: no message posted");
+    assert.equal(t.session.messages.length, 1, "prepared prompt posted visibly, not silently");
+    const posted = t.session.messages[0];
+    assert.equal(posted.role, "assistant", "posted as assistant message");
+    assert.equal(posted.draftSnapshot, "A red fox running.", "bubble carries the draft snapshot");
+    assert.equal(posted.hasDraft, true, "bubble carries Gen + copy actions");
     assert.equal(t.calls.filter((u) => u === "/api/chat-reply").length, 1, "exactly one background draft call");
     assert.equal(t.calls.filter((u) => u === "/api/caption").length, 1, "caption fetched once, never re-captioned");
     const puts = t.puts;

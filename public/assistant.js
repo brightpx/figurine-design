@@ -967,9 +967,24 @@
           showNotice("กำลังเตรียม prompt...");
           return draftPromptForCaption(line, draftSession, draftEpoch).then((draft) => {
             hideCaptionLoading();
-            if (draft) showNotice("เตรียม prompt แล้ว พิมพ์เจนเลยเพื่อสร้าง");
-            else showNotice("อ่านภาพแล้ว");
-            return draft;
+            // Fallback: the English caption itself is a usable prompt when the
+            // LLM does not return a PROMPT block. Never leave the user with
+            // "อ่านภาพแล้ว" and no visible prompt.
+            let finalDraft = String(draft || "").trim();
+            if (!finalDraft) {
+              finalDraft = String(line || "").replace(/^ผู้ใช้อัปโหลดรูป:\s*/, "").trim();
+            }
+            if (!finalDraft || session !== draftSession || draftEpoch !== sessionEpoch) {
+              if (finalDraft) showNotice("อ่านภาพแล้ว");
+              return finalDraft;
+            }
+            session.draftPrompt = finalDraft;
+            appendMessage("assistant", "เตรียม prompt จากภาพนี้แล้ว 👇", {
+              hasDraft: true, draftSnapshot: finalDraft, source: "assistant",
+            });
+            showNotice("เตรียม prompt แล้ว กด 🎨 สร้างภาพได้เลย");
+            void persist().catch(() => {});
+            return finalDraft;
           }).catch(() => { hideCaptionLoading(); showNotice("อ่านภาพแล้ว"); return ""; });
         });
         showNotice("กำลังอ่านภาพ...");
