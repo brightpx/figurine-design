@@ -895,14 +895,18 @@
     "root": "D:\\figurine-models"
   },
   {
-    "id": "Y2FwdGlvbjo6bWljcm9zb2Z0L0Zsb3JlbmNlLTItbGFyZ2UvbW9kZWwuc2FmZXRlbnNvcnM",
-    "name": "microsoft/Florence-2-large/model.safetensors",
+    "id": "Y2FwdGlvbjo6bXJhZGVybWFjaGVyL2xsYW1hLWpveWNhcHRpb24tYmV0YS1vbmUtaGYtbGxhdmEtR0dVRi9sbGFtYS1qb3ljYXB0aW9uLWJldGEtb25lLWhmLWxsYXZhLlE0X0tfTS5nZ3Vm",
+    "name": "mradermacher/llama-joycaption-beta-one-hf-llava-GGUF/llama-joycaption-beta-one-hf-llava.Q4_K_M.gguf",
     "type": "caption",
     "backend": "comfyui",
-    "repoId": "microsoft/Florence-2-large",
-    "filename": "model.safetensors",
+    "repoId": "mradermacher/llama-joycaption-beta-one-hf-llava-GGUF",
+    "filename": "llama-joycaption-beta-one-hf-llava.Q4_K_M.gguf",
     "preset": "Image-to-prompt caption",
-    "gb": 1.55,
-    "root": "D:\\figurine-models"
+    "gb": 4.92,
+    "root": "D:\\figurine-models",
+    "modelDir": "D:\\figurine-models\\llm\\vision",
+    "mmprojRepoId": "concedo/llama-joycaption-beta-one-hf-llava-mmproj-gguf",
+    "mmprojFilename": "llama-joycaption-beta-one-llava-mmproj-model-f16.gguf",
+    "mmprojGb": 0.88
   }
 ]

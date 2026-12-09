@@ -60,7 +60,7 @@ async function main() {
   assert.ok(missingBody.error, "503 error message");
   assert.ok(Array.isArray(missingBody.missing), "503 lists missing files");
   assert.ok(missingBody.missing.length > 0, "missing list is non-empty");
-  assert.ok(missingBody.missing.some((f) => String(f).includes("model.safetensors") || String(f).includes("config.json")),
+  assert.ok(missingBody.missing.some((f) => String(f).includes("Q4_K_M.gguf") || String(f).includes("mmproj")),
     `missing names actual caption model files: ${JSON.stringify(missingBody.missing).slice(0, 300)}`);
 
   await new Promise((resolve) => listener.close(resolve));

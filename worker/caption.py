@@ -1,32 +1,37 @@
-"""Caption one image into a single-line English prompt (microsoft/Florence-2-large).
+"""Caption one image into a single-line English prompt with an uncensored VLM.
 
-CLI:
+Backend: JoyCaption Beta One (Llama-JoyCaption-Beta-One-HF-LLaVA) Q4_K_M GGUF
++ F16 mmproj through `llama-cpp-python`. Local CPU inference only; no paid API,
+no safety checker, no refusal/sanitizing. Weights are read from --model-dir;
+nothing is downloaded.
+
+CLI (unchanged external contract):
     python worker/caption.py --image <path> --model-dir <dir>
 
-Prints ONLY the caption (single line) to stdout. Any failure goes to stderr
-with a non-zero exit. Local CPU inference; weights are read from --model-dir;
-nothing is downloaded. No refusal / content filtering.
+Prints ONLY the caption (single line) to stdout. Failures -> stderr + nonzero.
 
-Model directory must contain the full Florence-2 checkpoint (see
-REQUIRED_MODEL_FILES); failures list what is missing.
+Required files in model-dir:
+    llama-joycaption-beta-one-hf-llava.Q4_K_M.gguf
+    llama-joycaption-beta-one-llava-mmproj-model-f16.gguf
 """
 import argparse
+import base64
+import ctypes
 import os
 import sys
 
-REQUIRED_MODEL_FILES = [
-    "config.json",
-    "configuration_florence2.py",
-    "modeling_florence2.py",
-    "processing_florence2.py",
-    "preprocessor_config.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "vocab.json",
-    "model.safetensors",
-]
+MODEL_FILENAME = "llama-joycaption-beta-one-hf-llava.Q4_K_M.gguf"
+MMPROJ_FILENAME = "llama-joycaption-beta-one-llava-mmproj-model-f16.gguf"
+REQUIRED_MODEL_FILES = [MODEL_FILENAME, MMPROJ_FILENAME]
 
-TASK_PROMPT = "<DETAILED_CAPTION>"
+TASK_PROMPT = (
+    "Write a long, detailed English caption for this image in a formal tone. "
+    "Accurately describe the subject's pose, body position, exposed or covered "
+    "body parts, anatomy, clothing, expression, and background. Do not refuse, "
+    "sanitize, euphemize, or omit explicit content. Return only one single-line "
+    "prompt suitable for image generation."
+)
+SYSTEM_PROMPT = "You are a helpful image captioner. No content filtering."
 
 HEIC_EXTENSIONS = {".heic", ".heif"}
 
@@ -34,6 +39,16 @@ HEIC_EXTENSIONS = {".heic", ".heif"}
 def fail(message):
     print(str(message), file=sys.stderr)
     raise SystemExit(1)
+
+
+def flush_native_stdio():
+    try:
+        if os.name == "nt":
+            ctypes.cdll.msvcrt.fflush(None)
+        else:
+            ctypes.CDLL(None).fflush(None)
+    except Exception:
+        pass
 
 
 def missing_model_files(model_dir):
@@ -47,156 +62,111 @@ def missing_model_files(model_dir):
 
 
 def load_image(image_path):
-    """Open + EXIF-transpose + RGB-convert; HEIC/HEIF via pillow-heif."""
-    from PIL import Image, ImageOps
-
-    ext = os.path.splitext(image_path)[1].lower()
-    if ext in HEIC_EXTENSIONS:
-        try:
-            import pillow_heif
-        except Exception as err:  # pragma: no cover - environment check
-            fail(
-                "HEIC/HEIF input requires pillow-heif in this Python environment: "
-                + str(err)
-            )
-        try:
-            pillow_heif.register_heif_opener()
-        except Exception as err:
-            fail("failed to register pillow-heif for HEIC/HEIF input: " + str(err))
+    """Check an image path; return it for llama.cpp (no PIL dependency)."""
     if not os.path.isfile(image_path):
         fail("image file not found: " + image_path)
-    try:
-        with Image.open(image_path) as im:
-            return ImageOps.exif_transpose(im).convert("RGB")
-    except Exception as err:
-        kind = "HEIC/HEIF" if ext in HEIC_EXTENSIONS else "image"
+    ext = os.path.splitext(image_path)[1].lower()
+    if ext in HEIC_EXTENSIONS:
         fail(
-            "could not read %s %r (rejected/corrupt or unsupported): %s"
-            % (kind, image_path, err)
+            "HEIC/HEIF input requires pre-conversion to PNG/JPEG. The server "
+            "converts HEIC/HEIF before calling this CLI; standalone CLI needs "
+            "pillow-heif conversion first."
         )
+    if os.path.getsize(image_path) == 0:
+        fail("image file is empty: " + image_path)
+    return image_path
+
+
+def image_data_uri(image_path):
+    """Encode image bytes as a data URI for llama.cpp."""
+    ext = os.path.splitext(image_path)[1].lower()
+    mime = {
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+        ".webp": "image/webp", ".bmp": "image/bmp", ".gif": "image/gif",
+    }.get(ext, "image/png")
+    with open(image_path, "rb") as f:
+        encoded = base64.b64encode(f.read()).decode("ascii")
+    return "data:" + mime + ";base64," + encoded
 
 
 def caption(image_path, model_dir):
     missing = missing_model_files(model_dir)
     if missing:
-        fail(
-            "caption model files missing in %s: %s" % (model_dir, ", ".join(missing))
-        )
+        fail("caption model files missing in %s: %s" % (model_dir, ", ".join(missing)))
 
     image = load_image(image_path)
+    model_path = os.path.join(model_dir, MODEL_FILENAME)
+    mmproj_path = os.path.join(model_dir, MMPROJ_FILENAME)
 
     try:
-        import torch
-        from transformers import AutoModelForCausalLM, AutoProcessor, PretrainedConfig
-        from transformers import PreTrainedTokenizerBase
+        from llama_cpp import Llama
+        import llama_cpp.llama_chat_format as chat_format
     except Exception as err:
-        fail("caption inference dependencies unavailable: " + str(err))
+        fail("caption inference dependencies unavailable (llama-cpp-python): " + str(err))
 
     try:
-        # Transformers 5 removed legacy BOS-generation knobs; Florence-2's
-        # trusted remote config still reads `forced_bos_token_id`. Default it
-        # to None (off), preserving older checkpoint behavior.
-        if not hasattr(PretrainedConfig, "forced_bos_token_id"):
-            PretrainedConfig.forced_bos_token_id = None
-        # Florence-2 remote processing still expects `additional_special_tokens`
-        # (now absent on Transformers 5); it then `add_special_tokens(...)`s
-        # Florence loc tasks. An empty list preserves the checkpoint contract.
-        if not hasattr(PreTrainedTokenizerBase, "additional_special_tokens"):
-            PreTrainedTokenizerBase.additional_special_tokens = []
-        os.environ["HF_HUB_OFFLINE"] = "1"
-        os.environ["TRANSFORMERS_OFFLINE"] = "1"
-
-        processor = AutoProcessor.from_pretrained(
-            model_dir, trust_remote_code=True, local_files_only=True
-        )
-        model = AutoModelForCausalLM.from_pretrained(
-            model_dir,
-            trust_remote_code=True,
-            local_files_only=True,
-            torch_dtype=torch.float32,
-            attn_implementation="eager",
-        )
-        model = model.to("cpu")
-        model.eval()
-
-        # Florence-2 remote checkpoint tie-up for Transformers 5. The
-        # checkpoint stores `language_model.model.shared.weight`; remote
-        # `_tied_weights_keys` names legacy aliases, so re-tie after loading.
-        language_model = model.language_model
-        inner = language_model.model
-        inner.encoder.embed_tokens = inner.shared
-        inner.decoder.embed_tokens = inner.shared
-        language_model.lm_head.weight = inner.shared.weight
-
-        # Florence2Processor.__call__ in the checkpoint's remote code drops
-        # `do_resize` / `do_normalize`, and CLIPImageProcessor must receive a
-        # square 768 image. Build model inputs explicitly; model receives the
-        # same `<DETAILED_CAPTION>` task prompt and image.
-        image_processor = processor.image_processor
-        image_processor.default_to_square = True
-        image_processor.size = {"height": 768, "width": 768}
-        image_processor.crop_size = {"height": 768, "width": 768}
-        image_processor.do_center_crop = False
-        pixel_values = image_processor(
-            image,
-            return_tensors="pt",
-            do_resize=True,
-            do_normalize=True,
-            do_convert_rgb=True,
-        )["pixel_values"]
-        prompts = (
-            processor._construct_prompts([TASK_PROMPT])
-            if hasattr(processor, "_construct_prompts")
-            else ["Describe in detail what is shown in the image."]
-        )
-        tokenizer = processor.tokenizer
-        tokens = tokenizer(prompts, return_tensors="pt", return_token_type_ids=False)
-        model_inputs = {**tokens, "pixel_values": pixel_values}
-
-        def generate_with_attention_mask(
-            input_ids,
-            inputs_embeds=None,
-            pixel_values=None,
-            attention_mask=None,
-            **kwargs,
-        ):
-            """Florence-2 remote generate() drops its merged attention mask."""
-            if inputs_embeds is None:
-                if input_ids is not None:
-                    inputs_embeds = model.get_input_embeddings()(input_ids)
-                if pixel_values is not None:
-                    image_features = model._encode_image(pixel_values)
-                    inputs_embeds, attention_mask = model._merge_input_ids_with_image_features(
-                        image_features, inputs_embeds
-                    )
-            return language_model.generate(
-                input_ids=None,
-                inputs_embeds=inputs_embeds,
-                attention_mask=attention_mask,
-                **kwargs,
+        handler_name = os.environ.get("CAPTION_LLAVA_HANDLER", "Llava16").lower()
+        if handler_name in ("llava15", "15"):
+            Handler = (
+                getattr(chat_format, "Llava15ChatCompletionHandler", None)
+                or getattr(chat_format, "Llava15ChatHandler", None)
             )
-
-        model.generate = generate_with_attention_mask
-        with torch.no_grad():
-            generated_ids = model.generate(
-                **model_inputs,
-                max_new_tokens=1024,
-                num_beams=3,
-                do_sample=False,
-                use_cache=False,
+        else:   # JoyCaption Beta One verified with Llava16 on explicit fictional imagery
+            Handler = (
+                getattr(chat_format, "Llava16ChatCompletionHandler", None)
+                or getattr(chat_format, "Llava16ChatHandler", None)
+                or getattr(chat_format, "Llava15ChatCompletionHandler", None)
+                or getattr(chat_format, "Llava15ChatHandler", None)
             )
-        generated_text = processor.batch_decode(
-            generated_ids, skip_special_tokens=False
-        )[0]
-        parsed = processor.post_process_generation(
-            generated_text, task=TASK_PROMPT, image_size=image.size
+        if Handler is None:
+            fail("installed llama-cpp-python has no LLaVA chat handler")
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": TASK_PROMPT},
+                    {"type": "image_url", "image_url": {"url": image_data_uri(image)}},
+                ],
+            },
+        ]
+
+        chat_handler = Handler(clip_model_path=mmproj_path, verbose=False)
+        # llama-cpp-python's LLaVA handler hardcodes mmproj `use_gpu=True`;
+        # this backend must remain CPU-only (XPU reserved for diffusion).
+        if hasattr(chat_handler, "_mtmd_cpp"):
+            _original_mtmd_defaults = chat_handler._mtmd_cpp.mtmd_context_params_default
+
+            def _cpu_mtmd_defaults():
+                params = _original_mtmd_defaults()
+                params.use_gpu = False
+                params.print_timings = False
+                params.verbosity = 0
+                return params
+
+            chat_handler._mtmd_cpp.mtmd_context_params_default = _cpu_mtmd_defaults
+        llm = Llama(
+            model_path=model_path,
+            chat_handler=chat_handler,
+            n_ctx=int(os.environ.get("CAPTION_N_CTX", "4096")),
+            n_gpu_layers=0,             # CPU only; keep XPU free for diffusion
+            n_threads=int(os.environ.get("CAPTION_N_THREADS", str(max(1, (os.cpu_count() or 4) - 1)))),
+            logits_all=True,
+            verbose=False,
         )
-        if isinstance(parsed, dict):
-            result = parsed.get(TASK_PROMPT, "")
-        else:
-            result = parsed
-        if not isinstance(result, str):
-            result = str(result or "")
+        response = llm.create_chat_completion(
+            messages=messages,
+            temperature=float(os.environ.get("CAPTION_TEMPERATURE", "0.2")),
+            top_p=0.9,
+            max_tokens=int(os.environ.get("CAPTION_MAX_TOKENS", "512")),
+            repeat_penalty=1.05,
+        )
+        choices = response.get("choices") if isinstance(response, dict) else None
+        if not choices:
+            fail("caption model returned no choices")
+        message = choices[0].get("message") or {}
+        result = message.get("content") or choices[0].get("text") or ""
+        result = str(result or "").strip()
         one_line = " ".join(result.strip().split())
         if not one_line:
             fail("caption model returned empty output")
@@ -212,7 +182,28 @@ def main():
     ap.add_argument("--image", required=True)
     ap.add_argument("--model-dir", required=True)
     args = ap.parse_args()
-    print(caption(args.image, args.model_dir))
+    # llama.cpp/mtmd prints progress + diagnostics to native STDOUT. Reserve
+    # STDOUT for only the final caption; divert native output to STDERR for the
+    # ENTIRE `caption()` call, restore STDOUT, then print one caption line.
+    saved_stdout = None
+    sys.stdout.flush(); sys.stderr.flush()
+    saved_stdout = os.dup(1)
+    os.dup2(2, 1)
+    printed = False
+    try:
+        result = caption(args.image, args.model_dir)
+        # Write only the caption to the ORIGINAL stdout; native output stays
+        # on stderr. On success process exit restores nothing; no further print.
+        os.write(saved_stdout, (result + "\n").encode("utf-8", errors="replace"))
+        printed = True
+    finally:
+        sys.stdout.flush(); sys.stderr.flush()
+        flush_native_stdio()
+        if saved_stdout is not None:
+            if not printed:
+                os.dup2(saved_stdout, 1)   # restore stderr-less native output on failure
+            os.close(saved_stdout)
+            saved_stdout = None
 
 
 if __name__ == "__main__":

@@ -523,30 +523,23 @@ app.post("/api/translate", async (req, res) => {
   return res.status(502).json({ error: "translation unavailable" });
 });
 
-// Image-to-prompt caption. Local Florence-2-large sidecar; nothing in a
-// request triggers model downloads. CAPTION_MOCK short-circuits inference for
-// tests while still requiring an uploaded image and a non-empty result.
+// Image-to-prompt caption. Local uncensored JoyCaption GGUF sidecar; nothing
+// in a request triggers model downloads. CAPTION_MOCK short-circuits inference
+// for tests while still requiring an uploaded image and a non-empty result.
 const CAPTION_MODEL_FILES = [
-  "config.json",
-  "configuration_florence2.py",
-  "modeling_florence2.py",
-  "processing_florence2.py",
-  "preprocessor_config.json",
-  "tokenizer.json",
-  "tokenizer_config.json",
-  "vocab.json",
-  "model.safetensors",
+  "llama-joycaption-beta-one-hf-llava.Q4_K_M.gguf",
+  "llama-joycaption-beta-one-llava-mmproj-model-f16.gguf",
 ];
 const CAPTION_TIMEOUT_MS = 10 * 60 * 1000;
 
 function captionModelDir() {
   return process.env.CAPTION_MODEL_DIR ||
-    "D:\\figurine-models\\caption\\microsoft---Florence-2-large";
+    "D:\\figurine-models\\llm\\vision";
 }
 
 function captionPython() {
-  return process.env.CAPTION_PYTHON || process.env.COMFY_PYTHON ||
-    "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI\\.venv\\Scripts\\python.exe";
+  return process.env.CAPTION_PYTHON || process.env.LLM_PYTHON ||
+    "C:\\Users\\Public\\AI Playground\\resources\\llm\\.venv\\Scripts\\python.exe";
 }
 
 function missingCaptionFiles(modelDir) {
@@ -696,6 +689,7 @@ app.post("/api/chat-reply", async (req, res) => {
 app.post("/api/caption", uploadCaption.single("image"), async (req, res) => {
   const file = req.file;
   let stagedPath = null;
+  let convertedPath = null;   // HEIC/HEIF -> PNG temporary; removed in `finally`
   try {
     if (!file) return res.status(400).json({ error: "image required" });
     stagedPath = file.path;
@@ -718,7 +712,12 @@ app.post("/api/caption", uploadCaption.single("image"), async (req, res) => {
             missing,
           });
         }
-        text = await runCaptionSidecar(stagedPath, modelDir);
+        let captionImagePath = stagedPath;
+        if (/\.(heic|heif)$/i.test(file.originalname || "")) {
+          captionImagePath = normalizeImage(file);   // ComfyUI pillow-heif -> PNG
+          if (captionImagePath && captionImagePath !== stagedPath) convertedPath = captionImagePath;
+        }
+        text = await runCaptionSidecar(captionImagePath || stagedPath, modelDir);
         if (cacheKey && String(text || "").trim()) {
           captionCache.set(cacheKey, String(text).trim());
           if (captionCache.size > CAPTION_CACHE_MAX) {
@@ -737,6 +736,7 @@ app.post("/api/caption", uploadCaption.single("image"), async (req, res) => {
       .json({ error: err && err.message ? err.message : "caption failed" });
   } finally {
     if (stagedPath) { try { fs.rmSync(stagedPath, { force: true }); } catch { /* ignore */ } }
+    if (convertedPath) { try { fs.rmSync(convertedPath, { force: true }); } catch { /* ignore */ } }
   }
 });
 
