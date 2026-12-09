@@ -274,6 +274,11 @@
   function render(messages) {
     const host = byId("assistantMessages");
     if (!doc || !host || typeof host.replaceChildren !== "function") return;
+    // A pending skeleton bubble is transient (never in messages): detach it
+    // here and re-show at the end if its work is still in flight, so any
+    // re-render during the wait keeps it as the last bubble.
+    const keepPending = pendingActive;
+    pendingNode = null;
     host.replaceChildren();
     const list = Array.isArray(messages) ? messages : [];
     if (!list.length) {
@@ -281,6 +286,7 @@
       empty.className = "assistantMsg system";
       empty.textContent = "พิมพ์เริ่มบทสนทนาได้เลย — แนบภาพพร้อมข้อความเพื่อสร้าง, แนบภาพอย่างเดียวเพื่อให้บรรยาย";
       host.appendChild(empty);
+      if (keepPending) showPendingBubble(pendingLabel);
       return;
     }
     for (const message of list) {
@@ -367,6 +373,7 @@
       }
       host.appendChild(el);
     }
+    if (keepPending) showPendingBubble(pendingLabel);
     renderQuoteBar();
   }
 
@@ -671,6 +678,54 @@
   // setInterval) still toggle visibility.
   let captionTimer = null;
   let captionStart = 0;
+  let pendingActive = false;   // skeleton bubble shown while caption/draft prepares
+  let pendingLabel = "";
+  let pendingNode = null;   // transient skeleton bubble (never in session.messages)
+  // NOTE: fake-DOM harnesses do not maintain parentElement, so liveness is
+  // managed explicitly (render()/hide null it) — never inferred from parents.
+  function pendingBubble() { return pendingNode; }
+  function showPendingBubble(label) {
+    pendingActive = true;
+    pendingLabel = String(label || "");
+    const host = byId("assistantMessages");
+    if (!doc || !host || typeof host.appendChild !== "function") return;
+    let node = pendingBubble();
+    if (!node) {
+      node = doc.createElement("div");
+      node.className = "assistantMsg assistant";
+      if (typeof node.setAttribute === "function") node.setAttribute("id", "assistantPendingBubble");
+      try { node.id = "assistantPendingBubble"; } catch (_) { /* noop */ }
+      for (let i = 0; i < 3; i++) {
+        const line = doc.createElement("span");
+        line.className = "assistantSkeletonLine";
+        node.appendChild(line);
+      }
+      const lab = doc.createElement("div");
+      lab.className = "assistantPendingLabel";
+      node.appendChild(lab);
+      host.appendChild(node);
+      pendingNode = node;
+    }
+    updatePendingLabel(pendingLabel);
+  }
+  function updatePendingLabel(label) {
+    pendingLabel = String(label == null ? pendingLabel : label);
+    const node = pendingBubble();
+    if (!node) return;
+    const kids = node.children ? Array.from(node.children) : [];
+    const lab = kids.find((c) => String(c.className || "").split(/\s+/).includes("assistantPendingLabel"))
+      || (typeof node.querySelector === "function" ? node.querySelector(".assistantPendingLabel") : null);
+    if (lab) lab.textContent = pendingLabel;
+  }
+  function hidePendingBubble() {
+    pendingActive = false;
+    pendingLabel = "";
+    const node = pendingNode;
+    pendingNode = null;
+    if (node && node.parentElement && typeof node.parentElement.removeChild === "function") {
+      try { node.parentElement.removeChild(node); } catch (_) { /* noop */ }
+    }
+  }
   let loadingPhase = "caption";
   function loadingLabel() { return loadingPhase === "draft" ? "กำลังเตรียม prompt... " : "กำลังอ่านภาพ... "; }
   function tickLoadingText() {
@@ -678,6 +733,7 @@
     if (!el) return;
     const s = Math.max(0, Math.round((Date.now() - captionStart) / 1000));
     el.textContent = loadingLabel() + s + "วิ";
+    updatePendingLabel(el.textContent);
   }
   function startLoadingTimer() {
     if (captionTimer !== null || typeof setInterval !== "function") return;
@@ -692,6 +748,7 @@
     if (wrap) wrap.hidden = false;
     captionStart = Date.now();
     startLoadingTimer();
+    showPendingBubble("กำลังอ่านภาพ...");
   }
   function showDraftLoading() {
     loadingPhase = "draft";
@@ -701,6 +758,7 @@
     if (wrap) wrap.hidden = false;
     captionStart = Date.now();
     startLoadingTimer();
+    showPendingBubble("กำลังเตรียม prompt...");
   }
   function hideCaptionLoading() {
     if (captionTimer !== null && typeof clearInterval === "function") {
@@ -709,6 +767,7 @@
     captionTimer = null;
     const wrap = byId("assistantAttachLoading");
     if (wrap) wrap.hidden = true;
+    hidePendingBubble();
   }
 
   async function captionFile(file) {

@@ -44,6 +44,16 @@ body { margin:0; font-family:system-ui,"Segoe UI",Tahoma,sans-serif; color:var(-
 .assistantAttachInput { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
 .assistantAttachLoading { display:inline-flex; align-items:center; gap:.35rem; color:var(--muted); font-size:.75rem; white-space:nowrap; }
 .assistantAttachLoading[hidden] { display:none; }
+.assistantSkeleton { margin-top:0.35rem; padding:0.4rem 0; }
+.assistantSkeletonLine {
+  display:block; height:0.9rem; margin:0.4rem 0; border-radius:8px;
+  background:linear-gradient(90deg, #e9edf2 25%, #f7f9fb 50%, #e9edf2 75%);
+  background-size:200% 100%; animation:assistantShimmer 1.4s linear infinite;
+}
+.assistantSkeletonLine:nth-child(2) { width:82%; }
+.assistantSkeletonLine:nth-child(3) { width:58%; }
+@keyframes assistantShimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
+.assistantPendingLabel { font-size:0.75rem; color:var(--muted); margin-top:0.2rem; }
 .assistantSpin { width:14px; height:14px; flex:none; border-radius:50%; border:2px solid var(--line); border-top-color:var(--accent); animation:assistantSpin 0.9s linear infinite; }
 @keyframes assistantSpin { to { transform:rotate(360deg); } }
 .assistantHint { margin:0; padding:0 .9rem .7rem; color:var(--muted); font-size:.7rem; text-align:center; }

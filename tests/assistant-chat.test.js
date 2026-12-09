@@ -324,8 +324,12 @@ async function attachLoadingTests() {
     t.attach.listeners.change[0]();
     assert.equal(t.loadingWrap.hidden, false, "spinner shows immediately on attach");
     assert.ok(String(t.loadingText.textContent).includes("กำลังอ่านภาพ"), "loading label in Thai");
+    const skeletons = () => findReply(t.els.assistantMessages, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
+    assert.ok(skeletons().length >= 3, "skeleton bubble renders while reading");
+    assert.ok(String(textTree(t.els.assistantMessages)).includes("กำลังอ่านภาพ"), "bubble shows reading label");
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
     assert.equal(t.loadingWrap.hidden, true, "spinner hides after caption resolves");
+    assert.equal(skeletons().length, 0, "skeleton bubble removed when draft posted");
     assert.equal(t.notice.textContent, "เตรียม prompt แล้ว กด 🎨 สร้างภาพได้เลย", "ready notice shown");
     const drafts = findReply(t.els.assistantMessages, (n) => n.attributes["data-message-id"] && String(textTree(n)).includes("A cat."));
     assert.ok(drafts.length >= 1, "prepared English prompt is posted visibly");
