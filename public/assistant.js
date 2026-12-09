@@ -331,6 +331,36 @@
     render(session.messages);
   }
 
+  // Attach image caption loading indicator: spinner + elapsed seconds
+  // while the VLM reads the attached image (~1 min on GPU). Timers are
+  // guarded so VM tests (no setInterval) still toggle visibility.
+  let captionTimer = null;
+  let captionStart = 0;
+  function showCaptionLoading() {
+    hideCaptionLoading();
+    const label = byId("assistantAttachLoadingText");
+    if (label) label.textContent = "กำลังอ่านภาพ...";
+    const wrap = byId("assistantAttachLoading");
+    if (wrap) wrap.hidden = false;
+    captionStart = Date.now();
+    if (typeof setInterval === "function") {
+      captionTimer = setInterval(() => {
+        const el = byId("assistantAttachLoadingText");
+        if (!el) return;
+        const s = Math.max(0, Math.round((Date.now() - captionStart) / 1000));
+        el.textContent = "กำลังอ่านภาพ... " + s + "วิ";
+      }, 1000);
+    }
+  }
+  function hideCaptionLoading() {
+    if (captionTimer !== null && typeof clearInterval === "function") {
+      try { clearInterval(captionTimer); } catch (_) { /* noop */ }
+    }
+    captionTimer = null;
+    const wrap = byId("assistantAttachLoading");
+    if (wrap) wrap.hidden = true;
+  }
+
   async function captionFile(file) {
     if (!file) return "";
     const key = await sha256(file);
@@ -407,6 +437,7 @@
     const hasImage = !!file;
     const hasText = text.length > 0;
     if (!hasImage && !hasText) return;
+    showNotice("");
     const plan = planSend({ text, hasImage, hasText, draftPrompt: session.draftPrompt || "" });
     const draftBefore = session.draftPrompt || "";
     const replyTo = replyTargetId ? String(replyTargetId) : "";
@@ -419,6 +450,7 @@
     if (input) input.value = "";
     pendingFile = null;
     pendingCaptionPromise = null;
+    hideCaptionLoading();
     if (attach) attach.value = "";
 
     appendMessage(
@@ -506,11 +538,14 @@
       pendingCaptionPromise = null;
       if (pendingFile) {
         // Auto-caption once per file hash; send reuses cache / in-flight promise.
+        showCaptionLoading();
         pendingCaptionPromise = captionFile(pendingFile).then(imageContextLine).catch((error) => {
           showNotice("อ่านภาพไม่สำเร็จ: " + errorText(error)); return "";
         });
         showNotice("กำลังอ่านภาพ...");
-        void pendingCaptionPromise.then((line) => { if (line) showNotice("อ่านภาพแล้ว"); });
+        void pendingCaptionPromise.then((line) => { hideCaptionLoading(); if (line) showNotice("อ่านภาพแล้ว"); });
+      } else {
+        hideCaptionLoading();
       }
     });
     const newSession = byId("assistantNew");

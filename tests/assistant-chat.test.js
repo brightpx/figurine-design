@@ -267,6 +267,80 @@ async function replyToTests() {
   }
 }
 
+// ---------------- Attach caption loading indicator ----------------
+async function attachLoadingTests() {
+  // Attaching an image shows the spinner immediately; it hides once the
+  // caption resolves (notice flips to "อ่านภาพแล้ว"). Failure hides it too
+  // (error notice path), so the composer never sticks in loading state.
+  async function bootWithCaption(captionImpl) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const loadingWrap = replyEl("span"); loadingWrap.hidden = true;
+    const loadingText = replyEl("span");
+    const notice = replyEl("p");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantAttachLoading: loadingWrap, assistantAttachLoadingText: loadingText,
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: session.id }] }) };
+      if (u === "/api/assistant-chats") return { ok: true, json: async () => session };
+      if (u === "/api/assistant-chats/s1") return { ok: true, json: async () => session };
+      if (u === "/api/caption") return captionImpl();
+      return { ok: true, json: async () => ({}) };
+    }
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+    return { els, loadingWrap, loadingText, notice, attach };
+  }
+
+  // Success path.
+  {
+    const t = await bootWithCaption(async () => ({ ok: true, json: async () => ({ text: "A cat." }) }));
+    const file = new Blob(["fake-png-bytes"], { type: "image/png" });
+    t.attach.files = [file];
+    t.attach.listeners.change[0]();
+    assert.equal(t.loadingWrap.hidden, false, "spinner shows immediately on attach");
+    assert.ok(String(t.loadingText.textContent).includes("กำลังอ่านภาพ"), "loading label in Thai");
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    assert.equal(t.loadingWrap.hidden, true, "spinner hides after caption resolves");
+    assert.equal(t.notice.textContent, "อ่านภาพแล้ว", "notice confirms read");
+  }
+
+  // Failure path hides the spinner too.
+  {
+    const t = await bootWithCaption(async () => { throw new Error("boom"); });
+    const file = new Blob(["x"], { type: "image/png" });
+    t.attach.files = [file];
+    t.attach.listeners.change[0]();
+    assert.equal(t.loadingWrap.hidden, false, "spinner shows immediately on attach (failure case)");
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    assert.equal(t.loadingWrap.hidden, true, "spinner hides after caption failure");
+    assert.ok(String(t.notice.textContent).includes("อ่านภาพไม่สำเร็จ"), "error notice shown");
+  }
+}
+
 // ---------------- Server endpoint (LLM_MOCK) ----------------
 async function serverTests() {
   const DATA_DIR = path.join(os.tmpdir(), "figurine-assistant-test-" + process.pid);
@@ -332,5 +406,5 @@ async function serverTests() {
   listener.stopRunner();
 }
 
-replyToTests().then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachLoadingTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });
