@@ -93,6 +93,35 @@
   function writeStored(key, value) { try { if (root && root.localStorage) root.localStorage.setItem(key, value); } catch { /* ignore */ } }
   function newId() { return "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
+  // Copy the visible English draft. Clipboard API first, textarea +
+  // execCommand fallback; every step is feature-checked and never throws.
+  // Clipboard failure only shows a manual-copy hint, never touches state.
+  async function copyDraftText(text) {
+    const value = String(text || "");
+    try {
+      if (root && root.navigator && root.navigator.clipboard
+        && typeof root.navigator.clipboard.writeText === "function") {
+        await root.navigator.clipboard.writeText(value);
+        showNotice("คัดลอก prompt แล้ว");
+        return;
+      }
+    } catch (_) { /* fall through to legacy path */ }
+    try {
+      if (doc && typeof doc.createElement === "function" && doc.body
+        && typeof doc.body.appendChild === "function" && typeof doc.execCommand === "function") {
+        const ta = doc.createElement("textarea");
+        ta.value = value;
+        doc.body.appendChild(ta);
+        if (typeof ta.select === "function") ta.select();
+        const ok = doc.execCommand("copy");
+        if (doc.body.removeChild) doc.body.removeChild(ta);
+        else if (ta && typeof ta.remove === "function") ta.remove();
+        if (ok) { showNotice("คัดลอก prompt แล้ว"); return; }
+      }
+    } catch (_) { /* fall through to hint */ }
+    showNotice("คัดลอกไม่สำเร็จ เลือกข้อความในกรอบแล้วกด Ctrl+C เองครับ");
+  }
+
   // ---- Generation job tracking (assistant tab only) ------------------
   // After createJob appends "เริ่มสร้างภาพแล้ว", one poller per jobId polls
   // GET /api/jobs/:id every ~2.5s while its session stays active and updates
@@ -278,16 +307,39 @@
       body.className = "assistantMsgBody";
       body.textContent = String(message.text || "");
       el.appendChild(body);
-      if (message.role === "assistant" && message.hasDraft) {   // Gen button: draft available
-        const gen = doc.createElement("button");
-        gen.type = "button";
-        gen.className = "assistantGenButton";
-        gen.textContent = "🎨 สร้างภาพ";
-        gen.addEventListener("click", (event) => {
-          if (event && typeof event.stopPropagation === "function") event.stopPropagation();
-          onGenButtonClick();
-        });
-        el.appendChild(gen);
+      if (message.role === "assistant" && (message.hasDraft || message.draftSnapshot)) {
+        if (message.draftSnapshot) {   // English draft as stored for THIS bubble (history never rewrites)
+          const block = doc.createElement("div");
+          block.className = "assistantDraftBlock";
+          block.textContent = String(message.draftSnapshot);
+          el.appendChild(block);
+        }
+        const actions = doc.createElement("div");
+        actions.className = "assistantDraftActions";
+        if (message.draftSnapshot) {
+          const copy = doc.createElement("button");
+          copy.type = "button";
+          copy.className = "assistantCopyButton";
+          copy.textContent = "📋 คัดลอก";
+          const snapshot = String(message.draftSnapshot);
+          copy.addEventListener("click", (event) => {
+            if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+            void copyDraftText(snapshot);
+          });
+          actions.appendChild(copy);
+        }
+        if (message.hasDraft) {   // Gen button: draft available
+          const gen = doc.createElement("button");
+          gen.type = "button";
+          gen.className = "assistantGenButton";
+          gen.textContent = "🎨 สร้างภาพ";
+          gen.addEventListener("click", (event) => {
+            if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+            onGenButtonClick();
+          });
+          actions.appendChild(gen);
+        }
+        el.appendChild(actions);
       }
       if (message.jobId) {   // generation job state, live-updated by the poller
         if (message.jobStatus === "done") {
@@ -741,7 +793,10 @@
         const extracted = extractPromptDraft(reply);
         if (extracted) {
           session.draftPrompt = extracted;   // last PROMPT in session; latest wins
-          if (replyMessage) replyMessage.hasDraft = true;   // Gen button anchor
+          if (replyMessage) {
+            replyMessage.hasDraft = true;   // Gen button anchor
+            replyMessage.draftSnapshot = extracted;   // block shows the draft as stored for THIS bubble
+          }
           render(session.messages);
         }
       }

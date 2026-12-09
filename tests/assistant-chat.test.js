@@ -763,6 +763,144 @@ async function genButtonTests() {
   }
 }
 
+// ---------------- Visible copyable draft ----------------
+// An assistant reply that set the session draft shows the draft English text
+// in its own block plus a copy button (clipboard with legacy fallback).
+// The block keeps the snapshot stored at set time; later drafts don't
+// rewrite older bubbles.
+async function copyDraftTests() {
+  function bootCopyDraft(chatTexts, withClipboard) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: replyEl("p"), assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    const copied = [];
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      const opts = options || {};
+      if (u === "/api/presets") {
+        return { ok: true, json: async () => ({ presets: [
+          { id: "edit1", category: "edit-images", workflow: {}, unsupported: false, mediaType: "image" },
+          { id: "gen1", category: "create-images", workflow: {}, unsupported: false, mediaType: "image" },
+        ] }) };
+      }
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: session.id }] }) };
+      if (u === "/api/assistant-chats") return { ok: true, json: async () => session };
+      if (u === "/api/assistant-chats/s1") {
+        if (String(opts.method || "GET").toUpperCase() === "PUT") {
+          const body = JSON.parse(opts.body); Object.assign(session, body); return { ok: true, json: async () => session };
+        }
+        return { ok: true, json: async () => session };
+      }
+      if (u === "/api/caption") return { ok: true, json: async () => ({ text: "A cat." }) };
+      if (u === "/api/translate") return { ok: true, json: async () => ({ text: "translated" }) };
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: chatTexts.shift() || "ok" }) };
+      if (u === "/api/generate-edit") return { ok: true, json: async () => ({ id: "job7" }) };
+      if (u === "/api/generate-image") return { ok: true, json: async () => ({ id: "job7" }) };
+      if (u.startsWith("/api/jobs/job")) return { ok: true, json: async () => ({ id: "job7", status: "done" }) };
+      return { ok: true, json: async () => ({}) };
+    }
+    const timers = []; let timerSeq = 1;
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise,
+      setTimeout(fn) { const id = timerSeq++; timers.push({ id, fn }); return id; },
+      clearTimeout(id) { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); },
+    };
+    if (withClipboard) {
+      sandbox.navigator = { clipboard: { writeText: async (t) => { copied.push(String(t)); } } };
+    }
+    sandbox.window = sandbox;
+    if (withClipboard) sandbox.window.navigator = sandbox.navigator;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, prompt, form, session, copied, notice: els.assistantNotice, api: moduleObj.exports };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
+  function draftBlocks(host) { return findReply(host, (n) => n.className === "assistantDraftBlock"); }
+  function copyButtons(host) { return findReply(host, (n) => n.className === "assistantCopyButton"); }
+
+  // (a) reply with PROMPT -> block with exact draft + copy button.
+  {
+    const t = bootCopyDraft(["ได้เลยครับ\n```\nPROMPT: A red fox running.\n```"], true);
+    await settle(6);
+    t.prompt.value = "เล่าให้ฟังหน่อย";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    const blocks = draftBlocks(t.host);
+    assert.equal(blocks.length, 1, "one draft block on the draft bubble");
+    assert.equal(String(blocks[0].textContent), "A red fox running.", "block shows exact draft text");
+    assert.equal(copyButtons(t.host).length, 1, "copy button present");
+  }
+
+  // (b) click copy with stubbed clipboard -> success notice, exact text copied.
+  {
+    const t = bootCopyDraft(["ได้เลยครับ\n```\nPROMPT: A red fox running.\n```"], true);
+    await settle(6);
+    t.prompt.value = "เล่าให้ฟังหน่อย";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    copyButtons(t.host)[0].click();
+    await settle(10);
+    assert.deepEqual(t.copied, ["A red fox running."], "clipboard receives the draft");
+    assert.ok(String(t.notice.textContent).includes("คัดลอก prompt แล้ว"), `success notice; got: ${t.notice.textContent}`);
+    t.api.stopAllJobPollers();
+  }
+
+  // (c) clipboard API absent -> fallback runs without throwing, hint shown.
+  {
+    const t = bootCopyDraft(["ได้เลยครับ\n```\nPROMPT: A red fox running.\n```"], false);
+    await settle(6);
+    t.prompt.value = "เล่าให้ฟังหน่อย";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(copyButtons(t.host).length, 1, "copy button still rendered");
+    copyButtons(t.host)[0].click();   // must not throw
+    await settle(10);
+    assert.ok(String(t.notice.textContent).length > 0, "some notice shown after copy attempt");
+    t.api.stopAllJobPollers();
+  }
+
+  // (d) two drafts in a row -> bubbles keep their own snapshots; session has latest.
+  {
+    const t = bootCopyDraft([
+      "รอบแรกครับ\n```\nPROMPT: A red fox running.\n```",
+      "รอบสองครับ\n```\nPROMPT: A blue fox sleeping.\n```",
+    ], true);
+    await settle(6);
+    t.prompt.value = "รอบแรก";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.prompt.value = "รอบสอง";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    const blocks = draftBlocks(t.host);
+    assert.equal(blocks.length, 2, "each draft bubble keeps its own block");
+    assert.equal(String(blocks[0].textContent), "A red fox running.", "older bubble unchanged");
+    assert.equal(String(blocks[1].textContent), "A blue fox sleeping.", "new bubble shows new draft");
+    assert.equal(t.session.draftPrompt, "A blue fox sleeping.", "session draft equals latest");
+    t.api.stopAllJobPollers();
+  }
+}
+
 // ---------------- Server endpoint (LLM_MOCK) ----------------
 async function serverTests() {
   const DATA_DIR = path.join(os.tmpdir(), "figurine-assistant-test-" + process.pid);
@@ -828,5 +966,5 @@ async function serverTests() {
   listener.stopRunner();
 }
 
-replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(copyDraftTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });
