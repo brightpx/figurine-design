@@ -2675,6 +2675,48 @@
     for (const group of modelPickerGroups) {
       appendModelSection(list, group.name, group.presets, selectedId, false);
     }
+    // Assistant entry: "แชท" group (after Favorites/Recent, before model
+    // groups) linking to the separate assistant tab. Navigation row, not a
+    // model — clicking leaves this page. Searchable by label keywords.
+    if (doc && typeof doc.createElement === "function") {
+      const navLabel = "ผู้ช่วย — คุย/อธิบายภาพ";
+      const navHay = (navLabel + " assistant ผู้ช่วย คุย อธิบายภาพ สร้าง prompt จากภาพ").toLowerCase();
+      if (!query || navHay.includes(query)) {
+        const navGroup = doc.createElement("div");
+        navGroup.className = "chatModelGroup";
+        const navHeader = doc.createElement("div");
+        navHeader.className = "chatModelSection";
+        navHeader.textContent = "แชท";
+        navGroup.appendChild(navHeader);
+        list.appendChild(navGroup);
+        const navSection = { header: navHeader, group: navGroup, items: [], isNav: true };
+        const navItem = doc.createElement("button");
+        navItem.type = "button";
+        navItem.className = "chatModelItem";
+        navItem.setAttribute("role", "option");
+        navItem.setAttribute("data-nav", "assistant");
+        const navIcon = doc.createElement("span");
+        navIcon.className = "chatModelCheck";
+        navIcon.setAttribute("aria-hidden", "true");
+        navIcon.textContent = "💬";
+        navItem.appendChild(navIcon);
+        const navName = doc.createElement("span");
+        navName.className = "chatModelName";
+        navName.textContent = navLabel;
+        navItem.appendChild(navName);
+        navItem.addEventListener("click", (event) => {
+          if (event && typeof event.preventDefault === "function") event.preventDefault();
+          closeModelPanel();
+          if (root && root.location) root.location.href = "/assistant";
+          else if (typeof window !== "undefined" && window.location) window.location.href = "/assistant";
+        });
+        navGroup.appendChild(navItem);
+        const navRecord = { el: navItem, section: navSection, id: "__assistant__", name: navLabel, strength: "", searchText: navHay };
+        navSection.items.push(navRecord);
+        modelPickerItems.push(navRecord);
+        modelPickerSections.push(navSection);
+      }
+    }
     applyModelFilter(query);
   }
 

@@ -4333,5 +4333,43 @@ function boot(options) {
       "quota-exhausted upstream must surface truthfully");
   }
 
+  // (D8b) assistant tab entry: pinned "แชท" group with a navigation row;
+  // click closes the panel without selecting a model; search filters it.
+  {
+    const box = boot({ profile: "", presets: [] });
+    await flush(10);
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    await flush(4);
+    assert.equal(box.els.chatModelPanel.hidden, false, "panel opens");
+    const navItems = collectModelItems(box.els.chatModelList)
+      .filter((i) => i.getAttribute("data-nav") === "assistant");
+    assert.equal(navItems.length, 1, "exactly one assistant nav row");
+    const navText = (navItems[0].children || []).map((c) => String(c.textContent || "")).join(" ");
+    assert.ok(navText.includes("ผู้ช่วย"), `nav row labeled ผู้ช่วย; got ${navText}`);
+    const groups = collectModelSections(box.els.chatModelList);
+    const chatGroup = groups.find((g) => (g.children || []).some((c) =>
+      String(c.className || "").split(/\s+/).includes("chatModelSection") && String(c.textContent || "") === "แชท"));
+    assert.ok(chatGroup && (chatGroup.children || []).includes(navItems[0]),
+      "nav row lives in the แชท group");
+    navItems[0].listeners.click({ preventDefault() {} });
+    await flush(4);
+    assert.equal(box.els.chatModelPanel.hidden, true, "clicking the nav row closes the panel");
+    // search narrows to it; unrelated query hides it
+    box.els.chatModelButton.listeners.click({ preventDefault() {} });
+    await flush(4);
+    box.els.chatModelSearch.value = "assistant";
+    box.els.chatModelSearch.listeners.input({ preventDefault() {} });
+    await flush(4);
+    const stillThere = collectModelItems(box.els.chatModelList)
+      .filter((i) => i.getAttribute("data-nav") === "assistant" && !i.hidden);
+    assert.equal(stillThere.length, 1, "search 'assistant' keeps the nav row");
+    box.els.chatModelSearch.value = "zzz-no-such-model";
+    box.els.chatModelSearch.listeners.input({ preventDefault() {} });
+    await flush(4);
+    const hiddenNow = collectModelItems(box.els.chatModelList)
+      .filter((i) => i.getAttribute("data-nav") === "assistant" && !i.hidden);
+    assert.equal(hiddenNow.length, 0, "unrelated search hides the nav row");
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });

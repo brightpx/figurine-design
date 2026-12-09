@@ -54,6 +54,8 @@ assert.ok(js.includes("presetStrength("), "dropdown options must append each mod
 assert.ok(js.includes("/api/translate"), "chat translate button must call the translation endpoint");
 assert.ok(js.includes("api.mymemory.translated.net/get") && js.includes("translateDirect"),
   "chat must fall back to browser-side MyMemory when the server providers fail");
+assert.ok(js.includes('"/assistant"') && js.includes("ผู้ช่วย"),
+  "chat dropdown must offer the assistant tab entry in a chat group");
 assert.ok(js.includes("/api/chats?owner=") && /localStorage\.setItem\(PROFILE_KEY/.test(js) &&
   js.includes('PROFILE_KEY = "figurineProfile"'),
   "chat must persist sessions on the server and remember the chosen profile");
