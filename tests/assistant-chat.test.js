@@ -95,6 +95,178 @@ assert.ok(merged.includes("grey t-shirt"), "draft supplies missing context");
 assert.ok(merged.includes("only fill details not contradicted") || merged.includes("do not override"), "precedence documented in merge");
 assert.equal(assistant.combineSentWithDraft("Make her kneel.", ""), "Make her kneel.");
 
+// ---------------- Reply-to-message quotes ----------------
+function replyEl(tag) {
+  const el = {
+    tagName: String(tag || "div").toUpperCase(),
+    children: [], listeners: {}, attributes: {}, style: {}, className: "", textContent: "", value: "", hidden: false, type: "",
+    appendChild(child) { this.children.push(child); return child; },
+    replaceChildren() { this.children = []; },
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    removeEventListener() {},
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    click() { for (const fn of this.listeners.click || []) fn({ preventDefault() {}, stopPropagation() {} }); },
+    querySelector() { return null; }, querySelectorAll() { return []; },
+  };
+  el.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+  return el;
+}
+function findReply(node, pred, out) {
+  out = out || [];
+  if (!node) return out;
+  if (pred(node)) out.push(node);
+  for (const child of node.children || []) findReply(child, pred, out);
+  return out;
+}
+function textTree(node) { return String(node.textContent || "") + (node.children || []).map(textTree).join(""); }
+
+async function replyToTests() {
+  // Pure rendering: persisted quote + dangling reply safety.
+  {
+    const ids = {};
+    const sandbox = { module: { exports: {} }, exports: {}, console, FormData, Blob, window: null };
+    sandbox.document = null;
+    // Reuse pure `render` with a fake document by re-running in a fresh VM.
+    const pure = loadPure();
+    void pure;
+    const host = replyEl("main");
+    const els = { assistantMessages: host, assistantQuoteBar: replyEl("div"), assistantQuoteExcerpt: replyEl("span") };
+    const fakeDoc = { getElementById: (id) => els[id] || ids[id] || null, createElement: replyEl };
+    const moduleObj = { exports: {} };
+    const s = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: null, document: null,   // capture nothing; render uses injected doc after run only in browser path
+    };
+    // `render` reads module-level `doc`; run in a browser-like sandbox instead.
+    const s2 = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: fakeDoc, localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: async () => ({ ok: true, json: async () => ({}) }), setTimeout() { return 0; }, clearTimeout() {},
+      Promise,   // module init starts; harmless fetch
+    };
+    s2.window = s2;
+    vm.runInNewContext(js, s2);
+    const a = moduleObj.exports;
+    void sandbox;
+    const messages = [
+      { id: "m1", role: "assistant", text: "x".repeat(120) },
+      { id: "m2", role: "user", text: "answer", replyTo: "m1" },
+      { id: "m3", role: "assistant", text: "dangling", replyTo: "missing" },
+    ];
+    // Inject session for quote bar through real create/open in full test; rendering itself uses passed list.
+    a.render(messages);
+    let bubbles = findReply(host, (n) => n.attributes["data-message-id"]);
+    const m2 = bubbles.find((b) => b.attributes["data-message-id"] === "m2");
+    const quote = findReply(m2, (n) => n.className === "assistantQuoteReference")[0];
+    assert.ok(quote, "render persisted quote above message text");
+    assert.equal(String(quote.textContent).length <= 80, true, "excerpt capped ~80 chars");
+    const m3 = bubbles.find((b) => b.attributes["data-message-id"] === "m3");
+    assert.equal(findReply(m3, (n) => n.className === "assistantQuoteReference").length, 0, "dangling replyTo renders without crash");
+  }
+
+  // Full real `send`: click target -> replyTo + quotedText -> clear; cancel -> no replyTo; session switch clears.
+  {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const quoteExcerpt = replyEl("span");
+    const quoteCancel = replyEl("button");
+    const attach = replyEl("input");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: quoteExcerpt, assistantQuoteCancel: quoteCancel,
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: replyEl("p"), assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      messages: [{ id: "target1", role: "assistant", text: "T".repeat(110), createdAt: Date.now() }],
+      draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    const chatReplies = [];
+    const puts = [];
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      const opts = options || {};
+      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: session.id }] }) };
+      if (u === "/api/assistant-chats") return { ok: true, json: async () => session };
+      if (u === "/api/assistant-chats/s1" && String(opts.method || "GET").toUpperCase() === "GET") return { ok: true, json: async () => session };
+      if (u === "/api/assistant-chats/s1" && String(opts.method || "").toUpperCase() === "PUT") {
+        const body = JSON.parse(opts.body); puts.push(body);
+        Object.assign(session, body); return { ok: true, json: async () => session };
+      }
+      if (u === "/api/chat-reply") { chatReplies.push(JSON.parse(opts.body)); return { ok: true, json: async () => ({ text: "LLM reply" }) }; }
+      return { ok: true, json: async () => ({}) };
+    }
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
+    };
+    sandbox.window = sandbox; sandbox.root = sandbox;
+    vm.runInNewContext(js, sandbox);
+    const a = moduleObj.exports;
+    await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
+
+    let bubbles = findReply(host, (n) => n.attributes["data-message-id"] === "target1");
+    assert.ok(bubbles.length, `target bubble rendered; host=${textTree(host).slice(0, 100)}`);
+    bubbles[0].click();   // tap/click bubble
+    assert.equal(quoteBar.hidden, false, "quote bar shown");
+    assert.ok(String(quoteExcerpt.textContent).length <= 80, "quote excerpt first ~80 chars");
+    assert.equal(String(quoteExcerpt.textContent).startsWith("T"), true);
+
+    // cancel test on separate target, then set again for actual send.
+    quoteCancel.click(); assert.equal(quoteBar.hidden, true, "× cancels target");
+    bubbles = findReply(host, (n) => n.attributes["data-message-id"] === "target1");
+    bubbles[0].click();
+    prompt.value = "ต่อบทสนทนา";
+    const chatReplyCountBeforeCancel = chatReplies.length; void chatReplyCountBeforeCancel;
+    // actual send with target
+    form.listeners.submit[0]({ preventDefault() {} });
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    assert.ok(chatReplies.length >= 1, `/api/chat-reply called; ${chatReplies.length}`);
+    const replyPayload = chatReplies[chatReplies.length - 1];
+    // Find sent user message persisted (session itself was mutated by PUT).
+    const lastPut = puts[puts.length - 1];
+    assert.ok(lastPut, "PUT persisted session");
+    const sentUser = (lastPut.messages || []).find((m) => m.role === "user" && m.text === "ต่อบทสนทนา");
+    assert.ok(sentUser, `sent user persisted; messages=${JSON.stringify((lastPut.messages || []).slice(-3)).slice(0, 300)}`);
+    assert.equal(sentUser.replyTo, "target1", "sent message carries replyTo");
+    assert.equal(replyPayload.quotedText.startsWith("T"), true, "server payload includes quoted text");
+    assert.equal(replyPayload.quotedText.length, 110, "full referenced message quoted for LLM");
+    assert.equal(quoteBar.hidden, true, "reply target cleared from composer after send; sent message keeps replyTo");
+
+    // Cancel with no send has no replyTo: send after cancel.
+    findReply(host, (n) => n.attributes["data-message-id"] === "target1")[0].click();
+    quoteCancel.click();
+    prompt.value = "no target";
+    form.listeners.submit[0]({ preventDefault() {} });
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    const lastPutCancel = puts[puts.length - 1];
+    const sentNoReply = (lastPutCancel.messages || []).find((m) => m.role === "user" && m.text === "no target");
+    assert.ok(sentNoReply, "cancelled-target message sent");
+    assert.equal(sentNoReply.replyTo, undefined, "send has no replyTo after cancel");
+    assert.equal(chatReplies[chatReplies.length - 1].quotedText, "", "no quotedText after cancel");
+
+    // session switch clears target; reload renders persisted quote for earlier saved message.
+    findReply(host, (n) => n.attributes["data-message-id"] === "target1")[0].click();
+    assert.equal(quoteBar.hidden, false);
+    await a.openSession("s1");   // session switch clears target
+    assert.equal(quoteBar.hidden, true);
+    a.render(session.messages);  // reload-style render uses persisted replyTo fields
+    const reloadedReply = findReply(host, (n) => n.className === "assistantQuoteReference" &&
+      String(textTree(n)).startsWith("T"))[0];
+    assert.ok(reloadedReply, "reload renders persisted quote");
+    a.clearReplyTarget();
+  }
+}
+
 // ---------------- Server endpoint (LLM_MOCK) ----------------
 async function serverTests() {
   const DATA_DIR = path.join(os.tmpdir(), "figurine-assistant-test-" + process.pid);
@@ -160,5 +332,5 @@ async function serverTests() {
   listener.stopRunner();
 }
 
-serverTests().then(() => { console.log("figurine-assistant-chat tests PASS"); process.exit(0); })
-  .catch((err) => { console.error(err); process.exit(1); });
+replyToTests().then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+  .catch((err) => { console.error(err); process.exitCode = 1; });

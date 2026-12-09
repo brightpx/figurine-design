@@ -93,9 +93,40 @@
   function writeStored(key, value) { try { if (root && root.localStorage) root.localStorage.setItem(key, value); } catch { /* ignore */ } }
   function newId() { return "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
+  // ---- Reply-to-message quotes (assistant tab only) ----------------------
+  const REPLY_EXCERPT_LENGTH = 80;
+  let replyTargetId = null;
+
+  function excerpt(value, max) {
+    const clean = String(value || "").replace(/\s+/g, " ").trim();
+    const limit = Number.isInteger(max) && max > 0 ? max : REPLY_EXCERPT_LENGTH;
+    if (clean.length <= limit) return clean;
+    return clean.slice(0, Math.max(0, limit - 1)) + "…";
+  }
+
+  function renderQuoteBar() {
+    const bar = byId("assistantQuoteBar");
+    const text = byId("assistantQuoteExcerpt");
+    if (!bar) return;
+    let target = null;
+    if (replyTargetId && session) {
+      const messages = Array.isArray(session.messages) ? session.messages : [];
+      target = messages.find((m) => m && String(m.id || "") === String(replyTargetId)) || null;
+    }
+    bar.hidden = !target;
+    if (text) text.textContent = target ? excerpt(target.text, REPLY_EXCERPT_LENGTH) : "";
+  }
+
+  function setReplyTarget(messageId) {
+    replyTargetId = messageId ? String(messageId) : null;
+    renderQuoteBar();
+  }
+
+  function clearReplyTarget() { setReplyTarget(null); }
+
   function render(messages) {
     const host = byId("assistantMessages");
-    if (!host || typeof host.replaceChildren !== "function") return;
+    if (!doc || !host || typeof host.replaceChildren !== "function") return;
     host.replaceChildren();
     const list = Array.isArray(messages) ? messages : [];
     if (!list.length) {
@@ -110,18 +141,37 @@
       const el = doc.createElement("div");
       const role = message.role === "user" ? "user" : message.role === "system" ? "system" : "assistant";
       el.className = "assistantMsg " + role;
-      el.textContent = String(message.text || "");   // safe text insertion; no innerHTML
+      if (message.id) {
+        el.setAttribute("data-message-id", String(message.id));
+        el.addEventListener("click", () => setReplyTarget(message.id));   // tap/click any real bubble
+      }
+      // Safe text insertion; no innerHTML.
+      const replyTo = message.replyTo ? String(message.replyTo) : "";
+      if (replyTo) {
+        const referenced = list.find((m) => m && String(m.id || "") === replyTo);
+        if (referenced) {   // dangling replyTo simply renders without a quote
+          const quote = doc.createElement("div");
+          quote.className = "assistantQuoteReference";
+          quote.textContent = excerpt(referenced.text, REPLY_EXCERPT_LENGTH);
+          el.appendChild(quote);
+        }
+      }
+      const body = doc.createElement("div");
+      body.className = "assistantMsgBody";
+      body.textContent = String(message.text || "");
+      el.appendChild(body);
       host.appendChild(el);
     }
+    renderQuoteBar();
   }
 
   function renderSessions() { /* session list rendered by renderSessionList after server loads */ }
 
-  async function requestChatReply(sessionId, messages, imageContext) {
+  async function requestChatReply(sessionId, messages, imageContext, quotedText) {
     return requestJson("/api/chat-reply", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId, messages, imageContext }),
+      body: JSON.stringify({ sessionId, messages, imageContext, quotedText: String(quotedText || "") }),
     });
   }
 
@@ -159,7 +209,11 @@
 
   async function main() { /* page bootstrap below */ }
 
-  const api = { GEN_COMMANDS, matchGenCommand, extractPromptDraft, planSend, combineSentWithDraft, render, requestChatReply };
+  const api = {
+    GEN_COMMANDS, matchGenCommand, extractPromptDraft, planSend, combineSentWithDraft,
+    render, requestChatReply, setReplyTarget, clearReplyTarget, renderQuoteBar, excerpt,
+    openSession, createSession,
+  };
   if (root) root.AssistantChat = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (!doc) return;   // Node pure tests
@@ -218,6 +272,8 @@
   }
 
   async function openSession(id) {
+    replyTargetId = null;   // session switching clears reply target
+    renderQuoteBar();
     session = await requestJson("/api/assistant-chats/" + encodeURIComponent(id));
     session.messages = Array.isArray(session.messages) ? session.messages : [];
     session.imageContext = Array.isArray(session.imageContext) ? session.imageContext : [];
@@ -227,6 +283,8 @@
   }
 
   async function createSession() {
+    replyTargetId = null;   // new session clears reply target
+    renderQuoteBar();
     session = await requestJson("/api/assistant-chats", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -351,14 +409,28 @@
     if (!hasImage && !hasText) return;
     const plan = planSend({ text, hasImage, hasText, draftPrompt: session.draftPrompt || "" });
     const draftBefore = session.draftPrompt || "";
+    const replyTo = replyTargetId ? String(replyTargetId) : "";
+    const replyTarget = replyTo
+      ? (session.messages || []).find((m) => m && String(m.id || "") === replyTo) || null
+      : null;
+    const quotedText = replyTarget ? String(replyTarget.text || "") : "";
 
-    // Snapshot + clear composer.
+    // Snapshot + clear composer; reply target clears only after a real send.
     if (input) input.value = "";
     pendingFile = null;
     pendingCaptionPromise = null;
     if (attach) attach.value = "";
 
-    appendMessage("user", text, hasImage ? { type: "image", fileName: file.name || "" } : { type: "text" });
+    appendMessage(
+      "user",
+      text,
+      Object.assign(
+        hasImage ? { type: "image", fileName: file.name || "" } : { type: "text" },
+        replyTo ? { replyTo } : {},
+      ),
+    );
+    replyTargetId = null;
+    renderQuoteBar();
 
     const run = async () => {
       let imageContextForTurn = [];
@@ -384,7 +456,7 @@
       historyForLlm.push({ role: "user", text });
 
       let chatReplyText = "";
-      const chatPromise = requestChatReply(session.id, historyForLlm, allImageContext)
+      const chatPromise = requestChatReply(session.id, historyForLlm, allImageContext, quotedText)
         .then((result) => { chatReplyText = String(result && result.text ? result.text : "").trim(); return chatReplyText; })
         .catch((error) => { showNotice("LLM ไม่พร้อม: " + errorText(error)); return ""; });
 
@@ -420,6 +492,12 @@
   function bind() {
     const form = byId("assistantComposer");
     if (form) form.addEventListener("submit", (event) => { event.preventDefault(); void send(); });
+    const quoteCancel = byId("assistantQuoteCancel");
+    if (quoteCancel) quoteCancel.addEventListener("click", (event) => {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      clearReplyTarget();
+    });
     const attachButton = byId("assistantAttachButton");
     const attach = byId("assistantAttach");
     if (attachButton && attach) attachButton.addEventListener("click", () => attach.click());

@@ -656,6 +656,7 @@ app.post("/api/chat-reply", async (req, res) => {
     const rawMessages = Array.isArray(body.messages) ? body.messages : [];
     const imageContext = Array.isArray(body.imageContext) ? body.imageContext : [];
     if (!rawMessages.length && !imageContext.length) return res.status(400).json({ error: "messages required" });
+    const quotedText = typeof body.quotedText === "string" ? body.quotedText.slice(0, 8000) : "";
     const messages = rawMessages.slice(-30).map((m) => ({
       role: String((m && m.role) || "user").toLowerCase() === "assistant" ? "assistant" : "user",
       text: String((m && (m.text != null ? m.text : m.content)) || "").slice(0, 8000),
@@ -671,13 +672,14 @@ app.post("/api/chat-reply", async (req, res) => {
       if (!text.trim()) return res.status(400).json({ error: "LLM returned empty output" });
       return res.json({ text });
     }
+    // quotedText is explicitly selected reply context; it remains additive.
 
     if (!fs.existsSync(llmModelPath())) {
       return res.status(503).json({ error: "LLM model file missing in " + llmModelPath() + "; no auto-download. Put Qwen2.5-7B-Instruct-Q4_K_M.gguf on D:." });
     }
     if (!fs.existsSync(llmPython())) return res.status(503).json({ error: "LLM Python venv missing; create it with llama-cpp-python." });
 
-    const text = await runLlmSidecar({ sessionId, messages, imageContext: context });
+    const text = await runLlmSidecar({ sessionId, messages, imageContext: context, quotedText });
     return res.json({ text });
   } catch (err) {
     const status = err && err.statusCode ? Number(err.statusCode) : 500;

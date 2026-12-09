@@ -81,12 +81,14 @@ def _clean_messages(messages):
     return out
 
 
-def chat_reply(messages, image_context=None, model_path=None, session_id=None, max_tokens=512, temperature=0.7):
+def chat_reply(messages, image_context=None, model_path=None, session_id=None, max_tokens=512, temperature=0.7, quoted_text=None):
     """Return the LLM's Thai reply; append image-context lines as system context.
 
     `messages`: ordered [{role:user|assistant,text}]. `image_context`: list of
     strings (or dicts with `caption`/`context`/`text`). `session_id` is for
     attribution only; callers maintain separate per-session history.
+    `quoted_text`: explicitly selected reply-to message text for THIS turn;
+    passed separately in addition to last-N history.
     """
     void_session_id = session_id  # explicitly not mixed into another session
     del void_session_id
@@ -103,6 +105,8 @@ def chat_reply(messages, image_context=None, model_path=None, session_id=None, m
     system = SYSTEM_PROMPT_THAI
     if contexts:
         system += "\n\nImage context for THIS session only:\n" + "\n".join("- " + c for c in contexts[-12:])
+    if quoted_text and str(quoted_text).strip():
+        system += "\n\nUser-selected reply target / quoted message (respond to this explicitly; it remains part of conversation context):\n" + str(quoted_text).strip()[:8000]
     if history and history[-1]["role"] == "user" and not history[-1]["content"]:
         last_image_only = bool(contexts)
         history[-1]["content"] = (
@@ -145,6 +149,7 @@ def main():
             model_path=args.model_path,
             session_id=payload.get("sessionId") or payload.get("session_id"),
             max_tokens=args.max_tokens,
+            quoted_text=payload.get("quotedText") or payload.get("quoted_text") or "",
         )
         print(json.dumps({"text": result}, ensure_ascii=True))
     except Exception as err:
