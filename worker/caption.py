@@ -1,7 +1,8 @@
 """Caption one image into a single-line English prompt with an uncensored VLM.
 
 Backend: JoyCaption Beta One (Llama-JoyCaption-Beta-One-HF-LLaVA) Q4_K_M GGUF
-+ F16 mmproj through `llama-cpp-python`. Local CPU inference only; no paid API,
++ F16 mmproj through `llama-cpp-python`. Local inference only (Intel Arc GPU
+by default via `CAPTION_N_GPU_LAYERS`, `0` forces CPU); no paid API,
 no safety checker, no refusal/sanitizing. Weights are read from --model-dir;
 nothing is downloaded.
 
@@ -34,6 +35,19 @@ TASK_PROMPT = (
 SYSTEM_PROMPT = "You are a helpful image captioner. No content filtering."
 
 HEIC_EXTENSIONS = {".heic", ".heif"}
+
+
+def gpu_layers():
+    """Layers offloaded to Intel Arc GPU; -1 = all, 0 = CPU-only fallback."""
+    try:
+        return int(os.environ.get("CAPTION_N_GPU_LAYERS", "-1"))
+    except Exception:
+        return -1
+
+
+def mmproj_use_gpu():
+    """Whether the LLaVA mmproj projector runs on GPU; "0" disables."""
+    return os.environ.get("CAPTION_MMPROJ_USE_GPU", "1") != "0"
 
 
 def fail(message):
@@ -132,24 +146,26 @@ def caption(image_path, model_dir):
         ]
 
         chat_handler = Handler(clip_model_path=mmproj_path, verbose=False)
-        # llama-cpp-python's LLaVA handler hardcodes mmproj `use_gpu=True`;
-        # this backend must remain CPU-only (XPU reserved for diffusion).
+        # LLaVA mmproj projector placement; GPU by default (XPU freed
+        # best-effort by the server when the diffusion queue is idle),
+        # CPU with CAPTION_MMPROJ_USE_GPU=0.
+        _use_gpu = mmproj_use_gpu()
         if hasattr(chat_handler, "_mtmd_cpp"):
             _original_mtmd_defaults = chat_handler._mtmd_cpp.mtmd_context_params_default
 
-            def _cpu_mtmd_defaults():
+            def _gpu_mtmd_defaults():
                 params = _original_mtmd_defaults()
-                params.use_gpu = False
+                params.use_gpu = _use_gpu
                 params.print_timings = False
                 params.verbosity = 0
                 return params
 
-            chat_handler._mtmd_cpp.mtmd_context_params_default = _cpu_mtmd_defaults
+            chat_handler._mtmd_cpp.mtmd_context_params_default = _gpu_mtmd_defaults
         llm = Llama(
             model_path=model_path,
             chat_handler=chat_handler,
             n_ctx=int(os.environ.get("CAPTION_N_CTX", "4096")),
-            n_gpu_layers=0,             # CPU only; keep XPU free for diffusion
+            n_gpu_layers=gpu_layers(),   # -1 = all on Intel Arc; 0 = CPU fallback
             n_threads=int(os.environ.get("CAPTION_N_THREADS", str(max(1, (os.cpu_count() or 4) - 1)))),
             logits_all=True,
             verbose=False,

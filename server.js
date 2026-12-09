@@ -532,6 +532,48 @@ const CAPTION_MODEL_FILES = [
 ];
 const CAPTION_TIMEOUT_MS = 10 * 60 * 1000;
 
+// Intel Arc GPU offload for the local LLM/VLM sidecars. Layers default to -1
+// (all layers on GPU); 0 (or unparsable) disables GPU and keeps the CPU path.
+// DLL directories for SYCL/MKL live outside the venvs, so sidecar children
+// get them on PATH; nothing here touches the ComfyUI venv or installed code.
+const XPU_DLL_DIRS = [
+  "D:\\Intel\\oneAPI\\dpcpp-2026\\Library\\bin",
+  "C:\\Program Files (x86)\\Intel\\oneAPI\\mkl\\latest\\bin",
+];
+
+function gpuLayers(varName) {
+  const raw = process.env[varName];
+  if (raw === undefined || raw === null || String(raw).trim() === "") return -1;
+  const n = Number.parseInt(String(raw).trim(), 10);
+  return Number.isInteger(n) ? n : -1;
+}
+
+function xpuRuntimeEnv(pythonPath) {
+  const env = { ...process.env };
+  try {
+    const venvRoot = path.dirname(path.dirname(String(pythonPath || "")));
+    const wheelLib = path.join(venvRoot, "Lib", "site-packages", "llama_cpp", "lib");
+    const extra = [...XPU_DLL_DIRS, wheelLib].filter((d) => { try { return fs.existsSync(d); } catch { return false; } });
+    if (extra.length) env.PATH = [...extra, env.PATH || ""].join(path.delimiter);
+  } catch { /* PATH stays untouched on any error */ }
+  return env;
+}
+
+// Best-effort VRAM release before a GPU sidecar runs: unloads diffusion
+// models via ComfyUI /free ONLY when nothing is running or queued. Never
+// interrupts, never stops generation, never throws into caption/chat.
+async function releaseDiffusionVramForLocalGpu() {
+  try {
+    const stats = jobs.queueStats();
+    if (stats && (Number(stats.running) > 0 || Number(stats.queued) > 0)) return false;
+  } catch { return false; /* fail-open: leave diffusion alone */ }
+  try {
+    if (comfy && typeof comfy.alive === "function" && !comfy.alive()) return false;
+    await comfy.freeMemory({ unloadModels: true });
+    return true;
+  } catch { return false; }
+}
+
 function captionModelDir() {
   return process.env.CAPTION_MODEL_DIR ||
     "D:\\figurine-models\\llm\\vision";
@@ -539,7 +581,7 @@ function captionModelDir() {
 
 function captionPython() {
   return process.env.CAPTION_PYTHON || process.env.LLM_PYTHON ||
-    "C:\\Users\\Public\\AI Playground\\resources\\llm\\.venv\\Scripts\\python.exe";
+    "D:\\llm-venvs\\.venv-xpu\\Scripts\\python.exe";
 }
 
 function missingCaptionFiles(modelDir) {
@@ -552,12 +594,15 @@ function missingCaptionFiles(modelDir) {
 }
 
 function runCaptionSidecar(imagePath, modelDir) {
-  return new Promise((resolve, reject) => {
+  const ready = gpuLayers("CAPTION_N_GPU_LAYERS") !== 0
+    ? releaseDiffusionVramForLocalGpu()
+    : Promise.resolve();
+  return ready.then(() => new Promise((resolve, reject) => {
     const child = spawn(captionPython(), [
       path.join(ROOT, "worker", "caption.py"),
       "--image", imagePath,
       "--model-dir", modelDir,
-    ], { cwd: ROOT, windowsHide: true });
+    ], { cwd: ROOT, windowsHide: true, env: xpuRuntimeEnv(captionPython()) });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -590,7 +635,7 @@ function runCaptionSidecar(imagePath, modelDir) {
       }
       finish(null, text);
     });
-  });
+  }));
 }
 
 // Caption cache per uploaded image SHA-256; mock test runs bypass it. Clients
@@ -601,7 +646,7 @@ const CAPTION_CACHE_MAX = 200;
 // ---------------- Conversational LLM (separate assistant tab) ----------------
 function llmPython() {
   return process.env.LLM_PYTHON ||
-    "C:\\Users\\Public\\AI Playground\\resources\\llm\\.venv\\Scripts\\python.exe";
+    "D:\\llm-venvs\\.venv-xpu\\Scripts\\python.exe";
 }
 
 function llmModelPath() {
@@ -610,8 +655,11 @@ function llmModelPath() {
 }
 
 function runLlmSidecar(payload) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(llmPython(), [path.join(ROOT, "worker", "llm-server.py")], { cwd: ROOT, windowsHide: true });
+  const ready = gpuLayers("LLM_N_GPU_LAYERS") !== 0
+    ? releaseDiffusionVramForLocalGpu()
+    : Promise.resolve();
+  return ready.then(() => new Promise((resolve, reject) => {
+    const child = spawn(llmPython(), [path.join(ROOT, "worker", "llm-server.py")], { cwd: ROOT, windowsHide: true, env: xpuRuntimeEnv(llmPython()) });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -647,7 +695,7 @@ function runLlmSidecar(payload) {
       }
     });
     child.stdin.end(JSON.stringify(payload));
-  });
+  }));
 }
 
 app.post("/api/chat-reply", async (req, res) => {

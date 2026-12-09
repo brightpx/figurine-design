@@ -1,4 +1,4 @@
-"""Local CPU conversational LLM sidecar (llama-cpp-python + Qwen2.5 GGUF).
+"""Local conversational LLM sidecar (llama-cpp-python + Qwen2.5 GGUF).
 
 Contract (CLI reads one JSON object on stdin, writes one JSON object on stdout):
     {"messages":[{"role":"user","text":"..."}], "imageContext":[...]}
@@ -6,7 +6,8 @@ Contract (CLI reads one JSON object on stdin, writes one JSON object on stdout):
 
 The model is loaded lazily and only from --model-path / LLM_MODEL_PATH. No
 network downloads. Importable `chat_reply(...)`; `LLM_MOCK` is handled by
-server.js for app tests, not here.
+server.js for app tests, not here. Intel Arc GPU by default via
+`LLM_N_GPU_LAYERS` (`0` forces CPU fallback).
 """
 import argparse
 import json
@@ -44,13 +45,22 @@ def _model_path(explicit=None):
     return explicit or os.environ.get("LLM_MODEL_PATH") or r"D:\figurine-models\llm\Qwen2.5-7B-Instruct-Q4_K_M.gguf"
 
 
+def _gpu_layers():
+    """Layers offloaded to Intel Arc GPU; -1 = all, 0 = CPU-only fallback."""
+    try:
+        return int(os.environ.get("LLM_N_GPU_LAYERS", "-1"))
+    except Exception:
+        return -1
+
+
 def _get_llm(model_path=None):
-    """Return a cached CPU-only Llama instance; fail clearly if model is absent."""
+    """Return a cached Llama instance (GPU by default); fail clearly if model is absent."""
     global _LLM, _LLM_PATH
     path = _model_path(model_path)
+    layers = _gpu_layers()
     if not os.path.isfile(path):
         raise FileNotFoundError("LLM model file missing: " + path)
-    if _LLM is not None and _LLM_PATH == path:
+    if _LLM is not None and _LLM_PATH == (path, layers):
         return _LLM
     try:
         from llama_cpp import Llama
@@ -59,11 +69,11 @@ def _get_llm(model_path=None):
     _LLM = Llama(
         model_path=path,
         n_ctx=int(os.environ.get("LLM_N_CTX", "4096")),
-        n_gpu_layers=0,
+        n_gpu_layers=layers,
         n_threads=int(os.environ.get("LLM_N_THREADS", str(max(1, (os.cpu_count() or 4) - 1)))),
         verbose=False,
     )
-    _LLM_PATH = path
+    _LLM_PATH = (path, layers)
     return _LLM
 
 
