@@ -996,7 +996,7 @@
       loadingPhase = "draft";
       showDraftLoading();
       showNotice("กำลังเตรียม prompt...");
-      return draftPromptForCaption(line, draftSession, draftEpoch).then((draft) => {
+      return draftPromptForCaption(line, draftSession, draftEpoch).then(async (draft) => {
         hideCaptionLoading();
         // Fallback: the English caption itself is a usable prompt when the
         // LLM does not return a PROMPT block. Never leave the user with
@@ -1014,7 +1014,12 @@
           hasDraft: true, draftSnapshot: finalDraft, source: "assistant",
         });
         showNotice("เตรียม prompt แล้ว กด 🎨 สร้างภาพได้เลย");
-        void persist().catch((error) => showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)));
+        try {
+          await persist();
+          clearPendingImageStash();   // settled: a reload must not re-derive + re-post
+        } catch (error) {
+          showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error));
+        }
         return finalDraft;
       }).catch(() => { hideCaptionLoading(); showNotice("อ่านภาพแล้ว"); return ""; });
     });

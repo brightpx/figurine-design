@@ -577,15 +577,22 @@ async function autoDraftTests() {
       return { ok: true, json: async () => ({}) };
     }
     const moduleObj = { exports: {} };
+    const store = new Map();
     const sandbox = {
       module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      FileReader: class { constructor() { this.onload = null; this.result = "data:image/png;base64,iVBORw0KGgo="; } readAsDataURL() { if (this.onload) this.onload(); } },
       window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
       localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      sessionStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(String(k), String(v)); },
+        removeItem: (k) => { store.delete(k); },
+      },
       fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
     };
     sandbox.window = sandbox;
     vm.runInNewContext(js, sandbox);
-    return { els, host, prompt, form, attach, session, calls, puts, loadingWrap, loadingText, notice, api: moduleObj.exports };
+    return { els, host, prompt, form, attach, session, calls, puts, loadingWrap, loadingText, notice, store, api: moduleObj.exports };
   }
   async function settle(n) { for (let i = 0; i < (n || 30); i++) await new Promise((r) => setImmediate(r)); }
 
@@ -622,6 +629,7 @@ async function autoDraftTests() {
     assert.equal(t.calls.filter((u) => u === "/api/caption").length, 1, "caption fetched once, never re-captioned");
     const puts = t.puts;
     assert.ok(puts.some((b) => b.draftPrompt === "A red fox running."), "draft persisted via PUT");
+    assert.equal(t.store.has("assistantPendingImage"), false, "settled draft clears the reload stash (no re-derive on refresh)");
     t.api.stopAllJobPollers();
   }
 
