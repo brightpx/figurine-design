@@ -650,13 +650,119 @@ async function autoDraftTests() {
   }
 }
 
+// ---------------- Serialized saves: concurrent persists must not clobber ----------------
+// Two overlapping PUTs resolving out of order must not wipe newer bubbles
+// with an older server copy; failures surface a notice instead of silent loss.
+async function saveRaceTests() {
+  function bootRace(putImpl, seedSession) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const notice = replyEl("p");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
+    };
+    const session = seedSession || {
+      id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      const opts = options || {};
+      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: "s1" }] }) };
+      if (u === "/api/assistant-chats" || u === "/api/assistant-chats/s1" && String(opts.method || "GET").toUpperCase() === "GET") return { ok: true, json: async () => session };
+      if (u === "/api/jobs/job1") return { ok: true, json: async () => ({ id: "job1", status: "running" }) };
+      if (u === "/api/assistant-chats/s1" && String(opts.method || "").toUpperCase() === "PUT") return putImpl(JSON.parse(opts.body));
+      if (u === "/api/caption") return { ok: true, json: async () => ({ text: "A race fox." }) };
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A race fox running.\n```" }) };
+      return { ok: true, json: async () => ({}) };
+    }
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      File: class extends Blob { constructor(parts, name, opts) { super(parts, opts); this.name = String(name || ""); } },
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, prompt, form, attach, notice, session, api: moduleObj.exports };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
+
+  // Stale server copies never clobber newer local bubbles, even when a job
+  // poll persist is still in flight while the user sends (out-of-order
+  // responses). First PUT hangs; the send proceeds; releasing the first PUT
+  // with its older echo must not wipe the sent message.
+  {
+    let releaseFirstPut = null;
+    let putCount = 0;
+    const t = bootRace(async (body) => {
+      putCount++;
+      if (putCount === 1) {
+        await new Promise((resolve) => { releaseFirstPut = resolve; });
+        return { ok: true, json: async () => ({ id: "s1", title: "One", messages: [], draftPrompt: "", imageContext: [] }) };
+      }
+      return { ok: true, json: async () => Object.assign({ id: "s1", title: "One" }, body) };
+    }, {
+      id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      messages: [{ id: "j1", role: "assistant", text: "เริ่มสร้างภาพแล้ว", jobId: "job1", jobStatus: "running" }],
+      draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    });
+    await settle(30);   // init resume starts the job poll; first PUT hangs mid-flight
+    assert.ok(releaseFirstPut, "first PUT is in flight (job poll save)");
+    t.prompt.value = "hi there";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(20);
+    releaseFirstPut();
+    await settle(60);
+    const texts = String(textTree(t.host));
+    assert.ok(texts.includes("hi there"), `sent message kept despite stale first response; got: ${texts.slice(-200)}`);
+    assert.ok(findReply(t.host, (n) => n.attributes["data-message-id"] === "j1").length === 1, "tracked job bubble kept");
+    assert.ok(t.session.messages.some((m) => String(m.text || "").includes("hi there")), "session keeps the sent message");
+    t.api.stopAllJobPollers();
+  }
+
+  // PUT failure surfaces a notice instead of silent loss; local messages stay.
+  {
+    const t = bootRace(async () => { throw new Error("down"); });
+    await settle(10);
+    t.prompt.value = "hello?";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    assert.ok(String(t.notice.textContent).includes("บันทึกแชทไม่สำเร็จ"), `failure notice shown; got: ${t.notice.textContent}`);
+    assert.ok(t.session.messages.some((m) => String(m.text || "").includes("hello?")), "failed save keeps local messages");
+    t.api.stopAllJobPollers();
+  }
+
+  // Orphan draft self-heal: draft without any bubble posts one visible bubble on load.
+  {
+    const t = bootRace(async (body) => ({ ok: true, json: async () => Object.assign({ id: "s1", title: "One" }, body) }), {
+      id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      messages: [], draftPrompt: "A lonely fox.", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    });
+    await settle(30);
+    const posted = t.session.messages.filter((m) => m.role === "assistant" && m.draftSnapshot === "A lonely fox.");
+    assert.equal(posted.length, 1, "orphan draft gets exactly one visible bubble");
+    t.api.stopAllJobPollers();
+  }
+}
+
 // ---------------- Reload survival ----------------
 // A refresh wipes the file input and all in-memory caption state. The attach
 // is stashed (sessionStorage dataURL, best-effort) and captioning restarts on
 // init, so the skeleton reappears with real work behind it. Unsettled
 // generation jobs already resume via trackJob; render keeps their skeleton.
 async function resumeTests() {
-  function bootResume(preSeed) {
+  function bootResume(preSeed, jobStatus) {
     const host = replyEl("main");
     const prompt = replyEl("textarea"); prompt.value = "";
     const form = replyEl("form");
@@ -673,7 +779,8 @@ async function resumeTests() {
     };
     const session = {
       id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
-      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+      messages: jobStatus ? [{ id: "jm1", role: "assistant", text: "เริ่มสร้างภาพแล้ว", jobId: "job1", jobStatus }] : [],
+      draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
     };
     const calls = [];
     async function fakeFetch(url, options) {
@@ -683,6 +790,7 @@ async function resumeTests() {
       if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
       if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: "s1" }] }) };
       if (u === "/api/assistant-chats/s1" || u === "/api/assistant-chats") return { ok: true, json: async () => session };
+      if (u === "/api/jobs/job1") return { ok: true, json: async () => ({ id: "job1", status: jobStatus || "running" }) };
       if (u === "/api/caption") return { ok: true, json: async () => ({ text: "A resumed fox." }) };
       if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A resumed fox running.\n```" }) };
       return { ok: true, json: async () => ({}) };
@@ -743,6 +851,27 @@ async function resumeTests() {
     const t = bootResume({ assistantPendingImage: "not-json{{{" });
     await settle(30);
     assert.ok(!t.calls.includes("/api/caption"), "corrupt stash never resumes");
+    t.api.stopAllJobPollers();
+  }
+
+  // Reload while generating: unsettled job keeps its skeleton and the
+  // restored poller drives it to the result without any new send.
+  {
+    const t = bootResume(null, "running");
+    await settle(40);
+    assert.ok(skels(t.host).length >= 3, "running job shows skeleton after reload");
+    assert.ok(String(textTree(t.host)).includes("กำลังทำ"), "restored poll shows running status");
+    t.api.stopAllJobPollers();
+  }
+
+  // Reload after the job finished while away: the restored poll fetches
+  // `done` once and renders the result image immediately.
+  {
+    const t = bootResume(null, "done");
+    await settle(40);
+    assert.equal(skels(t.host).length, 0, "no skeleton once done");
+    const imgs = findReply(t.host, (n) => n.tagName === "IMG" && String(n.src || "").includes("/api/jobs/job1/image"));
+    assert.ok(imgs.length >= 1, "result image rendered on return without resending");
     t.api.stopAllJobPollers();
   }
 }
@@ -1148,12 +1277,14 @@ async function clearDeleteTests() {
   }
 
   // (b) clear-current empties messages + draft + imageContext via PUT.
+  // (init may have persisted the orphan-draft heal first; measure deltas.)
   {
     const t = bootClearDelete();
     await settle(10);
+    const putsBefore = t.puts.length;
     t.clearBtn.click();
     await settle(10);
-    assert.equal(t.puts.length, 0, "first click only arms, no save yet");
+    assert.equal(t.puts.length, putsBefore, "first click only arms, no save yet");
     assert.ok(String(t.clearBtn.textContent).includes("แน่ใจ"), "clear button arms confirm");
     t.clearBtn.click();
     await settle(10);
@@ -1171,9 +1302,10 @@ async function clearDeleteTests() {
     await settle(10);
     const topBtn = t.els.assistantClearTop;
     assert.ok(topBtn, "header clear button exists");
+    const putsBefore = t.puts.length;
     topBtn.listeners.click[0]();
     await settle(10);
-    assert.equal(t.puts.length, 0, "header first click only arms, no save yet");
+    assert.equal(t.puts.length, putsBefore, "header first click only arms, no save yet");
     assert.ok(String(t.clearBtn.textContent).includes("แน่ใจ"), "sidebar label syncs armed state");
     topBtn.listeners.click[0]();
     await settle(10);
@@ -1304,5 +1436,5 @@ async function serverTests() {
   listener.stopRunner();
 }
 
-replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });

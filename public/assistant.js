@@ -418,6 +418,43 @@
     return source;
   }
 
+  // ---- Source-image thumbnails (dataURL, ~320px JPEG) --------------------
+  // Shown in the pending skeleton, the user bubble and the generation job
+  // bubble (during + done), so the uploaded image is always visible. Every
+  // step is guarded: canvas/decode failures silently mean "no thumbnail".
+  // Thumbnails are small strings, safe to persist in session messages.
+  async function makeThumbDataUrl(file, maxDim) {
+    try {
+      if (!file) return "";
+      const bitmap = (typeof createImageBitmap === "function")
+        ? await createImageBitmap(file)
+        : await new Promise((resolve, reject) => {
+          const url = (root && root.URL && typeof root.URL.createObjectURL === "function")
+            ? root.URL.createObjectURL(file) : "";
+          if (!url) { reject(new Error("no object url")); return; }
+          const img = new Image();
+          img.onload = () => {
+            try { if (root.URL.revokeObjectURL) root.URL.revokeObjectURL(url); } catch (_) {}
+            resolve(img);
+          };
+          img.onerror = () => reject(new Error("decode failed"));
+          img.src = url;
+        });
+      const w = bitmap.width || 0, h = bitmap.height || 0;
+      if (!w || !h) { try { bitmap.close && bitmap.close(); } catch (_) {} return ""; }
+      const scale = Math.min(1, (maxDim || 320) / Math.max(w, h));
+      const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+      const canvas = doc && typeof doc.createElement === "function" ? doc.createElement("canvas") : null;
+      if (!canvas || typeof canvas.getContext !== "function") return "";
+      canvas.width = cw; canvas.height = ch;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return "";
+      ctx.drawImage(bitmap, 0, 0, cw, ch);
+      try { bitmap.close && bitmap.close(); } catch (_) {}
+      return typeof canvas.toDataURL === "function" ? String(canvas.toDataURL("image/jpeg", 0.7) || "") : "";
+    } catch (_) { return ""; }
+  }
+
   async function sha256(file) {
     try {
       const buf = await file.arrayBuffer();
@@ -490,6 +527,7 @@
     const stash = readPendingImageStash();
     if (!stash || !session || !session.id) return false;
     if (stash.sessionId && String(stash.sessionId) !== String(session.id)) { clearPendingImageStash(); return false; }
+    if (stash.thumbUrl) pendingThumbUrl = String(stash.thumbUrl);
     const file = await fileFromStash(stash);
     if (!file) { clearPendingImageStash(); return false; }
     if (stash.captionLine) {
@@ -500,6 +538,23 @@
     }
     beginAttachCaption(file);
     return true;
+  }
+
+  // Self-heal for a save race that is now closed by serialized persists:
+  // if a draft survived but its bubble never landed, post the visible bubble
+  // once instead of leaving an invisible draft behind.
+  async function healOrphanDraft() {
+    if (!session || !session.id || !session.draftPrompt) return;
+    if (pendingCaptionPromise || pendingDraftPromise) return;   // resume will post it
+    const draft = String(session.draftPrompt);
+    const has = (session.messages || []).some((m) => m && m.role === "assistant" &&
+      m.draftSnapshot && String(m.draftSnapshot) === draft);
+    if (has) return;
+    appendMessage("assistant", "เตรียม prompt จากภาพนี้แล้ว 👇", {
+      hasDraft: true, draftSnapshot: draft, source: "assistant",
+    });
+    try { await persist(); }
+    catch (error) { showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)); }
   }
 
   async function main() { /* page bootstrap below */ }
@@ -528,24 +583,39 @@
   function selectedPresetId() { const el = byId("assistantModel"); return String((el && el.value) || (session && session.presetId) || ""); }
   function selectedResolution() { const el = byId("assistantResolution"); return String((el && el.value) || (session && session.resolution) || "1024"); }
 
+  // Serialized saves: concurrent appends must never resolve out of order
+  // and wipe newer bubbles with an older server copy.
+  let saveChain = Promise.resolve();
   async function persist() {
     if (!session || !session.id) return;
-    const presetId = selectedPresetId();
-    const resolution = selectedResolution();
-    session.presetId = presetId;
-    session.resolution = resolution;
-    const saved = await requestJson("/api/assistant-chats/" + encodeURIComponent(session.id), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messages: session.messages,
-        draftPrompt: session.draftPrompt || "",
-        imageContext: session.imageContext || [],
-        presetId,
-        resolution,
-      }),
-    });
-    session = saved;
+    const run = async () => {
+      const presetId = selectedPresetId();
+      const resolution = selectedResolution();
+      session.presetId = presetId;
+      session.resolution = resolution;
+      const saved = await requestJson("/api/assistant-chats/" + encodeURIComponent(session.id), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: session.messages,
+          draftPrompt: session.draftPrompt || "",
+          imageContext: session.imageContext || [],
+          presetId,
+          resolution,
+        }),
+      });
+      // Serialized saves can still overlap appends: a response carrying
+      // fewer messages than we now hold is stale — keep local state instead
+      // of clobbering newer bubbles with it (next persist re-sends).
+      if (saved && Array.isArray(saved.messages) && saved.messages.length >= session.messages.length) {
+        session = saved;
+      }
+    };
+    // Serialize saves so concurrent appends can't resolve out of order and
+    // wipe newer messages with an older server copy. Failures propagate to
+    // the caller (which decides whether to notify).
+    saveChain = saveChain.then(run, run);
+    return saveChain;
   }
 
   async function renderSessionList() {
@@ -768,8 +838,8 @@
   // NOTE: fake-DOM harnesses do not maintain parentElement, so liveness is
   // managed explicitly (render()/hide null it) — never inferred from parents.
   function pendingBubble() { return pendingNode; }
-  let pendingThumbUrl = null;   // object URL for the attached thumbnail; revoked on hide
-  function showPendingBubble(label, file) {
+  let pendingThumbUrl = "";   // dataURL thumbnail of the attached file
+  function showPendingBubble(label) {
     pendingActive = true;
     pendingLabel = String(label || "");
     const host = byId("assistantMessages");
@@ -780,13 +850,11 @@
       node.className = "assistantMsg assistant";
       if (typeof node.setAttribute === "function") node.setAttribute("id", "assistantPendingBubble");
       try { node.id = "assistantPendingBubble"; } catch (_) { /* noop */ }
-      const srcFile = file || pendingFile;
-      if (srcFile && root && root.URL && typeof root.URL.createObjectURL === "function") {
+      if (pendingThumbUrl) {
         try {
           const thumb = doc.createElement("img");
           thumb.className = "assistantPendingThumb";
           thumb.alt = "";
-          pendingThumbUrl = root.URL.createObjectURL(srcFile);
           thumb.src = pendingThumbUrl;
           node.appendChild(thumb);
         } catch (_) { /* thumbnail is best-effort */ }
@@ -816,10 +884,7 @@
   function hidePendingBubble() {
     pendingActive = false;
     pendingLabel = "";
-    if (pendingThumbUrl && root && root.URL && typeof root.URL.revokeObjectURL === "function") {
-      try { root.URL.revokeObjectURL(pendingThumbUrl); } catch (_) { /* noop */ }
-    }
-    pendingThumbUrl = null;
+    pendingThumbUrl = "";
     const node = pendingNode;
     pendingNode = null;
     if (node && node.parentElement && typeof node.parentElement.removeChild === "function") {
@@ -902,7 +967,17 @@
     pendingFile = file;
     pendingCaptionPromise = null;
     pendingDraftPromise = null;
+    pendingThumbUrl = "";
     stashFile(file);   // reload survival; quota failures silently skip resume
+    // Thumbnail first (fast, local): the skeleton shows the small image
+    // immediately, then caption + draft derivation stream behind it.
+    makeThumbDataUrl(file, 320).then((url) => {
+      if (url && file === pendingFile) {
+        pendingThumbUrl = url;
+        stashPendingImage({ thumbUrl: url });
+        if (pendingActive) showPendingBubble(pendingLabel);
+      }
+    }).catch(() => {});
     // Auto-caption once per file hash; send reuses cache / in-flight promise.
     // A background PROMPT derivation follows the caption (loader spans both).
     const draftSession = session;
@@ -939,7 +1014,7 @@
           hasDraft: true, draftSnapshot: finalDraft, source: "assistant",
         });
         showNotice("เตรียม prompt แล้ว กด 🎨 สร้างภาพได้เลย");
-        void persist().catch(() => {});
+        void persist().catch((error) => showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)));
         return finalDraft;
       }).catch(() => { hideCaptionLoading(); showNotice("อ่านภาพแล้ว"); return ""; });
     });
@@ -1175,6 +1250,7 @@
     await Promise.all([loadPresets(), loadSessions()]);
     render(session ? session.messages : []);
     try { await maybeResumePendingCaption(); } catch (_) { /* resume is best-effort */ }
+    try { await healOrphanDraft(); } catch (_) { /* self-heal is best-effort */ }
     void main();
   }
 
