@@ -53,6 +53,21 @@
       const value = String(match[1] || "").trim();
       if (value && match.index >= 0) last = value;
     }
+    // Fallback: models often ignore the fence convention and put the revised
+    // prompt inline. Take trailing English-only paragraphs (no Thai script)
+    // so the prompt still lands in the draft box instead of being lost.
+    // Requires enough English letters to avoid boxing casual short replies.
+    if (!last) {
+      const unfenced = text.replace(/```[\s\S]*?```/g, " ");
+      const paras = unfenced.split(/\n\s*\n/).map((p) => String(p || "").trim()).filter(Boolean);
+      const run = [];
+      for (let i = paras.length - 1; i >= 0; i--) {
+        if (/[ก-๛]/.test(paras[i])) break;
+        run.unshift(paras[i]);
+      }
+      const joined = run.join(" ").replace(/\s+/g, " ").trim();
+      if (joined.replace(/[^A-Za-z]/g, "").length >= 80) last = joined;
+    }
     return last;
   }
 

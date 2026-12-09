@@ -65,6 +65,10 @@ assert.equal(assistant.extractPromptDraft("no block"), "");
 assert.equal(assistant.extractPromptDraft(reply1 + "\n" + reply2), "A fictional fox kneeling on a rock, turning its face toward the camera.");
 assert.equal(assistant.extractPromptDraft("```PROMPT:\nA fox.\n```"), "", "marker on fence language (not content) stays unsupported");
 assert.equal(assistant.extractPromptDraft("```\nPROMPT: A fox.\n```\n```\nPROMPT: A cat.\n```"), "A cat.");
+assert.equal(assistant.extractPromptDraft("คุยกันก่อน\n\nA young woman with long dark brown hair standing in a white room wearing a gray shirt and black jeans with soft lighting."), "A young woman with long dark brown hair standing in a white room wearing a gray shirt and black jeans with soft lighting.", "long trailing English paragraph becomes the draft without a fence");
+assert.equal(assistant.extractPromptDraft("สวัสดีครับ"), "", "Thai-only replies never become drafts");
+assert.equal(assistant.extractPromptDraft("ok got it"), "", "short English replies never become drafts");
+assert.equal(assistant.extractPromptDraft("```\nPROMPT: A kept block.\n```\nSome trailing English that is long enough to qualify on its own and would otherwise be picked up"), "A kept block.", "explicit PROMPT block still wins over fallback");
 const multiReply = "เสร็จแล้วครับ\n```\nPROMPT: A smiling toddler in a golden dress.\nShe stands before a Christmas tree.\nBright warm lighting, photorealistic.\n```";
 assert.equal(assistant.extractPromptDraft(multiReply),
   "A smiling toddler in a golden dress. She stands before a Christmas tree. Bright warm lighting, photorealistic.",

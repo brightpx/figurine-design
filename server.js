@@ -802,6 +802,17 @@ function extractAssistantPrompt(replyText) {
     const value = [head[1]].concat(lines.slice(firstIdx + 1)).join(" ").replace(/\s+/g, " ").trim();
     if (value) last = value;
   }
+  if (!last) {
+    const unfenced = text.replace(/```[\s\S]*?```/g, " ");
+    const paras = unfenced.split(/\n\s*\n/).map((p) => String(p || "").trim()).filter(Boolean);
+    const run = [];
+    for (let i = paras.length - 1; i >= 0; i--) {
+      if (/[\u0E00-\u0E7F]/.test(paras[i])) break;
+      run.unshift(paras[i]);
+    }
+    const joined = run.join(" ").replace(/\s+/g, " ").trim();
+    if (joined.replace(/[^A-Za-z]/g, "").length >= 80) last = joined;
+  }
   return last;
 }
 
