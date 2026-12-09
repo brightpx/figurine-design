@@ -584,7 +584,11 @@
   function selectedResolution() { const el = byId("assistantResolution"); return String((el && el.value) || (session && session.resolution) || "1024"); }
 
   // Serialized saves: concurrent appends must never resolve out of order
-  // and wipe newer bubbles with an older server copy.
+  // and wipe newer bubbles with an older server copy. Each save retries a
+  // few times immediately (mobile/tunnel links drop single requests) before
+  // reporting failure — a lost save plus a reload is exactly how bubbles
+  // silently vanish.
+  const SAVE_ATTEMPTS = 3;
   let saveChain = Promise.resolve();
   async function persist() {
     if (!session || !session.id) return;
@@ -593,23 +597,30 @@
       const resolution = selectedResolution();
       session.presetId = presetId;
       session.resolution = resolution;
-      const saved = await requestJson("/api/assistant-chats/" + encodeURIComponent(session.id), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          messages: session.messages,
-          draftPrompt: session.draftPrompt || "",
-          imageContext: session.imageContext || [],
-          presetId,
-          resolution,
-        }),
+      const body = () => JSON.stringify({
+        messages: session.messages,
+        draftPrompt: session.draftPrompt || "",
+        imageContext: session.imageContext || [],
+        presetId,
+        resolution,
       });
-      // Serialized saves can still overlap appends: a response carrying
-      // fewer messages than we now hold is stale — keep local state instead
-      // of clobbering newer bubbles with it (next persist re-sends).
-      if (saved && Array.isArray(saved.messages) && saved.messages.length >= session.messages.length) {
-        session = saved;
+      let lastError = null;
+      for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
+        try {
+          const saved = await requestJson("/api/assistant-chats/" + encodeURIComponent(session.id), {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: body(),
+          });
+          // A response carrying fewer messages than we now hold is stale —
+          // keep local state instead of clobbering newer bubbles with it.
+          if (saved && Array.isArray(saved.messages) && saved.messages.length >= session.messages.length) {
+            session = saved;
+          }
+          return;
+        } catch (error) { lastError = error; }
       }
+      throw lastError;
     };
     // Serialize saves so concurrent appends can't resolve out of order and
     // wipe newer messages with an older server copy. Failures propagate to
@@ -1214,6 +1225,15 @@
   function bind() {
     const form = byId("assistantComposer");
     if (form) form.addEventListener("submit", (event) => { event.preventDefault(); void send(); });
+    // Best-effort flush when the page hides/closes: an unsaved bubble plus
+    // a reload is exactly how content silently vanishes on flaky links.
+    const flushOnHide = () => { try { void persist().catch(() => {}); } catch (_) { /* noop */ } };
+    if (root && typeof root.addEventListener === "function") root.addEventListener("pagehide", flushOnHide);
+    if (doc && typeof doc.addEventListener === "function") {
+      doc.addEventListener("visibilitychange", () => {
+        try { if (doc.visibilityState === "hidden") void persist().catch(() => {}); } catch (_) { /* noop */ }
+      });
+    }
     const quoteCancel = byId("assistantQuoteCancel");
     if (quoteCancel) quoteCancel.addEventListener("click", (event) => {
       if (event && typeof event.preventDefault === "function") event.preventDefault();

@@ -751,6 +751,23 @@ async function saveRaceTests() {
     t.api.stopAllJobPollers();
   }
 
+  // Flaky link (two failures then success): retried silently, no notice.
+  {
+    let n = 0;
+    const t = bootRace(async (body) => {
+      n++;
+      if (n <= 2) throw new Error("blip");
+      return { ok: true, json: async () => Object.assign({ id: "s1", title: "One" }, body) };
+    });
+    await settle(10);
+    t.prompt.value = "retry me please";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(60);
+    assert.ok(t.session.messages.some((m) => String(m.text || "").includes("retry me please")), "message kept after retry succeeds");
+    assert.equal(String(t.notice.textContent).includes("บันทึกแชทไม่สำเร็จ"), false, "no failure notice when retry succeeds");
+    t.api.stopAllJobPollers();
+  }
+
   // Orphan draft self-heal: draft without any bubble posts one visible bubble on load.
   {
     const t = bootRace(async (body) => ({ ok: true, json: async () => Object.assign({ id: "s1", title: "One" }, body) }), {
