@@ -913,13 +913,14 @@ async function clearDeleteTests() {
     const quoteBar = replyEl("div"); quoteBar.hidden = true;
     const attach = replyEl("input");
     const clearBtn = replyEl("button"); clearBtn.textContent = "ล้างบทสนทนานี้";
+    const clearTopBtn = replyEl("button");
     const sessionList = replyEl("div");
     const notice = replyEl("p");
     const els = {
       assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
       assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
       assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
-      assistantClear: clearBtn,
+      assistantClear: clearBtn, assistantClearTop: clearTopBtn,
       assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
       assistantSessionList: sessionList, assistantNotice: notice, assistantSend: replyEl("button"),
     };
@@ -1034,6 +1035,24 @@ async function clearDeleteTests() {
     assert.deepEqual(lastPut.body.messages, [], "messages cleared");
     assert.equal(lastPut.body.draftPrompt, "", "draft cleared with the conversation");
     assert.deepEqual(lastPut.body.imageContext, [], "image context cleared with the conversation");
+    t.api.stopAllJobPollers();
+  }
+
+  // (b2) header clear button (mobile-visible) arms in sync and clears too.
+  {
+    const t = bootClearDelete();
+    await settle(10);
+    const topBtn = t.els.assistantClearTop;
+    assert.ok(topBtn, "header clear button exists");
+    topBtn.listeners.click[0]();
+    await settle(10);
+    assert.equal(t.puts.length, 0, "header first click only arms, no save yet");
+    assert.ok(String(t.clearBtn.textContent).includes("แน่ใจ"), "sidebar label syncs armed state");
+    topBtn.listeners.click[0]();
+    await settle(10);
+    const lastPut = t.puts[t.puts.length - 1];
+    assert.ok(lastPut, "header second click persists the clear");
+    assert.deepEqual(lastPut.body.messages, [], "messages cleared via header button");
     t.api.stopAllJobPollers();
   }
 

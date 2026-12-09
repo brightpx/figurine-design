@@ -559,6 +559,12 @@
     clearArmed = armed;
     const btn = byId("assistantClear");
     if (btn) btn.textContent = armed ? "แน่ใจ? ล้างแชทนี้" : "ล้างบทสนทนานี้";
+    const top = byId("assistantClearTop");
+    if (top) {
+      top.textContent = armed ? "❓" : "🗑";
+      top.setAttribute("aria-label", armed ? "แน่ใจ? ล้างแชทนี้" : "ล้างบทสนทนานี้");
+      top.setAttribute("title", armed ? "แน่ใจ? ล้างแชทนี้" : "ล้างบทสนทนานี้");
+    }
   }
 
   async function clearCurrentSession() {
@@ -976,6 +982,8 @@
     if (newSession) newSession.addEventListener("click", () => { void createSession(); });
     const clear = byId("assistantClear");
     if (clear) clear.addEventListener("click", () => { void clearCurrentSession(); });
+    const clearTop = byId("assistantClearTop");
+    if (clearTop) clearTop.addEventListener("click", () => { void clearCurrentSession(); });
     const profile = byId("assistantProfileName");
     if (profile) profile.addEventListener("change", () => {
       profileName = String(profile.value || "");
