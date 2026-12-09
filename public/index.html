@@ -101,6 +101,7 @@
   <div class="brand"><span class="accent">AI</span> <b>PLAYGROUND</b> <span class="studio">studio</span><span class="from">from Intel® — ฟิกเกอร์ 3D</span></div>
   <div class="header-actions">
     <button type="button" id="viewBackBtn">← กลับ</button>
+    <button type="button" id="headerAssistantBtn">Assistant</button>
     <button type="button" id="headerLogBtn">Log</button>
     <button type="button" id="headerModelsBtn">Models</button>
   </div>
@@ -1367,9 +1368,11 @@ async function openLog(id) {
 }
 
 function bindHeaderViews() {
+  const assistantBtn = document.getElementById("headerAssistantBtn");
   const logBtn = document.getElementById("headerLogBtn");
   const modelsBtn = document.getElementById("headerModelsBtn");
   const back = document.getElementById("viewBackBtn");
+  if (assistantBtn) assistantBtn.addEventListener("click", () => { window.location.href = "/assistant"; });
   if (logBtn) logBtn.addEventListener("click", activateLog);
   if (modelsBtn) modelsBtn.addEventListener("click", activateModels);
   if (back) back.addEventListener("click", viewBack);

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistant — AI PLAYGROUND studio</title>
+<link rel="stylesheet" href="/assistant.css">
+</head>
+<body>
+<div id="assistantApp">
+  <aside class="assistantSidebar">
+    <a class="assistantBack" href="/">← กลับ</a>
+    <a class="assistantBack" href="/chat">แชทสร้างภาพเดิม</a>
+    <h1>Assistant</h1>
+    <label class="assistantProfile" for="assistantProfileName">โปรไฟล์
+      <input id="assistantProfileName" type="text" maxlength="40" placeholder="ชื่อโปรไฟล์" autocomplete="nickname">
+    </label>
+    <button id="assistantNew" type="button">+ บทสนทนาใหม่</button>
+    <div id="assistantSessionList" class="assistantSessionList"></div>
+  </aside>
+  <main class="assistantMain">
+    <header class="assistantHeader">
+      <strong>แชทสนทนา + prompt ภาพ</strong>
+      <label for="assistantModel">โมเดลภาพ
+        <select id="assistantModel"></select>
+      </label>
+      <label for="assistantResolution">ความละเอียด
+        <select id="assistantResolution">
+          <option value="512">512</option>
+          <option value="768">768</option>
+          <option value="1024" selected>1024</option>
+          <option value="1536">1536</option>
+        </select>
+      </label>
+    </header>
+    <section id="assistantMessages" class="assistantMessages" role="log" aria-live="polite"></section>
+    <p id="assistantNotice" class="assistantNotice" role="status" aria-live="polite"></p>
+    <form id="assistantComposer" class="assistantComposer">
+      <button id="assistantAttachButton" type="button" class="assistantAttach" aria-label="แนบภาพ">＋</button>
+      <input id="assistantAttach" name="attach" type="file" accept="image/*,.heic,.heif,image/heic,image/heif" class="assistantAttachInput">
+      <textarea id="assistantPrompt" name="prompt" rows="2" placeholder="พิมพ์ไทยได้เลย..."></textarea>
+      <button id="assistantSend" type="submit">ส่ง</button>
+    </form>
+    <p class="assistantHint">ส่งรูป+ข้อความ=สร้าง · ส่งรูปอย่างเดียว=อธิบาย · พิมพ์เจนเลย/gen/generate/render เมื่อมี draft = สร้าง · ไม่มีภาพ+ข้อความอื่น=คุย/แก้ prompt</p>
+  </main>
+</div>
+<script src="/assistant.js"></script>
+</body>
+</html>

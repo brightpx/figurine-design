@@ -1,0 +1,29 @@
+:root { color-scheme: light; --ink:#1b2b3a; --muted:#6b7785; --line:#d8dee5; --soft:#f4f6f9; --accent:#0a84ff; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:system-ui,"Segoe UI",Tahoma,sans-serif; color:var(--ink); background:#fff; line-height:1.55; }
+#assistantApp { display:grid; grid-template-columns:240px 1fr; min-height:100vh; }
+.assistantSidebar { border-right:1px solid var(--line); padding:1rem; background:var(--soft); display:flex; flex-direction:column; gap:.7rem; }
+.assistantSidebar h1 { font-size:1.2rem; margin:.3rem 0; }
+.assistantBack { color:var(--accent); text-decoration:none; font-size:.85rem; }
+.assistantProfile { font-size:.78rem; color:var(--muted); }
+.assistantProfile input, .assistantHeader select { width:100%; margin-top:.25rem; padding:.35rem; border:1px solid var(--line); border-radius:8px; background:#fff; }
+.assistantSessionList { overflow:auto; display:flex; flex-direction:column; gap:.35rem; }
+.assistantSessionItem { text-align:left; border:1px solid var(--line); background:#fff; border-radius:8px; padding:.45rem; cursor:pointer; }
+.assistantSessionItem.active { border-color:var(--accent); }
+.assistantMain { display:flex; flex-direction:column; min-width:0; height:100vh; }
+.assistantHeader { display:flex; align-items:end; gap:.8rem; padding:.8rem 1rem; border-bottom:1px solid var(--line); }
+.assistantHeader strong { flex:1; }
+.assistantHeader label { font-size:.72rem; color:var(--muted); min-width:130px; }
+.assistantMessages { flex:1; overflow:auto; padding:1rem; display:flex; flex-direction:column; gap:.7rem; }
+.assistantMsg { max-width:82%; white-space:pre-wrap; overflow-wrap:anywhere; border:1px solid var(--line); border-radius:12px; padding:.55rem .75rem; }
+.assistantMsg.user { align-self:flex-end; background:#e7f2ff; }
+.assistantMsg.assistant { align-self:flex-start; background:#fff; }
+.assistantMsg.system { align-self:center; color:var(--muted); font-size:.82rem; }
+.assistantNotice { margin:0; padding:.35rem 1rem; min-height:1.5rem; color:var(--muted); font-size:.78rem; }
+.assistantComposer { display:flex; gap:.5rem; align-items:flex-end; padding:.65rem .9rem calc(.5rem + env(safe-area-inset-bottom)); border-top:1px solid var(--line); }
+.assistantComposer textarea { flex:1; min-width:0; resize:vertical; max-height:8rem; border:1px solid var(--line); border-radius:12px; padding:.55rem; font:inherit; }
+.assistantAttach { width:42px; height:42px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--accent); cursor:pointer; }
+.assistantAttachInput { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+.assistantHint { margin:0; padding:0 .9rem .7rem; color:var(--muted); font-size:.7rem; text-align:center; }
+#assistantSend { min-height:42px; padding:.55rem 1rem; border:0; border-radius:12px; background:var(--accent); color:#fff; font-weight:700; cursor:pointer; }
+@media (max-width:767px) { #assistantApp { grid-template-columns:1fr; } .assistantSidebar { display:none; } .assistantHeader { flex-wrap:wrap; } }

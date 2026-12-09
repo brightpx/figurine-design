@@ -1,0 +1,466 @@
+// Separate conversational LLM assistant tab. Does NOT alter generation chat.
+(function (root, doc) {
+  "use strict";
+
+  // Deterministic generation commands. No magic content/language sniffing beyond
+  // this documented list. English matching is case-insensitive + whole-word.
+  const GEN_COMMANDS = Object.freeze({
+    thai: Object.freeze(["เจน", "สร้างรูปเลย", "วาดเลย", "ทำรูป", "เอารูป"]),
+    english: Object.freeze(["gen", "generate", "render"]),
+    // Convenience aliases checked by matchGenCommand; all are documented in report.
+    aliasesThai: Object.freeze(["เจนเลย", "สร้างรูป", "ทำรูปเลย", "เอารูปเลย", "สร้างรูปภาพเลย"]),
+    aliasesEnglish: Object.freeze(["generate image", "render this", "generate this"]),
+  });
+
+  function matchGenCommand(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return false;
+    const lower = raw.toLowerCase().replace(/[!?。ๆ~]+$/g, "").trim();
+    const lowerNoTrail = lower.replace(/\s+$/g, "");
+    for (const word of [...GEN_COMMANDS.thai, ...GEN_COMMANDS.aliasesThai]) {
+      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp("(^|[\\s,.!?;:])" + escaped + "($|[\\s,.!?;:])", "i");
+      if (re.test(lowerNoTrail)) return true;
+    }
+    for (const word of [...GEN_COMMANDS.english, ...GEN_COMMANDS.aliasesEnglish]) {
+      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+      const re = new RegExp("(^|[^a-z0-9_])" + escaped + "(?=$|[^a-z0-9_])", "i");
+      if (re.test(lowerNoTrail)) return true;
+    }
+    return false;
+  }
+
+  function extractPromptDraft(replyText) {
+    const text = String(replyText || "");
+    let last = "";
+    // Fenced block whose CONTENT contains `PROMPT: <single-line English prompt>`.
+    const fenceRe = /```(?:[a-zA-Z0-9_-]+)?[ \t]*\r?\n([\s\S]*?)```/g;
+    let match;
+    while ((match = fenceRe.exec(text)) !== null) {
+      const body = String(match[1] || "").trim();
+      const promptMatch = body.match(/^PROMPT:\s*(.+)$/i);
+      if (promptMatch && !promptMatch[1].includes("\n") && !promptMatch[1].includes("\r")) {
+        const value = promptMatch[1].trim();
+        if (value) last = value;
+      }
+    }
+    // Compatibility for ```PROMPT: one-line``` fenced blocks.
+    const compactRe = /```PROMPT:\s*([^\r\n`]+)```/gi;
+    while ((match = compactRe.exec(text)) !== null) {
+      const value = String(match[1] || "").trim();
+      if (value && match.index >= 0) last = value;
+    }
+    return last;
+  }
+
+  function planSend(input) {
+    const opts = input || {};
+    const hasImage = !!opts.hasImage;
+    const hasText = typeof opts.hasText === "boolean" ? opts.hasText : String(opts.text || "").trim().length > 0;
+    const draftPrompt = String(opts.draftPrompt || "").trim();
+    if (hasImage && hasText) return { mode: "image-edit-generate", createJob: true };
+    if (hasImage && !hasText) return { mode: "image-describe", createJob: false };
+    if (matchGenCommand(opts.text)) {
+      if (draftPrompt) return { mode: "generate-draft", createJob: true };
+      return { mode: "gen-no-draft", createJob: false };
+    }
+    return { mode: "chat", createJob: false };
+  }
+
+  function combineSentWithDraft(sent, draft) {
+    const sentText = String(sent || "").trim();
+    const draftText = String(draft || "").trim();
+    if (!draftText) return sentText;
+    if (!sentText) return draftText;
+    // Deterministic merge (no LLM rewriting): sent instruction comes first and
+    // wins; existing draft may only fill details not contradicted by it.
+    return sentText + "\nUse the following draft as background only; fill in details not specified above, only fill details not contradicted by the instruction, do not override it:\n" + draftText;
+  }
+
+  function byId(id) { return doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null; }
+  function showNotice(text) { const el = byId("assistantNotice"); if (el) el.textContent = String(text || ""); }
+  function errorText(error) { return error && error.message ? String(error.message) : "เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ"; }
+
+  async function requestJson(url, options) {
+    const response = await fetch(url, options);
+    let data = {};
+    try { data = await response.json(); } catch (_) { /* empty */ }
+    if (!response || !response.ok) throw new Error(data && data.error ? String(data.error) : "คำขอไม่สำเร็จ");
+    return data;
+  }
+
+  function readStored(key) { try { return root && root.localStorage ? root.localStorage.getItem(key) || "" : ""; } catch { return ""; } }
+  function writeStored(key, value) { try { if (root && root.localStorage) root.localStorage.setItem(key, value); } catch { /* ignore */ } }
+  function newId() { return "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+
+  function render(messages) {
+    const host = byId("assistantMessages");
+    if (!host || typeof host.replaceChildren !== "function") return;
+    host.replaceChildren();
+    const list = Array.isArray(messages) ? messages : [];
+    if (!list.length) {
+      const empty = doc.createElement("p");
+      empty.className = "assistantMsg system";
+      empty.textContent = "พิมพ์เริ่มบทสนทนาได้เลย — แนบภาพพร้อมข้อความเพื่อสร้าง, แนบภาพอย่างเดียวเพื่อให้บรรยาย";
+      host.appendChild(empty);
+      return;
+    }
+    for (const message of list) {
+      if (!message) continue;
+      const el = doc.createElement("div");
+      const role = message.role === "user" ? "user" : message.role === "system" ? "system" : "assistant";
+      el.className = "assistantMsg " + role;
+      el.textContent = String(message.text || "");   // safe text insertion; no innerHTML
+      host.appendChild(el);
+    }
+  }
+
+  function renderSessions() { /* session list rendered by renderSessionList after server loads */ }
+
+  async function requestChatReply(sessionId, messages, imageContext) {
+    return requestJson("/api/chat-reply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, messages, imageContext }),
+    });
+  }
+
+  async function translateToEnglish(text) {
+    const source = String(text || "").trim();
+    if (!source) return "";
+    try {
+      const result = await requestJson("/api/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: source, from: "th", to: "en" }),
+      });
+      const translated = String(result && result.text ? result.text : "").trim();
+      if (translated) return translated;
+    } catch (_) { /* browser fallback below */ }
+    try {
+      if (root && root.ChatUI && typeof root.ChatUI.translateDirect === "function") {
+        const direct = await root.ChatUI.translateDirect(source, "th", "en");
+        if (String(direct || "").trim()) return String(direct).trim();
+      }
+    } catch (_) { /* fall back to original wording */ }
+    return source;
+  }
+
+  async function sha256(file) {
+    try {
+      const buf = await file.arrayBuffer();
+      if (root && root.crypto && root.crypto.subtle && typeof root.crypto.subtle.digest === "function") {
+        const digest = await root.crypto.subtle.digest("SHA-256", buf);
+        return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
+    } catch (_) { /* fallback key */ }
+    return [file.name || "image", file.size || 0, file.lastModified || 0, String(file.type || "")].join(":");
+  }
+
+  async function main() { /* page bootstrap below */ }
+
+  const api = { GEN_COMMANDS, matchGenCommand, extractPromptDraft, planSend, combineSentWithDraft, render, requestChatReply };
+  if (root) root.AssistantChat = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  if (!doc) return;   // Node pure tests
+
+  let profileName = readStored("figurineProfile");
+  let session = null;
+  let pendingFile = null;
+  let pendingCaptionPromise = null;
+  let presets = [];
+  let creationChain = Promise.resolve();
+  const imageCaptionCache = new Map();   // file sha256 -> English caption
+  const captionInFlight = new Map();    // file sha256 -> Promise<English caption>
+
+  function currentProfile() { return String((byId("assistantProfileName") && byId("assistantProfileName").value) || profileName || "").trim(); }
+  function selectedPresetId() { const el = byId("assistantModel"); return String((el && el.value) || (session && session.presetId) || ""); }
+  function selectedResolution() { const el = byId("assistantResolution"); return String((el && el.value) || (session && session.resolution) || "1024"); }
+
+  async function persist() {
+    if (!session || !session.id) return;
+    const presetId = selectedPresetId();
+    const resolution = selectedResolution();
+    session.presetId = presetId;
+    session.resolution = resolution;
+    const saved = await requestJson("/api/assistant-chats/" + encodeURIComponent(session.id), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: session.messages,
+        draftPrompt: session.draftPrompt || "",
+        imageContext: session.imageContext || [],
+        presetId,
+        resolution,
+      }),
+    });
+    session = saved;
+  }
+
+  async function renderSessionList() {
+    const host = byId("assistantSessionList");
+    if (!host || typeof host.replaceChildren !== "function") return;
+    const profile = currentProfile();
+    let sessions = [];
+    try {
+      const data = await requestJson("/api/assistant-chats?profile=" + encodeURIComponent(profile));
+      sessions = Array.isArray(data.sessions) ? data.sessions : [];
+    } catch (_) { /* keep current session */ }
+    host.replaceChildren();
+    for (const item of sessions) {
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "assistantSessionItem" + (session && session.id === item.id ? " active" : "");
+      btn.textContent = item.title || "Assistant";
+      btn.addEventListener("click", () => { void openSession(item.id); });
+      host.appendChild(btn);
+    }
+  }
+
+  async function openSession(id) {
+    session = await requestJson("/api/assistant-chats/" + encodeURIComponent(id));
+    session.messages = Array.isArray(session.messages) ? session.messages : [];
+    session.imageContext = Array.isArray(session.imageContext) ? session.imageContext : [];
+    session.draftPrompt = session.draftPrompt || "";
+    render(session.messages);
+    await renderSessionList();
+  }
+
+  async function createSession() {
+    session = await requestJson("/api/assistant-chats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profile: currentProfile(), title: "Assistant" }),
+    });
+    session.messages = [];
+    session.imageContext = session.imageContext || [];
+    session.draftPrompt = session.draftPrompt || "";
+    render(session.messages);
+    await renderSessionList();
+  }
+
+  async function loadSessions() {
+    let sessions = [];
+    try {
+      const data = await requestJson("/api/assistant-chats?profile=" + encodeURIComponent(currentProfile()));
+      sessions = Array.isArray(data.sessions) ? data.sessions : [];
+    } catch (_) { sessions = []; }
+    if (sessions.length) await openSession(sessions[0].id);
+    else await createSession();
+  }
+
+  function loadPresets() {
+    return requestJson("/api/presets").then((data) => {
+      presets = Array.isArray(data.presets) ? data.presets : [];
+      const picker = byId("assistantModel");
+      if (!picker || typeof picker.replaceChildren !== "function") return;
+      picker.replaceChildren();
+      const usable = presets.filter((p) => p && !p.unsupported && p.workflow && p.mediaType !== "model3d");
+      for (const preset of usable) {
+        const option = doc.createElement("option");
+        option.value = preset.id;
+        option.textContent = preset.name || preset.id;
+        picker.appendChild(option);
+      }
+      const preferred = ["qwen-image-21-edit-bf16", "flux-kontext", "krea2-turbo", "flux2-klein-4b", "sdxl"];
+      const value = (session && session.presetId) || preferred.find((id) => usable.some((p) => p.id === id)) || (usable[0] && usable[0].id) || "";
+      if (value) picker.value = value;
+    }).catch(() => { /* generation can still report preset errors on send */ });
+  }
+
+  function appendMessage(role, text, extra) {
+    session.messages.push(Object.assign({ id: newId(), role, text: String(text || ""), createdAt: Date.now() }, extra || {}));
+    render(session.messages);
+  }
+
+  async function captionFile(file) {
+    if (!file) return "";
+    const key = await sha256(file);
+    if (imageCaptionCache.has(key)) return imageCaptionCache.get(key);
+    if (captionInFlight.has(key)) return captionInFlight.get(key);
+    const promise = (async () => {
+      const form = new FormData();
+      form.append("image", file, file.name ? String(file.name) : "assistant-image.png");
+      const result = await requestJson("/api/caption", { method: "POST", body: form });
+      const caption = String(result && result.text ? result.text : "").trim();
+      if (!caption) throw new Error("caption empty");
+      imageCaptionCache.set(key, caption);   // per file hash; retries do not re-caption
+      return caption;
+    })();
+    captionInFlight.set(key, promise);
+    try { return await promise; } finally { captionInFlight.delete(key); }
+  }
+
+  function imageContextLine(caption) { return "ผู้ใช้อัปโหลดรูป: " + String(caption || "").trim(); }
+
+  function pickEditPreset() {
+    const current = presets.find((p) => p && p.id === selectedPresetId());
+    if (current && current.category === "edit-images" && !current.unsupported) return current;
+    return presets.find((p) => p && p.category === "edit-images" && !p.unsupported && p.workflow) || current || null;
+  }
+
+  function pickCreatePreset() {
+    const current = presets.find((p) => p && p.id === selectedPresetId());
+    if (current && current.category !== "edit-images" && !current.unsupported) return current;
+    return presets.find((p) => p && p.category === "create-images" && !p.unsupported && p.workflow) || current || null;
+  }
+
+  async function createJob(prompt, file, forceImage) {
+    const sessionId = session && session.id;
+    const sourceMarker = { source: "assistant", sourceChannel: "assistant", assistant: true, sessionId };
+    const resolution = selectedResolution();
+    const imageFile = file || pendingFile;   // current image; session image-context retains prior captions
+    if (forceImage || file || imageFile) {
+      const preset = pickEditPreset();
+      if (!preset) throw new Error("ไม่พบโมเดลแก้ภาพ");
+      const form = new FormData();
+      form.append("fullBody", imageFile, (imageFile && imageFile.name) || "assistant-image.png");
+      form.append("presetId", preset.id);
+      form.append("params", JSON.stringify(Object.assign({}, sourceMarker, { prompt, resolution })));
+      const result = await requestJson("/api/generate-edit", { method: "POST", body: form });
+      appendMessage("assistant", "เริ่มสร้างภาพแล้ว จาก prompt:\n" + prompt, { jobId: result.id || result.jobId || "", source: "assistant" });
+      return result;
+    }
+    const preset = pickCreatePreset();
+    if (!preset) throw new Error("ไม่พบโมเดลสร้างภาพ");
+    const result = await requestJson("/api/generate-image", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({}, sourceMarker, {
+        presetId: preset.id,
+        prompt,
+        inputImage: null,
+        resolution,
+        safetyCheck: 0,
+        engine: "xpu",
+      })),
+    });
+    appendMessage("assistant", "เริ่มสร้างภาพแล้ว จาก prompt:\n" + prompt, { jobId: result.id || result.jobId || "", source: "assistant" });
+    return result;
+  }
+
+  async function send() {
+    if (!session) return;
+    const input = byId("assistantPrompt");
+    const attach = byId("assistantAttach");
+    const text = String((input && input.value) || "").trim();
+    const file = pendingFile || (attach && attach.files && attach.files[0]) || null;
+    pendingFile = file;
+    const hasImage = !!file;
+    const hasText = text.length > 0;
+    if (!hasImage && !hasText) return;
+    const plan = planSend({ text, hasImage, hasText, draftPrompt: session.draftPrompt || "" });
+    const draftBefore = session.draftPrompt || "";
+
+    // Snapshot + clear composer.
+    if (input) input.value = "";
+    pendingFile = null;
+    pendingCaptionPromise = null;
+    if (attach) attach.value = "";
+
+    appendMessage("user", text, hasImage ? { type: "image", fileName: file.name || "" } : { type: "text" });
+
+    const run = async () => {
+      let imageContextForTurn = [];
+      if (hasImage) {
+        try {
+          const caption = await captionFile(file);   // cache per hash; in-flight shared with attach
+          const line = imageContextLine(caption);
+          imageContextForTurn = [line];
+          if (!session.imageContext) session.imageContext = [];
+          session.imageContext.push(line);
+          session.imageContext = session.imageContext.slice(-50);
+        } catch (error) {
+          showNotice("อ่านภาพไม่สำเร็จ: " + errorText(error));
+        }
+      }
+      const priorImageContext = (session.imageContext || []).slice(0, -imageContextForTurn.length || undefined).slice(-12);
+      const allImageContext = [...priorImageContext, ...imageContextForTurn].slice(-12);
+      const historyForLlm = session.messages
+        .filter((m) => m && (m.role === "user" || m.role === "assistant"))
+        .slice(0, -1)   // current user added; current image context passed separately
+        .slice(-30)
+        .map((m) => ({ role: m.role, text: String(m.text || "") }));
+      historyForLlm.push({ role: "user", text });
+
+      let chatReplyText = "";
+      const chatPromise = requestChatReply(session.id, historyForLlm, allImageContext)
+        .then((result) => { chatReplyText = String(result && result.text ? result.text : "").trim(); return chatReplyText; })
+        .catch((error) => { showNotice("LLM ไม่พร้อม: " + errorText(error)); return ""; });
+
+      let jobPromise = null;
+      let generatedPrompt = "";
+      if (plan.mode === "image-edit-generate") {
+        let sentEnglish = await translateToEnglish(text);
+        generatedPrompt = combineSentWithDraft(sentEnglish, draftBefore);
+        jobPromise = createJob(generatedPrompt, file, true).catch((error) => { showNotice("สร้างภาพไม่สำเร็จ: " + errorText(error)); return null; });
+      } else if (plan.mode === "generate-draft") {
+        generatedPrompt = draftBefore;
+        jobPromise = createJob(generatedPrompt, null, false).catch((error) => { showNotice("สร้างภาพไม่สำเร็จ: " + errorText(error)); return null; });
+      }
+      // `image-describe`, `chat`, `gen-no-draft`, image+text LLM observation:
+      // chat-reply always runs; image+text generation above does NOT wait for LLM.
+
+      const [replyResult] = await Promise.allSettled([chatPromise, jobPromise || Promise.resolve(null)]);
+      const reply = replyResult.status === "fulfilled" ? replyResult.value : chatReplyText;
+      if (reply) {
+        appendMessage("assistant", reply, { source: "assistant" });
+        const extracted = extractPromptDraft(reply);
+        if (extracted) session.draftPrompt = extracted;   // last PROMPT in session; latest wins
+      }
+      await persist().catch((error) => showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)));
+      await renderSessionList();
+    };
+
+    // Keep sends in order per session; one failure never poisons later sends.
+    creationChain = creationChain.then(run, run).catch(() => {});
+    await creationChain;
+  }
+
+  function bind() {
+    const form = byId("assistantComposer");
+    if (form) form.addEventListener("submit", (event) => { event.preventDefault(); void send(); });
+    const attachButton = byId("assistantAttachButton");
+    const attach = byId("assistantAttach");
+    if (attachButton && attach) attachButton.addEventListener("click", () => attach.click());
+    if (attach) attach.addEventListener("change", () => {
+      pendingFile = attach.files ? (Array.from(attach.files)[0] || null) : null;
+      pendingCaptionPromise = null;
+      if (pendingFile) {
+        // Auto-caption once per file hash; send reuses cache / in-flight promise.
+        pendingCaptionPromise = captionFile(pendingFile).then(imageContextLine).catch((error) => {
+          showNotice("อ่านภาพไม่สำเร็จ: " + errorText(error)); return "";
+        });
+        showNotice("กำลังอ่านภาพ...");
+        void pendingCaptionPromise.then((line) => { if (line) showNotice("อ่านภาพแล้ว"); });
+      }
+    });
+    const newSession = byId("assistantNew");
+    if (newSession) newSession.addEventListener("click", () => { void createSession(); });
+    const profile = byId("assistantProfileName");
+    if (profile) profile.addEventListener("change", () => {
+      profileName = String(profile.value || "");
+      writeStored("figurineProfile", profileName);
+      void loadSessions();
+    });
+    const picker = byId("assistantModel");
+    if (picker) picker.addEventListener("change", () => { void persist(); });
+    const resolution = byId("assistantResolution");
+    if (resolution) resolution.addEventListener("change", () => { void persist(); });
+  }
+
+  async function init() {
+    const profile = byId("assistantProfileName");
+    if (profile) profile.value = profileName;
+    bind();
+    await Promise.all([loadPresets(), loadSessions()]);
+    render(session ? session.messages : []);
+    void main();
+  }
+
+  void init().catch((error) => showNotice("โหลดผู้ช่วยไม่สำเร็จ: " + errorText(error)));
+
+  // Browser + VM tests may drive the real `send` core.
+  if (root) root.AssistantChatSend = send;
+  api.send = send;
+})(typeof window !== "undefined" ? window : null, typeof document !== "undefined" ? document : null);

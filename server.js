@@ -13,6 +13,7 @@ const multer = require("multer");
 
 const jobs = require("./jobs");
 const chatSessions = require("./chat-sessions");
+const assistantChats = require("./assistant-chats");
 const { runJob, startRunner } = require("./runner");
 const modelCatalog = require("./model-catalog");
 const presetCatalog = require("./preset-catalog");
@@ -143,6 +144,21 @@ const uploadFields = upload.fields([
   { name: "face", maxCount: 1 },
   { name: "extra", maxCount: 4 },
 ]);
+
+// Image-to-prompt caption: one image, generous 25MB cap, HEIC/HEIF accepted
+// (worker/caption.py reads them via pillow-heif). No auto-download.
+const CAPTION_IMAGE_EXT = new Set([
+  ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic", ".heif",
+]);
+const uploadCaption = multer({
+  dest: STAGING_DIR,
+  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (CAPTION_IMAGE_EXT.has(ext)) cb(null, true);
+    else cb(new Error("only image files are allowed"));
+  },
+});
 
 const uploadGlb = multer({
   dest: STAGING_DIR,
@@ -505,6 +521,223 @@ app.post("/api/translate", async (req, res) => {
     } catch (_) { /* try the next service */ }
   }
   return res.status(502).json({ error: "translation unavailable" });
+});
+
+// Image-to-prompt caption. Local Florence-2-large sidecar; nothing in a
+// request triggers model downloads. CAPTION_MOCK short-circuits inference for
+// tests while still requiring an uploaded image and a non-empty result.
+const CAPTION_MODEL_FILES = [
+  "config.json",
+  "configuration_florence2.py",
+  "modeling_florence2.py",
+  "processing_florence2.py",
+  "preprocessor_config.json",
+  "tokenizer.json",
+  "tokenizer_config.json",
+  "vocab.json",
+  "model.safetensors",
+];
+const CAPTION_TIMEOUT_MS = 10 * 60 * 1000;
+
+function captionModelDir() {
+  return process.env.CAPTION_MODEL_DIR ||
+    "D:\\figurine-models\\caption\\microsoft---Florence-2-large";
+}
+
+function captionPython() {
+  return process.env.CAPTION_PYTHON || process.env.COMFY_PYTHON ||
+    "C:\\Users\\Public\\AI Playground\\resources\\ComfyUI\\.venv\\Scripts\\python.exe";
+}
+
+function missingCaptionFiles(modelDir) {
+  return CAPTION_MODEL_FILES.filter((name) => {
+    try {
+      const p = path.join(modelDir, name);
+      return !fs.existsSync(p) || !fs.statSync(p).isFile() || fs.statSync(p).size === 0;
+    } catch { return true; }
+  });
+}
+
+function runCaptionSidecar(imagePath, modelDir) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(captionPython(), [
+      path.join(ROOT, "worker", "caption.py"),
+      "--image", imagePath,
+      "--model-dir", modelDir,
+    ], { cwd: ROOT, windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (err) reject(err); else resolve(value);
+    };
+    const timeout = setTimeout(() => {
+      try { child.kill(); } catch { /* child already exited */ }
+      finish(new Error("caption timed out after 10 minutes"));
+    }, CAPTION_TIMEOUT_MS);
+    if (timeout.unref) timeout.unref();
+    if (child.stdout) child.stdout.on("data", (d) => { stdout += String(d); });
+    if (child.stderr) child.stderr.on("data", (d) => { stderr += String(d); });
+    child.on("error", (err) => finish(err));
+    child.on("close", (code) => {
+      const diagnostic = (stderr || stdout || "").trim();
+      if (code !== 0) {
+        finish(new Error((diagnostic || `caption sidecar exited ${code}`).slice(-1200)));
+        return;
+      }
+      const text = String(stdout || "").trim();
+      if (!text) {
+        const err = new Error(diagnostic || "caption model returned empty output");
+        err.statusCode = 400;
+        finish(err);
+        return;
+      }
+      finish(null, text);
+    });
+  });
+}
+
+// Caption cache per uploaded image SHA-256; mock test runs bypass it. Clients
+// also cache per file hash; retries must not re-caption an unchanged image.
+const captionCache = new Map(); // sha256 -> caption text
+const CAPTION_CACHE_MAX = 200;
+
+// ---------------- Conversational LLM (separate assistant tab) ----------------
+function llmPython() {
+  return process.env.LLM_PYTHON ||
+    "C:\\Users\\Public\\AI Playground\\resources\\llm\\.venv\\Scripts\\python.exe";
+}
+
+function llmModelPath() {
+  return process.env.LLM_MODEL_PATH ||
+    "D:\\figurine-models\\llm\\Qwen2.5-7B-Instruct-Q4_K_M.gguf";
+}
+
+function runLlmSidecar(payload) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(llmPython(), [path.join(ROOT, "worker", "llm-server.py")], { cwd: ROOT, windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (err) reject(err); else resolve(value);
+    };
+    const timeout = setTimeout(() => {
+      try { child.kill(); } catch { /* child already exited */ }
+      finish(new Error("LLM timed out after 10 minutes"));
+    }, 10 * 60 * 1000);
+    if (timeout.unref) timeout.unref();
+    if (child.stdout) child.stdout.on("data", (d) => { stdout += String(d); });
+    if (child.stderr) child.stderr.on("data", (d) => { stderr += String(d); });
+    child.on("error", (err) => finish(err));
+    child.on("close", (code) => {
+      if (code !== 0) {
+        const err = new Error((stderr || stdout || `LLM sidecar exited ${code}`).trim().slice(-1200));
+        err.statusCode = /model.*missing|not installed|llama-cpp-python/i.test(err.message) ? 503 : 500;
+        finish(err);
+        return;
+      }
+      try {
+        const data = JSON.parse(stdout.trim());
+        const text = String(data && data.text || "").trim();
+        if (!text) throw new Error("LLM returned empty output");
+        finish(null, text);
+      } catch (err) {
+        err.message = `invalid LLM sidecar output: ${err.message}; stderr=${stderr.slice(-300)}`;
+        finish(err);
+      }
+    });
+    child.stdin.end(JSON.stringify(payload));
+  });
+}
+
+app.post("/api/chat-reply", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const imageContext = Array.isArray(body.imageContext) ? body.imageContext : [];
+    if (!rawMessages.length && !imageContext.length) return res.status(400).json({ error: "messages required" });
+    const messages = rawMessages.slice(-30).map((m) => ({
+      role: String((m && m.role) || "user").toLowerCase() === "assistant" ? "assistant" : "user",
+      text: String((m && (m.text != null ? m.text : m.content)) || "").slice(0, 8000),
+    }));
+    const context = imageContext.slice(-12).map((v) => {
+      if (v && typeof v === "object") return String(v.caption || v.context || v.text || "").slice(0, 2000);
+      return String(v || "").slice(0, 2000);
+    }).filter(Boolean);
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId : null;
+
+    if (process.env.LLM_MOCK !== undefined) {
+      const text = String(process.env.LLM_MOCK);
+      if (!text.trim()) return res.status(400).json({ error: "LLM returned empty output" });
+      return res.json({ text });
+    }
+
+    if (!fs.existsSync(llmModelPath())) {
+      return res.status(503).json({ error: "LLM model file missing in " + llmModelPath() + "; no auto-download. Put Qwen2.5-7B-Instruct-Q4_K_M.gguf on D:." });
+    }
+    if (!fs.existsSync(llmPython())) return res.status(503).json({ error: "LLM Python venv missing; create it with llama-cpp-python." });
+
+    const text = await runLlmSidecar({ sessionId, messages, imageContext: context });
+    return res.json({ text });
+  } catch (err) {
+    const status = err && err.statusCode ? Number(err.statusCode) : 500;
+    return res.status(Number.isInteger(status) && status >= 400 && status < 600 ? status : 500)
+      .json({ error: err && err.message ? err.message : "LLM chat failed" });
+  }
+});
+
+app.post("/api/caption", uploadCaption.single("image"), async (req, res) => {
+  const file = req.file;
+  let stagedPath = null;
+  try {
+    if (!file) return res.status(400).json({ error: "image required" });
+    stagedPath = file.path;
+    let text;
+    if (process.env.CAPTION_MOCK !== undefined) {
+      text = String(process.env.CAPTION_MOCK);
+    } else {
+      let cacheKey = null;
+      try {
+        cacheKey = crypto.createHash("sha256").update(fs.readFileSync(stagedPath)).digest("hex");
+      } catch { /* sidecar will fail clearly if image cannot be read */ }
+      if (cacheKey && captionCache.has(cacheKey)) {
+        text = captionCache.get(cacheKey);
+      } else {
+        const modelDir = captionModelDir();
+        const missing = missingCaptionFiles(modelDir);
+        if (missing.length) {
+          return res.status(503).json({
+            error: "caption model files missing in " + modelDir,
+            missing,
+          });
+        }
+        text = await runCaptionSidecar(stagedPath, modelDir);
+        if (cacheKey && String(text || "").trim()) {
+          captionCache.set(cacheKey, String(text).trim());
+          if (captionCache.size > CAPTION_CACHE_MAX) {
+            const oldest = captionCache.keys().next();
+            if (!oldest.done) captionCache.delete(oldest.value);
+          }
+        }
+      }
+    }
+    text = String(text || "").trim();
+    if (!text) return res.status(400).json({ error: "caption model returned empty output" });
+    return res.json({ text });
+  } catch (err) {
+    const status = err && err.statusCode ? Number(err.statusCode) : 500;
+    return res.status(Number.isInteger(status) && status >= 400 && status < 600 ? status : 500)
+      .json({ error: err && err.message ? err.message : "caption failed" });
+  } finally {
+    if (stagedPath) { try { fs.rmSync(stagedPath, { force: true }); } catch { /* ignore */ } }
+  }
 });
 
 app.post("/api/generate-image", async (req, res) => {
@@ -1275,6 +1508,37 @@ app.put("/api/chats/:id", (req, res) => {
   return res.json(session);
 });
 
+// Separate assistant-tab session store + routes; `/api/chats` is untouched.
+app.get("/api/assistant-chats", (req, res) => {
+  const profile = String(req.query.profile || req.query.owner || "");
+  return res.json({ sessions: assistantChats.list(profile) });
+});
+
+app.post("/api/assistant-chats", (req, res) => {
+  const profile = String((req.body && (req.body.profile || req.body.owner)) || "");
+  const session = assistantChats.create(profile, req.body && req.body.title);
+  return res.status(201).json(session);
+});
+
+app.get("/api/assistant-chats/:id", (req, res) => {
+  const id = req.params.id;
+  if (!assistantChats.isValidId(id)) return res.status(400).json({ error: "invalid id" });
+  const session = assistantChats.get(id);
+  if (!session) return res.status(404).json({ error: "assistant chat not found" });
+  // Per-profile access check when caller supplies a profile.
+  const profile = String(req.query.profile || req.query.owner || "");
+  if (profile && session.owner !== assistantChats.normalizeOwner(profile)) return res.status(404).json({ error: "assistant chat not found" });
+  return res.json(session);
+});
+
+app.put("/api/assistant-chats/:id", (req, res) => {
+  const id = req.params.id;
+  if (!assistantChats.isValidId(id)) return res.status(400).json({ error: "invalid id" });
+  const session = assistantChats.save(id, req.body || {});
+  if (!session) return res.status(404).json({ error: "assistant chat not found" });
+  return res.json(session);
+});
+
 app.delete("/api/chats/:id", (req, res) => {
   const id = req.params.id;
   if (!isValidId(id)) return res.status(400).json({ error: "invalid id" });
@@ -1285,6 +1549,9 @@ app.delete("/api/chats/:id", (req, res) => {
 // บนมือถือให้เปิดหน้าแชทแทนหน้าหลัก (เดสก์ท็อปยังใช้หน้าเดิม)
 app.get("/chat", (_req, res) => {
   res.sendFile("chat.html", { root: path.join(ROOT, "public") });
+});
+app.get("/assistant", (_req, res) => {
+  res.sendFile("assistant.html", { root: path.join(ROOT, "public") });
 });
 app.use(express.static(path.join(ROOT, "public")));
 app.get("/", (_req, res) => {
