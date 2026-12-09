@@ -100,7 +100,8 @@ function replyEl(tag) {
   const el = {
     tagName: String(tag || "div").toUpperCase(),
     children: [], listeners: {}, attributes: {}, style: {}, className: "", textContent: "", value: "", hidden: false, type: "",
-    appendChild(child) { this.children.push(child); return child; },
+    appendChild(child) { this.children.push(child); try { child.parentElement = this; } catch (_) { /* noop */ } return child; },
+    removeChild(child) { const i = this.children.indexOf(child); if (i >= 0) this.children.splice(i, 1); try { if (child) child.parentElement = null; } catch (_) { /* noop */ } return child; },
     replaceChildren() { this.children = []; },
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
     removeEventListener() {},
@@ -312,7 +313,7 @@ async function attachLoadingTests() {
     sandbox.window = sandbox;
     vm.runInNewContext(js, sandbox);
     for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
-    return { els, loadingWrap, loadingText, notice, attach };
+    return { els, loadingWrap, loadingText, notice, attach, api: moduleObj.exports };
   }
 
   // Success path (no PROMPT block in LLM reply -> English caption itself
@@ -322,29 +323,45 @@ async function attachLoadingTests() {
     const file = new Blob(["fake-png-bytes"], { type: "image/png" });
     t.attach.files = [file];
     t.attach.listeners.change[0]();
-    assert.equal(t.loadingWrap.hidden, false, "spinner shows immediately on attach");
-    assert.ok(String(t.loadingText.textContent).includes("กำลังอ่านภาพ"), "loading label in Thai");
     const skeletons = () => findReply(t.els.assistantMessages, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
-    assert.ok(skeletons().length >= 3, "skeleton bubble renders while reading");
+    assert.ok(skeletons().length >= 3, "skeleton bubble renders immediately on attach");
     assert.ok(String(textTree(t.els.assistantMessages)).includes("กำลังอ่านภาพ"), "bubble shows reading label");
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
-    assert.equal(t.loadingWrap.hidden, true, "spinner hides after caption resolves");
-    assert.equal(skeletons().length, 0, "skeleton bubble removed when draft posted");
+    assert.equal(skeletons().length, 0, "skeleton removed when the draft message posts");
     assert.equal(t.notice.textContent, "เตรียม prompt แล้ว กด 🎨 สร้างภาพได้เลย", "ready notice shown");
     const drafts = findReply(t.els.assistantMessages, (n) => n.attributes["data-message-id"] && String(textTree(n)).includes("A cat."));
     assert.ok(drafts.length >= 1, "prepared English prompt is posted visibly");
   }
 
-  // Failure path hides the spinner too.
+  // Failure path hides the skeleton too.
   {
     const t = await bootWithCaption(async () => { throw new Error("boom"); });
     const file = new Blob(["x"], { type: "image/png" });
     t.attach.files = [file];
     t.attach.listeners.change[0]();
-    assert.equal(t.loadingWrap.hidden, false, "spinner shows immediately on attach (failure case)");
+    const skeletons = () => findReply(t.els.assistantMessages, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
+    assert.ok(skeletons().length >= 3, "skeleton renders while the caption is attempted");
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
-    assert.equal(t.loadingWrap.hidden, true, "spinner hides after caption failure");
+    assert.equal(skeletons().length, 0, "skeleton removed after caption failure");
     assert.ok(String(t.notice.textContent).includes("อ่านภาพไม่สำเร็จ"), "error notice shown");
+  }
+
+  // Unsettled generation jobs keep their skeleton across renders; settled do not.
+  {
+    const t = await bootWithCaption(async () => ({ ok: true, json: async () => ({ text: "A cat." }) }));
+    t.api.render([
+      { id: "u1", role: "user", text: "make it" },
+      { id: "a1", role: "assistant", text: "เริ่มสร้างภาพแล้ว", jobId: "job-running", jobStatus: "running" },
+      { id: "a2", role: "assistant", text: "เริ่มสร้างภาพแล้ว", jobId: "job-done", jobStatus: "done", imageUrl: "/api/jobs/job-done/image" },
+    ]);
+    const running = findReply(t.els.assistantMessages, (n) => n.attributes["data-message-id"] === "a1");
+    assert.ok(running.length === 1, "running job bubble rendered");
+    assert.ok(findReply(running[0], (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine")).length >= 3,
+      "running job keeps its skeleton bubble");
+    const done = findReply(t.els.assistantMessages, (n) => n.attributes["data-message-id"] === "a2");
+    assert.ok(done.length === 1, "done job bubble rendered");
+    assert.equal(findReply(done[0], (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine")).length, 0,
+      "settled job shows no skeleton");
   }
 }
 
@@ -572,7 +589,7 @@ async function autoDraftTests() {
   }
   async function settle(n) { for (let i = 0; i < (n || 30); i++) await new Promise((r) => setImmediate(r)); }
 
-  // Success: loader spans caption + draft phases; draft stored + persisted; no message posted.
+  // Success: skeleton spans caption + draft phases; draft stored + persisted; message posted.
   {
     let resolveCaption = null;
     let resolveChat = null;
@@ -584,15 +601,16 @@ async function autoDraftTests() {
     t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
     t.attach.listeners.change[0]();
     await settle(6);
-    assert.equal(t.loadingWrap.hidden, false, "loader visible while caption resolves");
-    assert.ok(String(t.loadingText.textContent).includes("กำลังอ่านภาพ"), "caption phase label");
+    const skeletons = () => findReply(t.host, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
+    assert.ok(skeletons().length >= 3, "skeleton visible while caption resolves");
+    assert.ok(String(textTree(t.host)).includes("กำลังอ่านภาพ"), "caption phase label in skeleton");
     resolveCaption.resolve({ ok: true, json: async () => ({ text: "A red fox." }) });
     await settle(10);
-    assert.equal(t.loadingWrap.hidden, false, "loader stays visible into draft phase");
-    assert.ok(String(t.loadingText.textContent).includes("กำลังเตรียม prompt"), `draft phase label; got: ${t.loadingText.textContent}`);
+    assert.ok(skeletons().length >= 3, "skeleton stays visible into draft phase");
+    assert.ok(String(textTree(t.host)).includes("กำลังเตรียม prompt"), `draft phase label; got: ${String(textTree(t.host)).slice(-120)}`);
     resolveChat.resolve({ ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A red fox running.\n```" }) });
     await settle(30);
-    assert.equal(t.loadingWrap.hidden, true, "loader hidden after draft ready");
+    assert.equal(skeletons().length, 0, "skeleton removed after draft ready");
     assert.ok(String(t.notice.textContent).includes("เตรียม prompt แล้ว"), `ready notice; got: ${t.notice.textContent}`);
     assert.equal(t.session.draftPrompt, "A red fox running.", "draft stored in session");
     assert.equal(t.session.messages.length, 1, "prepared prompt posted visibly, not silently");
@@ -617,7 +635,8 @@ async function autoDraftTests() {
     t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
     t.attach.listeners.change[0]();
     await settle(30);
-    assert.equal(t.loadingWrap.hidden, true, "loader hidden after draft failure");
+    const skel = () => findReply(t.host, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
+    assert.equal(skel().length, 0, "skeleton hidden after draft failure");
     assert.equal(t.session.draftPrompt, "", "no draft stored on failure");
     assert.ok(String(t.notice.textContent).includes("อ่านภาพแล้ว"), "caption-done notice kept as backstop");
     assert.equal(t.session.messages.length, 0, "no message posted on failure");
@@ -627,6 +646,103 @@ async function autoDraftTests() {
     t.attach.listeners.change[0]();
     await settle(30);
     assert.equal(t.calls.filter((u) => u === "/api/caption").length, 1, "no re-caption for same file (cache kept)");
+    t.api.stopAllJobPollers();
+  }
+}
+
+// ---------------- Reload survival ----------------
+// A refresh wipes the file input and all in-memory caption state. The attach
+// is stashed (sessionStorage dataURL, best-effort) and captioning restarts on
+// init, so the skeleton reappears with real work behind it. Unsettled
+// generation jobs already resume via trackJob; render keeps their skeleton.
+async function resumeTests() {
+  function bootResume(preSeed) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const notice = replyEl("p");
+    const store = new Map(Object.entries(preSeed || {}));
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    const calls = [];
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      calls.push(u);
+      if (u.indexOf("data:") === 0) return { ok: true, blob: async () => new Blob(["img"], { type: "image/png" }) };
+      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: "s1" }] }) };
+      if (u === "/api/assistant-chats/s1" || u === "/api/assistant-chats") return { ok: true, json: async () => session };
+      if (u === "/api/caption") return { ok: true, json: async () => ({ text: "A resumed fox." }) };
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A resumed fox running.\n```" }) };
+      return { ok: true, json: async () => ({}) };
+    }
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      File: class extends Blob { constructor(parts, name, opts) { super(parts, opts); this.name = String(name || ""); } },
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      sessionStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(String(k), String(v)); },
+        removeItem: (k) => { store.delete(k); },
+      },
+      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, notice, session, calls, store, api: moduleObj.exports };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
+  const skels = (host) => findReply(host, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
+
+  // Matching-session stash resumes: caption re-fetched, skeleton shown, draft posted.
+  {
+    const t = bootResume({
+      assistantPendingImage: JSON.stringify({
+        sessionId: "s1", name: "fox.png", type: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      }),
+    });
+    await settle(40);
+    assert.ok(t.calls.includes("/api/caption"), "reload resumes the caption fetch");
+    assert.ok(skels(t.host).length >= 3 || String(textTree(t.host)).includes("เตรียม prompt"),
+      "skeleton (or its draft successor) visible after reload");
+    await settle(40);
+    assert.equal(skels(t.host).length, 0, "skeleton clears when the resumed draft posts");
+    assert.ok(String(textTree(t.host)).includes("A resumed fox"), "resumed caption becomes the visible draft");
+    assert.equal(t.session.draftPrompt, "A resumed fox running.", "resumed draft stored in session");
+    t.api.stopAllJobPollers();
+  }
+
+  // Wrong-session stash is dropped, never resumed.
+  {
+    const t = bootResume({
+      assistantPendingImage: JSON.stringify({
+        sessionId: "other", name: "x.png", type: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      }),
+    });
+    await settle(30);
+    assert.ok(!t.calls.includes("/api/caption"), "foreign-session stash never resumes");
+    assert.equal(t.store.has("assistantPendingImage"), false, "foreign stash cleared");
+    t.api.stopAllJobPollers();
+  }
+
+  // Corrupt stash never crashes init.
+  {
+    const t = bootResume({ assistantPendingImage: "not-json{{{" });
+    await settle(30);
+    assert.ok(!t.calls.includes("/api/caption"), "corrupt stash never resumes");
     t.api.stopAllJobPollers();
   }
 }
@@ -1188,5 +1304,5 @@ async function serverTests() {
   listener.stopRunner();
 }
 
-replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });

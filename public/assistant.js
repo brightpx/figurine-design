@@ -362,6 +362,16 @@
           link.appendChild(img);
           el.appendChild(link);
         } else {
+          // Unsettled jobs keep a skeleton bubble (same visual language as
+          // the caption flow) so a reload mid-generation still shows work in
+          // progress while the restored poller catches up.
+          if (!SETTLED_JOB_STATUSES[String(message.jobStatus || "")]) {
+            for (let i = 0; i < 3; i++) {
+              const sk = doc.createElement("span");
+              sk.className = "assistantSkeletonLine";
+              el.appendChild(sk);
+            }
+          }
           const statusText = jobStatusText(message);
           if (statusText) {
             const status = doc.createElement("div");
@@ -417,6 +427,79 @@
       }
     } catch (_) { /* fallback key */ }
     return [file.name || "image", file.size || 0, file.lastModified || 0, String(file.type || "")].join(":");
+  }
+
+  // ---- Pending-attach survival across reloads -------------------------
+  // The file input (and all in-memory caption state) is wiped by a reload.
+  // To keep the skeleton honest after a refresh, the attached file is
+  // stashed (dataURL, sessionStorage = per-tab, best-effort: quota failures
+  // silently disable resume) and captioning restarts from it on init.
+  const PENDING_IMAGE_KEY = "assistantPendingImage";
+  function stashPendingImage(patch) {
+    try {
+      if (typeof sessionStorage === "undefined") return;
+      let cur = {};
+      try { cur = JSON.parse(sessionStorage.getItem(PENDING_IMAGE_KEY) || "{}") || {}; } catch (_) { cur = {}; }
+      sessionStorage.setItem(PENDING_IMAGE_KEY, JSON.stringify(Object.assign({}, cur, patch || {})));
+    } catch (_) { /* quota/unavailable: resume silently disabled */ }
+  }
+  function readPendingImageStash() {
+    try {
+      if (typeof sessionStorage === "undefined") return null;
+      const raw = sessionStorage.getItem(PENDING_IMAGE_KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      return obj && typeof obj === "object" ? obj : null;
+    } catch (_) { return null; }
+  }
+  function clearPendingImageStash() {
+    try { if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(PENDING_IMAGE_KEY); } catch (_) { /* noop */ }
+  }
+  function stashFile(file) {
+    if (!file || typeof FileReader === "undefined") return;
+    try {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          stashPendingImage({
+            sessionId: session && session.id ? String(session.id) : "",
+            name: file.name || "assistant-image.png",
+            type: file.type || "image/png",
+            dataUrl: String(reader.result || ""),
+          });
+        } catch (_) { /* noop */ }
+      };
+      reader.onerror = () => {};
+      reader.readAsDataURL(file);
+    } catch (_) { /* noop */ }
+  }
+  async function fileFromStash(stash) {
+    if (!stash || typeof stash.dataUrl !== "string" || stash.dataUrl.indexOf("data:") !== 0) return null;
+    try {
+      const res = await fetch(stash.dataUrl);
+      const blob = await res.blob();
+      if (typeof File === "function") {
+        return new File([blob], stash.name || "assistant-image.png", { type: stash.type || blob.type || "image/png" });
+      }
+      const fallback = blob;
+      fallback.name = stash.name || "assistant-image.png";
+      return fallback;
+    } catch (_) { return null; }
+  }
+  async function maybeResumePendingCaption() {
+    const stash = readPendingImageStash();
+    if (!stash || !session || !session.id) return false;
+    if (stash.sessionId && String(stash.sessionId) !== String(session.id)) { clearPendingImageStash(); return false; }
+    const file = await fileFromStash(stash);
+    if (!file) { clearPendingImageStash(); return false; }
+    if (stash.captionLine) {
+      try {
+        const key = await sha256(file);
+        imageCaptionCache.set(key, String(stash.captionLine).replace(/^ผู้ใช้อัปโหลดรูป:\s*/, ""));
+      } catch (_) { /* cache seeding is best-effort */ }
+    }
+    beginAttachCaption(file);
+    return true;
   }
 
   async function main() { /* page bootstrap below */ }
@@ -595,6 +678,7 @@
     sessionEpoch++;
     pendingCaptionPromise = null;
     pendingDraftPromise = null;
+    clearPendingImageStash();   // cleared conversation has nothing to resume
     hideCaptionLoading();
     session.messages = [];
     session.draftPrompt = "";
@@ -684,7 +768,8 @@
   // NOTE: fake-DOM harnesses do not maintain parentElement, so liveness is
   // managed explicitly (render()/hide null it) — never inferred from parents.
   function pendingBubble() { return pendingNode; }
-  function showPendingBubble(label) {
+  let pendingThumbUrl = null;   // object URL for the attached thumbnail; revoked on hide
+  function showPendingBubble(label, file) {
     pendingActive = true;
     pendingLabel = String(label || "");
     const host = byId("assistantMessages");
@@ -695,6 +780,17 @@
       node.className = "assistantMsg assistant";
       if (typeof node.setAttribute === "function") node.setAttribute("id", "assistantPendingBubble");
       try { node.id = "assistantPendingBubble"; } catch (_) { /* noop */ }
+      const srcFile = file || pendingFile;
+      if (srcFile && root && root.URL && typeof root.URL.createObjectURL === "function") {
+        try {
+          const thumb = doc.createElement("img");
+          thumb.className = "assistantPendingThumb";
+          thumb.alt = "";
+          pendingThumbUrl = root.URL.createObjectURL(srcFile);
+          thumb.src = pendingThumbUrl;
+          node.appendChild(thumb);
+        } catch (_) { /* thumbnail is best-effort */ }
+      }
       for (let i = 0; i < 3; i++) {
         const line = doc.createElement("span");
         line.className = "assistantSkeletonLine";
@@ -720,6 +816,10 @@
   function hidePendingBubble() {
     pendingActive = false;
     pendingLabel = "";
+    if (pendingThumbUrl && root && root.URL && typeof root.URL.revokeObjectURL === "function") {
+      try { root.URL.revokeObjectURL(pendingThumbUrl); } catch (_) { /* noop */ }
+    }
+    pendingThumbUrl = null;
     const node = pendingNode;
     pendingNode = null;
     if (node && node.parentElement && typeof node.parentElement.removeChild === "function") {
@@ -729,11 +829,8 @@
   let loadingPhase = "caption";
   function loadingLabel() { return loadingPhase === "draft" ? "กำลังเตรียม prompt... " : "กำลังอ่านภาพ... "; }
   function tickLoadingText() {
-    const el = byId("assistantAttachLoadingText");
-    if (!el) return;
     const s = Math.max(0, Math.round((Date.now() - captionStart) / 1000));
-    el.textContent = loadingLabel() + s + "วิ";
-    updatePendingLabel(el.textContent);
+    updatePendingLabel(loadingLabel() + s + "วิ");
   }
   function startLoadingTimer() {
     if (captionTimer !== null || typeof setInterval !== "function") return;
@@ -742,20 +839,12 @@
   function showCaptionLoading() {
     hideCaptionLoading();
     loadingPhase = "caption";
-    const label = byId("assistantAttachLoadingText");
-    if (label) label.textContent = "กำลังอ่านภาพ...";
-    const wrap = byId("assistantAttachLoading");
-    if (wrap) wrap.hidden = false;
     captionStart = Date.now();
     startLoadingTimer();
     showPendingBubble("กำลังอ่านภาพ...");
   }
   function showDraftLoading() {
     loadingPhase = "draft";
-    const label = byId("assistantAttachLoadingText");
-    if (label) label.textContent = "กำลังเตรียม prompt...";
-    const wrap = byId("assistantAttachLoading");
-    if (wrap) wrap.hidden = false;
     captionStart = Date.now();
     startLoadingTimer();
     showPendingBubble("กำลังเตรียม prompt...");
@@ -765,8 +854,6 @@
       try { clearInterval(captionTimer); } catch (_) { /* noop */ }
     }
     captionTimer = null;
-    const wrap = byId("assistantAttachLoading");
-    if (wrap) wrap.hidden = true;
     hidePendingBubble();
   }
 
@@ -807,6 +894,58 @@
   }
 
   function imageContextLine(caption) { return "ผู้ใช้อัปโหลดรูป: " + String(caption || "").trim(); }
+
+  // Shared attach entry: picker change AND post-reload resume both funnel
+  // here so the skeleton, cache, draft derivation and stash stay identical.
+  function beginAttachCaption(file) {
+    if (!file) { hideCaptionLoading(); return; }
+    pendingFile = file;
+    pendingCaptionPromise = null;
+    pendingDraftPromise = null;
+    stashFile(file);   // reload survival; quota failures silently skip resume
+    // Auto-caption once per file hash; send reuses cache / in-flight promise.
+    // A background PROMPT derivation follows the caption (loader spans both).
+    const draftSession = session;
+    const draftEpoch = sessionEpoch;
+    loadingPhase = "caption";
+    showCaptionLoading();
+    pendingCaptionPromise = captionFile(file).then((caption) => {
+      if (caption) stashPendingImage({ captionLine: imageContextLine(caption) });
+      return imageContextLine(caption);
+    }).catch((error) => {
+      showNotice("อ่านภาพไม่สำเร็จ: " + errorText(error)); return "";
+    });
+    pendingDraftPromise = pendingCaptionPromise.then((line) => {
+      // Stale attach work (session switched/cleared/deleted meanwhile) touches nothing.
+      if (!line || session !== draftSession || draftEpoch !== sessionEpoch) { hideCaptionLoading(); return ""; }
+      loadingPhase = "draft";
+      showDraftLoading();
+      showNotice("กำลังเตรียม prompt...");
+      return draftPromptForCaption(line, draftSession, draftEpoch).then((draft) => {
+        hideCaptionLoading();
+        // Fallback: the English caption itself is a usable prompt when the
+        // LLM does not return a PROMPT block. Never leave the user with
+        // "อ่านภาพแล้ว" and no visible prompt.
+        let finalDraft = String(draft || "").trim();
+        if (!finalDraft) {
+          finalDraft = String(line || "").replace(/^ผู้ใช้อัปโหลดรูป:\s*/, "").trim();
+        }
+        if (!finalDraft || session !== draftSession || draftEpoch !== sessionEpoch) {
+          if (finalDraft) showNotice("อ่านภาพแล้ว");
+          return finalDraft;
+        }
+        session.draftPrompt = finalDraft;
+        appendMessage("assistant", "เตรียม prompt จากภาพนี้แล้ว 👇", {
+          hasDraft: true, draftSnapshot: finalDraft, source: "assistant",
+        });
+        showNotice("เตรียม prompt แล้ว กด 🎨 สร้างภาพได้เลย");
+        void persist().catch(() => {});
+        return finalDraft;
+      }).catch(() => { hideCaptionLoading(); showNotice("อ่านภาพแล้ว"); return ""; });
+    });
+    showNotice("กำลังอ่านภาพ...");
+    void pendingCaptionPromise.then((line) => { if (line && loadingPhase === "caption") showNotice("กำลังอ่านภาพ..."); });
+  }
 
   function pickEditPreset() {
     const current = presets.find((p) => p && p.id === selectedPresetId());
@@ -913,6 +1052,7 @@
     if (input) input.value = "";
     pendingFile = null;
     pendingCaptionPromise = null;
+    clearPendingImageStash();   // file consumed by this send; nothing to resume
     hideCaptionLoading();
     if (attach) attach.value = "";
 
@@ -1007,50 +1147,8 @@
       pendingFile = attach.files ? (Array.from(attach.files)[0] || null) : null;
       pendingCaptionPromise = null;
       pendingDraftPromise = null;
-      if (pendingFile) {
-        // Auto-caption once per file hash; send reuses cache / in-flight promise.
-        // A background PROMPT derivation follows the caption (loader spans both).
-        const file = pendingFile;
-        const draftSession = session;
-        const draftEpoch = sessionEpoch;
-        loadingPhase = "caption";
-        showCaptionLoading();
-        pendingCaptionPromise = captionFile(file).then(imageContextLine).catch((error) => {
-          showNotice("อ่านภาพไม่สำเร็จ: " + errorText(error)); return "";
-        });
-        pendingDraftPromise = pendingCaptionPromise.then((line) => {
-          // Stale attach work (session switched/cleared/deleted meanwhile) touches nothing.
-          if (!line || session !== draftSession || draftEpoch !== sessionEpoch) { hideCaptionLoading(); return ""; }
-          loadingPhase = "draft";
-          showDraftLoading();
-          showNotice("กำลังเตรียม prompt...");
-          return draftPromptForCaption(line, draftSession, draftEpoch).then((draft) => {
-            hideCaptionLoading();
-            // Fallback: the English caption itself is a usable prompt when the
-            // LLM does not return a PROMPT block. Never leave the user with
-            // "อ่านภาพแล้ว" and no visible prompt.
-            let finalDraft = String(draft || "").trim();
-            if (!finalDraft) {
-              finalDraft = String(line || "").replace(/^ผู้ใช้อัปโหลดรูป:\s*/, "").trim();
-            }
-            if (!finalDraft || session !== draftSession || draftEpoch !== sessionEpoch) {
-              if (finalDraft) showNotice("อ่านภาพแล้ว");
-              return finalDraft;
-            }
-            session.draftPrompt = finalDraft;
-            appendMessage("assistant", "เตรียม prompt จากภาพนี้แล้ว 👇", {
-              hasDraft: true, draftSnapshot: finalDraft, source: "assistant",
-            });
-            showNotice("เตรียม prompt แล้ว กด 🎨 สร้างภาพได้เลย");
-            void persist().catch(() => {});
-            return finalDraft;
-          }).catch(() => { hideCaptionLoading(); showNotice("อ่านภาพแล้ว"); return ""; });
-        });
-        showNotice("กำลังอ่านภาพ...");
-        void pendingCaptionPromise.then((line) => { if (line && loadingPhase === "caption") showNotice("กำลังอ่านภาพ..."); });
-      } else {
-        hideCaptionLoading();
-      }
+      if (pendingFile) beginAttachCaption(pendingFile);
+      else hideCaptionLoading();
     });
     const newSession = byId("assistantNew");
     if (newSession) newSession.addEventListener("click", () => { void createSession(); });
@@ -1076,6 +1174,7 @@
     bind();
     await Promise.all([loadPresets(), loadSessions()]);
     render(session ? session.messages : []);
+    try { await maybeResumePendingCaption(); } catch (_) { /* resume is best-effort */ }
     void main();
   }
 
