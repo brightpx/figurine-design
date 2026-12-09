@@ -698,36 +698,116 @@ function runLlmSidecar(payload) {
   }));
 }
 
+// Shared caption core: the /api/caption route and the background assistant
+// attach pipeline funnel here, so both use the same mock/cache/HEIC/model
+// handling. Throws (statusCode 400/503) instead of responding.
+async function captionImageToPrompt(stagedPath, originalName) {
+  if (process.env.CAPTION_MOCK !== undefined) return String(process.env.CAPTION_MOCK).trim();
+  let cacheKey = null;
+  try {
+    cacheKey = crypto.createHash("sha256").update(fs.readFileSync(stagedPath)).digest("hex");
+  } catch { /* sidecar will fail clearly if image cannot be read */ }
+  if (cacheKey && captionCache.has(cacheKey)) return captionCache.get(cacheKey);
+  const modelDir = captionModelDir();
+  const missing = missingCaptionFiles(modelDir);
+  if (missing.length) {
+    const err = new Error("caption model files missing in " + modelDir);
+    err.statusCode = 503;
+    err.missing = missing;
+    throw err;
+  }
+  let captionImagePath = stagedPath;
+  let convertedPath = null;   // HEIC/HEIF -> PNG temporary; removed below
+  try {
+    if (/\.(heic|heif)$/i.test(originalName || "")) {
+      captionImagePath = normalizeImage({ path: stagedPath, originalname: originalName });
+      if (captionImagePath && captionImagePath !== stagedPath) convertedPath = captionImagePath;
+    }
+    const text = await runCaptionSidecar(captionImagePath || stagedPath, modelDir);
+    if (cacheKey && String(text || "").trim()) {
+      captionCache.set(cacheKey, String(text).trim());
+      if (captionCache.size > CAPTION_CACHE_MAX) {
+        const oldest = captionCache.keys().next();
+        if (!oldest.done) captionCache.delete(oldest.value);
+      }
+    }
+    return String(text || "").trim();
+  } finally {
+    if (convertedPath) { try { fs.rmSync(convertedPath, { force: true }); } catch { /* ignore */ } }
+  }
+}
+
+// Shared conversational-LLM core: the /api/chat-reply route and the
+// background assistant attach pipeline funnel here (same mock/model checks).
+// Throws (statusCode 400/503) instead of responding.
+async function chatReplyText({ sessionId = null, messages = [], imageContext = [], quotedText = "" } = {}) {
+  const rawMessages = Array.isArray(messages) ? messages : [];
+  const context = imageContext.slice(-12).map((v) => {
+    if (v && typeof v === "object") return String(v.caption || v.context || v.text || "").slice(0, 2000);
+    return String(v || "").slice(0, 2000);
+  }).filter(Boolean);
+  if (!rawMessages.length && !context.length) {
+    const err = new Error("messages required");
+    err.statusCode = 400;
+    throw err;
+  }
+  const quoted = String(quotedText || "").slice(0, 8000);
+  const history = rawMessages.slice(-30).map((m) => ({
+    role: String((m && m.role) || "user").toLowerCase() === "assistant" ? "assistant" : "user",
+    text: String((m && (m.text != null ? m.text : m.content)) || "").slice(0, 8000),
+  }));
+  if (process.env.LLM_MOCK !== undefined) {
+    const text = String(process.env.LLM_MOCK);
+    if (!text.trim()) {
+      const err = new Error("LLM returned empty output");
+      err.statusCode = 400;
+      throw err;
+    }
+    return text;
+  }
+  if (!fs.existsSync(llmModelPath())) {
+    const err = new Error("LLM model file missing in " + llmModelPath() + "; no auto-download. Put Qwen2.5-7B-Instruct-Q4_K_M.gguf on D:.");
+    err.statusCode = 503;
+    throw err;
+  }
+  if (!fs.existsSync(llmPython())) {
+    const err = new Error("LLM Python venv missing; create it with llama-cpp-python.");
+    err.statusCode = 503;
+    throw err;
+  }
+  return runLlmSidecar({ sessionId, messages: history, imageContext: context, quotedText: quoted });
+}
+
+// PROMPT-block extractor shared with the browser assistant page: the page is
+// a plain script, so require it and use its tested implementation; a tiny
+// local mirror is the fallback if that ever stops loading cleanly in node.
+function extractAssistantPrompt(replyText) {
+  try {
+    const assistantPage = require("./public/assistant.js");
+    if (assistantPage && typeof assistantPage.extractPromptDraft === "function") {
+      return assistantPage.extractPromptDraft(replyText);
+    }
+  } catch (_) { /* fall through to the local mirror */ }
+  const text = String(replyText || "");
+  let last = "";
+  const fenceRe = /```(?:[a-zA-Z0-9_-]+)?[ \t]*\r?\n([\s\S]*?)```/g;
+  let match;
+  while ((match = fenceRe.exec(text)) !== null) {
+    const promptMatch = String(match[1] || "").trim().match(/^PROMPT:\s*(.+)$/i);
+    if (promptMatch && !/[\r\n]/.test(promptMatch[1]) && promptMatch[1].trim()) last = promptMatch[1].trim();
+  }
+  return last;
+}
+
 app.post("/api/chat-reply", async (req, res) => {
   try {
     const body = req.body || {};
-    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
-    const imageContext = Array.isArray(body.imageContext) ? body.imageContext : [];
-    if (!rawMessages.length && !imageContext.length) return res.status(400).json({ error: "messages required" });
-    const quotedText = typeof body.quotedText === "string" ? body.quotedText.slice(0, 8000) : "";
-    const messages = rawMessages.slice(-30).map((m) => ({
-      role: String((m && m.role) || "user").toLowerCase() === "assistant" ? "assistant" : "user",
-      text: String((m && (m.text != null ? m.text : m.content)) || "").slice(0, 8000),
-    }));
-    const context = imageContext.slice(-12).map((v) => {
-      if (v && typeof v === "object") return String(v.caption || v.context || v.text || "").slice(0, 2000);
-      return String(v || "").slice(0, 2000);
-    }).filter(Boolean);
-    const sessionId = typeof body.sessionId === "string" ? body.sessionId : null;
-
-    if (process.env.LLM_MOCK !== undefined) {
-      const text = String(process.env.LLM_MOCK);
-      if (!text.trim()) return res.status(400).json({ error: "LLM returned empty output" });
-      return res.json({ text });
-    }
-    // quotedText is explicitly selected reply context; it remains additive.
-
-    if (!fs.existsSync(llmModelPath())) {
-      return res.status(503).json({ error: "LLM model file missing in " + llmModelPath() + "; no auto-download. Put Qwen2.5-7B-Instruct-Q4_K_M.gguf on D:." });
-    }
-    if (!fs.existsSync(llmPython())) return res.status(503).json({ error: "LLM Python venv missing; create it with llama-cpp-python." });
-
-    const text = await runLlmSidecar({ sessionId, messages, imageContext: context, quotedText });
+    const text = await chatReplyText({
+      sessionId: typeof body.sessionId === "string" ? body.sessionId : null,
+      messages: body.messages,
+      imageContext: body.imageContext,
+      quotedText: body.quotedText,
+    });
     return res.json({ text });
   } catch (err) {
     const status = err && err.statusCode ? Number(err.statusCode) : 500;
@@ -739,43 +819,20 @@ app.post("/api/chat-reply", async (req, res) => {
 app.post("/api/caption", uploadCaption.single("image"), async (req, res) => {
   const file = req.file;
   let stagedPath = null;
-  let convertedPath = null;   // HEIC/HEIF -> PNG temporary; removed in `finally`
   try {
     if (!file) return res.status(400).json({ error: "image required" });
     stagedPath = file.path;
     let text;
-    if (process.env.CAPTION_MOCK !== undefined) {
-      text = String(process.env.CAPTION_MOCK);
-    } else {
-      let cacheKey = null;
-      try {
-        cacheKey = crypto.createHash("sha256").update(fs.readFileSync(stagedPath)).digest("hex");
-      } catch { /* sidecar will fail clearly if image cannot be read */ }
-      if (cacheKey && captionCache.has(cacheKey)) {
-        text = captionCache.get(cacheKey);
-      } else {
-        const modelDir = captionModelDir();
-        const missing = missingCaptionFiles(modelDir);
-        if (missing.length) {
-          return res.status(503).json({
-            error: "caption model files missing in " + modelDir,
-            missing,
-          });
-        }
-        let captionImagePath = stagedPath;
-        if (/\.(heic|heif)$/i.test(file.originalname || "")) {
-          captionImagePath = normalizeImage(file);   // ComfyUI pillow-heif -> PNG
-          if (captionImagePath && captionImagePath !== stagedPath) convertedPath = captionImagePath;
-        }
-        text = await runCaptionSidecar(captionImagePath || stagedPath, modelDir);
-        if (cacheKey && String(text || "").trim()) {
-          captionCache.set(cacheKey, String(text).trim());
-          if (captionCache.size > CAPTION_CACHE_MAX) {
-            const oldest = captionCache.keys().next();
-            if (!oldest.done) captionCache.delete(oldest.value);
-          }
-        }
+    try {
+      text = await captionImageToPrompt(stagedPath, file.originalname);
+    } catch (err) {
+      if (err && err.missing) {
+        return res.status(503).json({
+          error: "caption model files missing in " + captionModelDir(),
+          missing: err.missing,
+        });
       }
+      throw err;
     }
     text = String(text || "").trim();
     if (!text) return res.status(400).json({ error: "caption model returned empty output" });
@@ -786,7 +843,139 @@ app.post("/api/caption", uploadCaption.single("image"), async (req, res) => {
       .json({ error: err && err.message ? err.message : "caption failed" });
   } finally {
     if (stagedPath) { try { fs.rmSync(stagedPath, { force: true }); } catch { /* ignore */ } }
-    if (convertedPath) { try { fs.rmSync(convertedPath, { force: true }); } catch { /* ignore */ } }
+  }
+});
+
+// Server-side batch attach pipeline (assistant tab): the client uploads once
+// and polls the session; caption + draft derivation run here so closing the
+// page never kills the work. One background task per session at a time;
+// a second upload while one runs gets 409 busy (client shows a notice).
+const ATTACH_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif"]);
+const ATTACH_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const ATTACH_STALE_MS = 5 * 60 * 1000;   // resume: older pending work is treated as dead
+const attachTasks = new Map();   // sessionId -> true while its background attach runs
+const ATTACH_DRAFT_INSTRUCTION = "จากรูปนี้ เขียน PROMPT ภาษาอังกฤษบรรทัดเดียวสำหรับสั่ง gen ภาพ";
+
+async function processAssistantAttach(sessionId, attachId, absPath, originalName) {
+  const delayMs = Number(process.env.ASSISTANT_ATTACH_DELAY_MS || 0);
+  if (Number.isFinite(delayMs) && delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+  if (!fs.existsSync(absPath)) {
+    try {
+      const gone = assistantChats.get(sessionId);
+      if (gone) assistantChats.save(sessionId, { pendingAttach: null, attachError: "แนบภาพไม่สำเร็จ" });
+    } catch (_) { /* best effort */ }
+    return;
+  }
+  const stillCurrent = () => {
+    try {
+      const s = assistantChats.get(sessionId);
+      return !!(s && s.pendingAttach && String(s.pendingAttach.attachId || "") === String(attachId));
+    } catch { return false; }
+  };
+  // Caption stage (same helper as /api/caption: mock/cache/HEIC/models).
+  let caption = "";
+  try {
+    caption = await captionImageToPrompt(absPath, originalName);
+  } catch (_) { caption = ""; }
+  if (!String(caption || "").trim()) {
+    try { assistantChats.save(sessionId, { pendingAttach: null, attachError: "อ่านภาพไม่สำเร็จ" }); } catch (_) { /* best effort */ }
+    try { fs.rmSync(absPath, { force: true }); } catch (_) { /* ignore */ }
+    return;
+  }
+  const line = "ผู้ใช้อัปโหลดรูป: " + String(caption).trim();
+  if (stillCurrent()) {
+    try {
+      const fresh = assistantChats.get(sessionId);
+      const imageContext = [...(fresh.imageContext || [])];
+      if (!imageContext.includes(line)) imageContext.push(line);
+      assistantChats.save(sessionId, {
+        imageContext: imageContext.slice(-50),
+        pendingAttach: { attachId, fileName: originalName || "", phase: "draft", updatedAt: new Date().toISOString() },
+      });
+    } catch (_) { /* best effort; draft step re-checks */ }
+  }
+  // Draft stage (same LLM core as /api/chat-reply + shared PROMPT extractor).
+  let draft = "";
+  try {
+    const reply = await chatReplyText({
+      sessionId,
+      messages: [{ role: "user", text: ATTACH_DRAFT_INSTRUCTION }],
+      imageContext: [line],
+      quotedText: "",
+    });
+    draft = extractAssistantPrompt(reply);
+  } catch (_) { draft = ""; }
+  try { fs.rmSync(absPath, { force: true }); } catch (_) { /* ignore */ }
+  if (!String(draft || "").trim()) {
+    try { assistantChats.save(sessionId, { pendingAttach: null, attachError: "เตรียม prompt ไม่สำเร็จ" }); } catch (_) { /* best effort */ }
+    return;
+  }
+  draft = String(draft).trim();
+  try {
+    const fresh = assistantChats.get(sessionId);
+    if (!fresh) return;
+    if ((fresh.messages || []).some((m) => m && m.attachId === attachId && m.draftSnapshot)) {
+      assistantChats.save(sessionId, { pendingAttach: null });   // idempotent: already posted
+      return;
+    }
+    const message = {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      text: "เตรียม prompt จากภาพนี้แล้ว 👇",
+      createdAt: Date.now(),
+      hasDraft: true,
+      draftSnapshot: draft,
+      attachId,
+      source: "assistant",
+    };
+    const imageContext = [...(fresh.imageContext || [])];
+    if (!imageContext.includes(line)) imageContext.push(line);
+    const patch = {
+      messages: [...(fresh.messages || []), message],
+      imageContext: imageContext.slice(-50),
+      pendingAttach: null,
+      attachError: "",
+    };
+    if (!String(fresh.draftPrompt || "").trim()) patch.draftPrompt = draft;   // newer user-driven draft wins
+    assistantChats.save(sessionId, patch);
+  } catch (_) { /* best effort */ }
+}
+
+app.post("/api/assistant-chats/:id/attach", uploadCaption.single("image"), async (req, res) => {
+  try {
+    const id = req.params.id;
+    if (!assistantChats.isValidId(id)) return res.status(400).json({ error: "invalid id" });
+    const session = assistantChats.get(id);
+    if (!session) return res.status(404).json({ error: "assistant chat not found" });
+    const file = req.file;
+    if (!file) return res.status(400).json({ error: "image required" });
+    const clientAttachId = String((req.body && req.body.clientAttachId) || "");
+    if (!ATTACH_ID_RE.test(clientAttachId)) return res.status(400).json({ error: "invalid clientAttachId" });
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (!ATTACH_IMAGE_EXTS.has(ext)) return res.status(400).json({ error: "unsupported image type" });
+    if ((session.messages || []).some((m) => m && m.attachId === clientAttachId && m.draftSnapshot)) {
+      try { fs.rmSync(file.path, { force: true }); } catch (_) { /* ignore */ }
+      return res.json({ duplicate: true, attachId: clientAttachId });
+    }
+    if (attachTasks.has(id)) return res.status(409).json({ error: "busy" });
+    let dest = null;
+    try {
+      dest = path.join(assistantChats.sessionDir(id), "attach-" + clientAttachId + ext);
+      fs.renameSync(file.path, dest);
+    } catch {
+      try { fs.rmSync(file.path, { force: true }); } catch (_) { /* ignore */ }
+      return res.status(500).json({ error: "cannot store upload" });
+    }
+    const now = new Date().toISOString();
+    assistantChats.save(id, {
+      pendingAttach: { attachId: clientAttachId, fileName: file.originalname || "", phase: "caption", updatedAt: now },
+      attachError: "",
+    });
+    attachTasks.set(id, true);
+    void processAssistantAttach(id, clientAttachId, dest, file.originalname || "").catch(() => {}).finally(() => { attachTasks.delete(id); });
+    return res.status(202).json({ accepted: true, attachId: clientAttachId });
+  } catch (err) {
+    return res.status(500).json({ error: err && err.message ? err.message : "attach failed" });
   }
 });
 

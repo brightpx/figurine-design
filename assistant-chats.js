@@ -22,6 +22,18 @@ function clone(v) { return JSON.parse(JSON.stringify(v)); }
 function normalizeOwner(value) { return Array.from(String(value || "").trim()).slice(0, OWNER_MAX).join("").trim(); }
 function normalizeTitle(title) { return typeof title === "string" && title.trim() ? title.trim().slice(0, 80) : DEFAULT_TITLE; }
 
+function normalizePendingAttach(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const attachId = String(raw.attachId || "");
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(attachId)) return null;
+  return {
+    attachId,
+    fileName: String(raw.fileName || "").slice(0, 120),
+    phase: raw.phase === "draft" ? "draft" : "caption",
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+  };
+}
+
 function normalizeRecord(id, raw) {
   if (!raw || raw.id !== id) return null;
   const now = new Date().toISOString();
@@ -37,6 +49,8 @@ function normalizeRecord(id, raw) {
     presetId: typeof raw.presetId === "string" ? raw.presetId : "",
     resolution: raw.resolution == null ? 1024 : raw.resolution,
     source: "assistant",
+    pendingAttach: normalizePendingAttach(raw.pendingAttach),
+    attachError: typeof raw.attachError === "string" ? raw.attachError.slice(0, 500) : "",
   };
 }
 
@@ -100,6 +114,8 @@ function create(owner, title) {
     presetId: "",
     resolution: 1024,
     source: "assistant",
+    pendingAttach: null,
+    attachError: "",
   };
   persist(session);
   return clone(session);
@@ -112,6 +128,8 @@ function save(id, patch = {}) {
   if (Array.isArray(patch.messages)) session.messages = patch.messages;
   if (typeof patch.draftPrompt === "string") session.draftPrompt = patch.draftPrompt.slice(0, 4000);
   if (Array.isArray(patch.imageContext)) session.imageContext = patch.imageContext.map(String).slice(-50);
+  if ("pendingAttach" in patch) session.pendingAttach = normalizePendingAttach(patch.pendingAttach);
+  if (typeof patch.attachError === "string") session.attachError = patch.attachError.slice(0, 500);
   if (typeof patch.title === "string") session.title = normalizeTitle(patch.title);
   if (typeof patch.presetId === "string") session.presetId = patch.presetId.slice(0, 100);
   if (patch.resolution !== undefined) session.resolution = patch.resolution;
@@ -132,4 +150,11 @@ function remove(id) {
   return !fs.existsSync(file);
 }
 
-module.exports = { get, list, create, save, remove, normalizeOwner, isValidId };
+function sessionDir(id) {
+  assertValidId(id);
+  const d = path.join(dir(), id);
+  fs.mkdirSync(d, { recursive: true });
+  return d;
+}
+
+module.exports = { get, list, create, save, remove, sessionDir, normalizeOwner, isValidId };

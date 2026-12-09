@@ -523,20 +523,50 @@
       return fallback;
     } catch (_) { return null; }
   }
-  async function maybeResumePendingCaption() {
-    const stash = readPendingImageStash();
-    if (!stash || !session || !session.id) return false;
-    if (stash.sessionId && String(stash.sessionId) !== String(session.id)) { clearPendingImageStash(); return false; }
-    if (stash.thumbUrl) pendingThumbUrl = String(stash.thumbUrl);
-    const file = await fileFromStash(stash);
-    if (!file) { clearPendingImageStash(); return false; }
-    if (stash.captionLine) {
+  // Post-reload resume for the server-side batch pipeline: a persisted
+  // pendingAttach means the server is still working (skeleton + poll).
+  // A stale pending entry with no live task behind it falls back to a
+  // one-time re-upload when we still hold the file/stash.
+  async function resumeServerAttach() {
+    if (!session || !session.id || attachPoll) return false;
+    const pending = session.pendingAttach;
+    if (!pending || !pending.attachId) {
+      // No server work to follow: drop another session's leftover stash so it
+      // never resumes here (matches the pre-batch foreign-session rule).
       try {
-        const key = await sha256(file);
-        imageCaptionCache.set(key, String(stash.captionLine).replace(/^ผู้ใช้อัปโหลดรูป:\s*/, ""));
-      } catch (_) { /* cache seeding is best-effort */ }
+        const stash = readPendingImageStash();
+        if (stash && stash.sessionId && String(stash.sessionId) !== String(session.id)) clearPendingImageStash();
+      } catch (_) { /* best-effort */ }
+      return false;
     }
-    beginAttachCaption(file);
+    if ((session.messages || []).some((m) => m && String(m.attachId || "") === String(pending.attachId) && m.draftSnapshot)) return false;
+    loadingPhase = pending.phase === "draft" ? "draft" : "caption";
+    showPendingBubble(loadingLabel() + "…");
+    showNotice(loadingPhase === "draft" ? "กำลังเตรียม prompt..." : "กำลังอ่านภาพ...");
+    let file = pendingFile || null;
+    if (!file) {
+      const stash = readPendingImageStash();
+      if (stash && String(stash.sessionId || "") === String(session.id) && String(stash.attachId || "") === String(pending.attachId)) {
+        file = await fileFromStash(stash);
+      } else if (stash && String(stash.sessionId || "") !== String(session.id)) {
+        clearPendingImageStash();   // another session's stash never resumes here
+      }
+    }
+    const updatedAt = Date.parse(pending.updatedAt || "") || 0;
+    if (Date.now() - updatedAt > ATTACH_STALE_MS) {
+      // Stuck/dead server task: re-upload once under the same attachId when
+      // we still hold the file, then poll for the outcome like a fresh upload.
+      if (file) {
+        try { await uploadAttachFile(file, String(pending.attachId)); } catch (_) { /* poll surfaces the outcome */ }
+        startAttachPoll(String(pending.attachId), file);
+        attachPoll.reuploaded = true;
+        return true;
+      }
+      showNotice("งานที่ค้างไว้หมดอายุแล้ว ลองแนบภาพอีกครั้งครับ");
+      hideCaptionLoading();
+      return false;
+    }
+    startAttachPoll(String(pending.attachId), file);
     return true;
   }
 
@@ -545,7 +575,7 @@
   // once instead of leaving an invisible draft behind.
   async function healOrphanDraft() {
     if (!session || !session.id || !session.draftPrompt) return;
-    if (pendingCaptionPromise || pendingDraftPromise) return;   // resume will post it
+    if (attachPoll) return;   // an upload poll will post its own bubble
     const draft = String(session.draftPrompt);
     const has = (session.messages || []).some((m) => m && m.role === "assistant" &&
       m.draftSnapshot && String(m.draftSnapshot) === draft);
@@ -562,7 +592,7 @@
   const api = {
     GEN_COMMANDS, matchGenCommand, extractPromptDraft, planSend, combineSentWithDraft,
     render, requestChatReply, setReplyTarget, clearReplyTarget, renderQuoteBar, excerpt,
-    openSession, createSession, pollJobOnce, trackJob, stopAllJobPollers, maybeResumeHiddenWork,
+    openSession, createSession, pollJobOnce, trackJob, stopAllJobPollers,
   };
   if (root) root.AssistantChat = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
@@ -572,8 +602,6 @@
   let session = null;
   let sessionEpoch = 0;   // bumped on session switch/clear/delete; in-flight attach work checks it
   let pendingFile = null;
-  let pendingCaptionPromise = null;
-  let pendingDraftPromise = null;   // in-flight background PROMPT derivation for the attached image
   let presets = [];
   let creationChain = Promise.resolve();
   const imageCaptionCache = new Map();   // file sha256 -> English caption
@@ -710,9 +738,8 @@
       return;
     }
     stopAllJobPollers();
+    stopAttachPoll();
     sessionEpoch++;
-    pendingCaptionPromise = null;
-    pendingDraftPromise = null;
     if (session && String(session.id || "") === String(id)) {
       await loadSessions();   // active deleted: newest remaining, or fresh when none
     } else {
@@ -756,12 +783,9 @@
     }
     clearArmedTimer = 0;
     stopAllJobPollers();
+    stopAttachPoll();
     sessionEpoch++;
     pendingFile = null;
-    pendingCaptionPromise = null;
-    pendingDraftPromise = null;
-    hiddenDeath = false;
-    resumedFile = null;
     clearPendingImageStash();   // cleared conversation has nothing to resume
     hideCaptionLoading();
     session.messages = [];
@@ -776,6 +800,7 @@
   async function openSession(id) {
     replyTargetId = null;   // session switching clears reply target
     stopAllJobPollers();   // stale pollers never follow into another session
+    stopAttachPoll();
     sessionEpoch++;
     renderQuoteBar();
     session = await requestJson("/api/assistant-chats/" + encodeURIComponent(id));
@@ -790,6 +815,7 @@
   async function createSession() {
     replyTargetId = null;   // new session clears reply target
     stopAllJobPollers();
+    stopAttachPoll();
     sessionEpoch++;
     renderQuoteBar();
     session = await requestJson("/api/assistant-chats", {
@@ -964,61 +990,146 @@
     try { return await promise; } finally { captionInFlight.delete(key); }
   }
 
-  // One background PROMPT derivation per attached image: focused instruction +
-  // attach caption as the image context; the PROMPT block becomes the session
-  // draft (silent, no message). Never throws; draft failure keeps the caption.
-  async function draftPromptForCaption(captionLine, draftSession, draftEpoch) {
-    const caption = String(captionLine || "").replace(/^ผู้ใช้อัปโหลดรูป:\s*/, "").trim();
-    if (!caption) return "";
-    const target = draftSession || session;
-    const result = await requestChatReply(target && target.id,
-      [{ role: "user", text: "จากรูปนี้ เขียน PROMPT ภาษาอังกฤษบรรทัดเดียวสำหรับสั่ง gen ภาพ" }],
-      [caption], "");
-    const draft = extractPromptDraft(String(result && result.text ? result.text : ""));
-    if (draft && target && session === target && draftEpoch === sessionEpoch) {
-      session.draftPrompt = draft;
-      try { await persist(); } catch (error) { showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)); }
-    }
-    return draft;
-  }
-
   function imageContextLine(caption) { return "ผู้ใช้อัปโหลดรูป: " + String(caption || "").trim(); }
 
-  // ---- App-switch survival (mobile) --------------------------------------
-  // Switching apps suspends the tab and the browser aborts in-flight
-  // fetches: the caption/draft chain dies with "Failed to fetch" and the
-  // skeleton is gone when the user returns. Track that case and transparently
-  // resume once (per attached file) when the tab becomes visible again.
-  let hiddenDeath = false;
-  let resumedFile = null;
-  function markHiddenDeath() {
-    try {
-      if (doc && doc.visibilityState === "hidden") hiddenDeath = true;
-    } catch (_) { /* noop */ }
-  }
-  async function maybeResumeHiddenWork() {
-    if (!hiddenDeath || !pendingFile) return false;
-    if (pendingCaptionPromise || pendingDraftPromise) return false;
-    if (resumedFile === pendingFile) return false;   // one auto-resume per attach
-    if (session && session.draftPrompt) return false;   // draft already ready
-    hiddenDeath = false;
-    resumedFile = pendingFile;
-    showNotice("กลับมาทำต่อให้ครับ...");
-    beginAttachCaption(pendingFile);
-    return true;
+  // ---- Server-side batch attach (close the page anytime) ----------------
+  // The client only uploads once, then polls the session until the server
+  // posts the draft message (or reports attachError). Caption + draft run
+  // server-side, so reloads/closed tabs never kill the work; the poll
+  // resumes from the persisted pendingAttach after a refresh.
+  const ATTACH_POLL_MS = 3000;
+  const ATTACH_TIMEOUT_MS = 10 * 60 * 1000;
+  const ATTACH_STALE_MS = 5 * 60 * 1000;   // older pending work is treated as dead
+  let attachPoll = null;   // {attachId, sessionId, startedAt, timer, file, reuploaded, ...flags}
+
+  function stopAttachPoll() {
+    if (attachPoll && attachPoll.timer && typeof clearTimeout === "function") {
+      try { clearTimeout(attachPoll.timer); } catch (_) { /* noop */ }
+    }
+    attachPoll = null;
   }
 
-  // Shared attach entry: picker change AND post-reload resume both funnel
-  // here so the skeleton, cache, draft derivation and stash stay identical.
+  function scheduleAttachPoll() {
+    const rec = attachPoll;
+    if (!rec || typeof setTimeout !== "function") return;
+    try {
+      rec.timer = setTimeout(() => { void attachPollLoop().catch(() => {}); }, ATTACH_POLL_MS);
+    } catch (_) { /* single poll already ran; loop simply stops */ }
+  }
+
+  // Merge the server session into local state; true when anything changed.
+  function mergeServerSession(fresh) {
+    if (!fresh || session && String(fresh.id || "") !== String(session.id || "")) return false;
+    let changed = false;
+    try {
+      if (Array.isArray(fresh.messages) && JSON.stringify(fresh.messages) !== JSON.stringify(session.messages || [])) {
+        session.messages = fresh.messages; changed = true;
+      }
+      if (typeof fresh.draftPrompt === "string" && fresh.draftPrompt !== (session.draftPrompt || "")) {
+        session.draftPrompt = fresh.draftPrompt; changed = true;
+      }
+      if (Array.isArray(fresh.imageContext) && JSON.stringify(fresh.imageContext) !== JSON.stringify(session.imageContext || [])) {
+        session.imageContext = fresh.imageContext; changed = true;
+      }
+    } catch (_) { /* compare failed; render anyway */ changed = true; }
+    session.pendingAttach = fresh.pendingAttach || null;
+    session.attachError = typeof fresh.attachError === "string" ? fresh.attachError : "";
+    return changed;
+  }
+
+  async function pollAttachOnce() {
+    const rec = attachPoll;
+    if (!rec || !session || String(session.id || "") !== String(rec.sessionId)) return "stopped";
+    let fresh = null;
+    try {
+      fresh = await requestJson("/api/assistant-chats/" + encodeURIComponent(String(rec.sessionId)));
+    } catch (_) { return "retry"; }   // transient; keep polling until the timeout
+    if (!fresh || String(fresh.id || "") !== String(rec.sessionId)) return "stopped";
+    if (mergeServerSession(fresh)) render(session.messages);
+    const draftMsg = (session.messages || []).find((m) => m && String(m.attachId || "") === String(rec.attachId) && m.draftSnapshot);
+    if (draftMsg) {
+      if (!rec.readyNoticed) { rec.readyNoticed = true; showNotice("เตรียม prompt แล้ว พิมพ์เจนเลยเพื่อสร้าง"); }
+      hideCaptionLoading();
+      render(session.messages);
+      return "done";
+    }
+    if (session.attachError && !rec.errorShown) {
+      rec.errorShown = true;
+      showNotice(session.attachError);
+      hideCaptionLoading();
+      render(session.messages);
+      return "stopped";
+    }
+    const pending = session.pendingAttach;
+    if (pending && String(pending.attachId || "") === String(rec.attachId)) rec.sawPending = true;
+    if (!pending || String(pending.attachId || "") !== String(rec.attachId)) {
+      // A record we previously saw vanished mid-flight: re-upload once under
+      // the same id; a record never seen means nothing to recover, stop.
+      if (rec.file && rec.sawPending && !rec.reuploaded) {
+        rec.reuploaded = true;
+        void uploadAttachFile(rec.file, rec.attachId).catch(() => {});
+        return "retry";
+      }
+      if (!rec.lostNoticed) { rec.lostNoticed = true; showNotice("ไม่พบงานที่อัปโหลด ลองแนบภาพอีกครั้งครับ"); }
+      hideCaptionLoading();
+      render(session.messages);
+      return "stopped";
+    }
+    loadingPhase = pending.phase === "draft" ? "draft" : "caption";
+    // Refresh the phase label only while the skeleton is up (a send may
+    // have dismissed it; the poll keeps working silently either way).
+    if (pendingActive) { pendingLabel = loadingLabel() + "…"; updatePendingLabel(pendingLabel); }
+    return "retry";
+  }
+
+  async function attachPollLoop() {
+    const rec = attachPoll;
+    if (!rec) return;
+    if (!session || String(session.id || "") !== String(rec.sessionId)) { if (attachPoll === rec) stopAttachPoll(); return; }
+    if (Date.now() - rec.startedAt > ATTACH_TIMEOUT_MS) {
+      if (attachPoll === rec) stopAttachPoll();
+      hideCaptionLoading();
+      showNotice("หมดเวลารอผล ลองแนบภาพอีกครั้งครับ");
+      render(session.messages);
+      return;
+    }
+    let outcome = "retry";
+    try { outcome = await pollAttachOnce(); } catch (_) { outcome = "retry"; }
+    if (outcome === "retry" && attachPoll === rec && session && String(session.id || "") === String(rec.sessionId)) {
+      scheduleAttachPoll();
+    } else if (attachPoll === rec) {
+      stopAttachPoll();
+    }
+  }
+
+  function startAttachPoll(attachId, file) {
+    stopAttachPoll();
+    if (!session || !session.id) return;
+    attachPoll = { attachId: String(attachId), sessionId: session.id, startedAt: Date.now(), timer: 0, file: file || null, reuploaded: false };
+    void pollAttachOnce().catch(() => {});
+    scheduleAttachPoll();
+  }
+
+  async function uploadAttachFile(file, attachId) {
+    const form = new FormData();
+    form.append("image", file, (file && file.name) || "assistant-image.png");
+    form.append("clientAttachId", String(attachId));
+    const result = await requestJson("/api/assistant-chats/" + encodeURIComponent(session.id) + "/attach", { method: "POST", body: form });
+    if (!result || (!result.accepted && !result.duplicate)) throw new Error("upload rejected");
+    return result;
+  }
+
+  // Shared attach entry: picker change funnels here — thumbnail + skeleton
+  // immediately, one POST, then the poll loop tracks the server batch job.
   function beginAttachCaption(file) {
-    if (!file) { hideCaptionLoading(); return; }
+    if (!file || !session || !session.id) { hideCaptionLoading(); return; }
+    stopAttachPoll();
     pendingFile = file;
-    pendingCaptionPromise = null;
-    pendingDraftPromise = null;
     pendingThumbUrl = "";
     stashFile(file);   // reload survival; quota failures silently skip resume
+    stashPendingImage({ attachId: "" });
     // Thumbnail first (fast, local): the skeleton shows the small image
-    // immediately, then caption + draft derivation stream behind it.
+    // immediately, then the server batch job streams the draft behind it.
     makeThumbDataUrl(file, 320).then((url) => {
       if (url && file === pendingFile) {
         pendingThumbUrl = url;
@@ -1026,72 +1137,35 @@
         if (pendingActive) showPendingBubble(pendingLabel);
       }
     }).catch(() => {});
-    // Auto-caption once per file hash; send reuses cache / in-flight promise.
-    // A background PROMPT derivation follows the caption (loader spans both).
-    const draftSession = session;
-    const draftEpoch = sessionEpoch;
     loadingPhase = "caption";
     showCaptionLoading();
-    pendingCaptionPromise = captionFile(file).then((caption) => {
-      if (caption) stashPendingImage({ captionLine: imageContextLine(caption) });
-      return imageContextLine(caption);
+    showNotice("กำลังอัปโหลดภาพ...");
+    const attachId = newId();
+    stashPendingImage({ attachId });
+    uploadAttachFile(file, attachId).then((result) => {
+      if (!result || (!result.accepted && !result.duplicate)) throw new Error("upload rejected");
+      showNotice("กำลังอ่านภาพ...");
+      startAttachPoll(attachId, file);
     }).catch((error) => {
-      markHiddenDeath();
-      showNotice("อ่านภาพไม่สำเร็จ: " + errorText(error)); return "";
-    });
-    pendingDraftPromise = pendingCaptionPromise.then((line) => {
-      // Stale attach work (session switched/cleared/deleted meanwhile) touches nothing.
-      if (!line || session !== draftSession || draftEpoch !== sessionEpoch) { hideCaptionLoading(); return ""; }
-      loadingPhase = "draft";
-      showDraftLoading();
-      showNotice("กำลังเตรียม prompt...");
-      return draftPromptForCaption(line, draftSession, draftEpoch).then(async (draft) => {
-        hideCaptionLoading();
-        // Fallback: the English caption itself is a usable prompt when the
-        // LLM does not return a PROMPT block. Never leave the user with
-        // "อ่านภาพแล้ว" and no visible prompt.
-        let finalDraft = String(draft || "").trim();
-        if (!finalDraft) {
-          finalDraft = String(line || "").replace(/^ผู้ใช้อัปโหลดรูป:\s*/, "").trim();
-        }
-        if (!finalDraft || session !== draftSession || draftEpoch !== sessionEpoch) {
-          if (finalDraft) showNotice("อ่านภาพแล้ว");
-          return finalDraft;
-        }
-        session.draftPrompt = finalDraft;
-        appendMessage("assistant", "เตรียม prompt จากภาพนี้แล้ว 👇", {
-          hasDraft: true, draftSnapshot: finalDraft, source: "assistant",
-        });
-        showNotice("เตรียม prompt แล้ว กด 🎨 สร้างภาพได้เลย");
-        try {
-          await persist();
-          clearPendingImageStash();   // settled: a reload must not re-derive + re-post
-        } catch (error) {
-          showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error));
-        }
-        return finalDraft;
-      }).catch(() => { hideCaptionLoading(); markHiddenDeath(); showNotice("อ่านภาพแล้ว"); return ""; });
-    });
-    // Settle bookkeeping: a finished chain must not look in-flight (that
-    // would block send's await-shortcut and the app-switch resume check).
-    // Identity-guarded so a newer attach is never cleared by an older one.
-    const capP = pendingCaptionPromise, draftP = pendingDraftPromise;
-    const clearIfCurrent = () => {
-      if (pendingCaptionPromise === capP) pendingCaptionPromise = null;
-      if (pendingDraftPromise === draftP) pendingDraftPromise = null;
-    };
-    capP.then(clearIfCurrent, clearIfCurrent);
-    draftP.then(clearIfCurrent, clearIfCurrent);
-    showNotice("กำลังอ่านภาพ...");
-    void pendingCaptionPromise.then((line) => { if (line && loadingPhase === "caption") showNotice("กำลังอ่านภาพ..."); });
-  }
-
-  function bindVisibilityResume() {
-    if (!doc || typeof doc.addEventListener !== "function") return;
-    doc.addEventListener("visibilitychange", () => {
-      try {
-        if (doc.visibilityState === "visible") void maybeResumeHiddenWork().catch(() => {});
-      } catch (_) { /* noop */ }
+      const msg = String((error && error.message) || "");
+      hideCaptionLoading();
+      if (/busy/i.test(msg)) {
+        showNotice("กำลังอ่านภาพอยู่แล้ว");
+        // Another attach is in flight server-side; discover it and follow
+        // its outcome instead of uploading again (no retry storm).
+        void (async () => {
+          try {
+            const fresh = await requestJson("/api/assistant-chats/" + encodeURIComponent(session.id));
+            if (fresh && fresh.pendingAttach && fresh.pendingAttach.attachId) {
+              mergeServerSession(fresh);
+              render(session.messages);
+              startAttachPoll(String(fresh.pendingAttach.attachId), file);
+            }
+          } catch (_) { /* poll loop was never started; nothing to follow */ }
+        })();
+        return;
+      }
+      showNotice("แนบภาพไม่สำเร็จ: " + errorText(error));
     });
   }
 
@@ -1182,12 +1256,6 @@
     const hasText = text.length > 0;
     if (!hasImage && !hasText) return;
     showNotice("");
-    // A background attach draft may still be deriving: await the same
-    // in-flight promise instead of racing it, so gen uses the fresh draft.
-    if (pendingDraftPromise) {
-      try { await pendingDraftPromise; } catch (_) { /* draft failure never breaks send */ }
-      pendingDraftPromise = null;
-    }
     const plan = planSend({ text, hasImage, hasText, draftPrompt: session.draftPrompt || "" });
     const draftBefore = session.draftPrompt || "";
     const replyTo = replyTargetId ? String(replyTargetId) : "";
@@ -1199,10 +1267,6 @@
     // Snapshot + clear composer; reply target clears only after a real send.
     if (input) input.value = "";
     pendingFile = null;
-    pendingCaptionPromise = null;
-    pendingDraftPromise = null;
-    hiddenDeath = false;
-    resumedFile = null;
     clearPendingImageStash();   // file consumed by this send; nothing to resume
     hideCaptionLoading();
     if (attach) attach.value = "";
@@ -1222,7 +1286,7 @@
       let imageContextForTurn = [];
       if (hasImage) {
         try {
-          const caption = await captionFile(file);   // cache per hash; in-flight shared with attach
+          const caption = await captionFile(file);   // per-file cache; send-time describe path
           const line = imageContextLine(caption);
           imageContextForTurn = [line];
           if (!session.imageContext) session.imageContext = [];
@@ -1285,7 +1349,6 @@
   function bind() {
     const form = byId("assistantComposer");
     if (form) form.addEventListener("submit", (event) => { event.preventDefault(); void send(); });
-    bindVisibilityResume();
     // Best-effort flush when the page hides/closes: an unsaved bubble plus
     // a reload is exactly how content silently vanishes on flaky links.
     const flushOnHide = () => { try { void persist().catch(() => {}); } catch (_) { /* noop */ } };
@@ -1306,10 +1369,6 @@
     if (attachButton && attach) attachButton.addEventListener("click", () => attach.click());
     if (attach) attach.addEventListener("change", () => {
       pendingFile = attach.files ? (Array.from(attach.files)[0] || null) : null;
-      pendingCaptionPromise = null;
-      pendingDraftPromise = null;
-      hiddenDeath = false;   // new attach = new attempt budget
-      resumedFile = null;
       if (pendingFile) beginAttachCaption(pendingFile);
       else hideCaptionLoading();
     });
@@ -1337,7 +1396,7 @@
     bind();
     await Promise.all([loadPresets(), loadSessions()]);
     render(session ? session.messages : []);
-    try { await maybeResumePendingCaption(); } catch (_) { /* resume is best-effort */ }
+    try { await resumeServerAttach(); } catch (_) { /* resume is best-effort */ }
     try { await healOrphanDraft(); } catch (_) { /* self-heal is best-effort */ }
     void main();
   }

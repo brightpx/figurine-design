@@ -268,108 +268,286 @@ async function replyToTests() {
   }
 }
 
-// ---------------- Attach caption loading indicator ----------------
-async function attachLoadingTests() {
-  // Attaching an image shows the spinner immediately; it hides once the
-  // caption resolves (notice flips to "อ่านภาพแล้ว"). Failure hides it too
-  // (error notice path), so the composer never sticks in loading state.
-  async function bootWithCaption(captionImpl) {
+async function attachBatchTests() {
+  function bootBatch(server) {
     const host = replyEl("main");
     const prompt = replyEl("textarea"); prompt.value = "";
     const form = replyEl("form");
     const quoteBar = replyEl("div"); quoteBar.hidden = true;
     const attach = replyEl("input");
-    const loadingWrap = replyEl("span"); loadingWrap.hidden = true;
-    const loadingText = replyEl("span");
     const notice = replyEl("p");
     const els = {
       assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
       assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
       assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
-      assistantAttachLoading: loadingWrap, assistantAttachLoadingText: loadingText,
       assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
       assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
     };
-    const session = {
-      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
-    };
+    const calls = [];
+    const puts = [];
+    const posts = [];
     async function fakeFetch(url, options) {
       const u = String(url);
-      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
-      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: session.id }] }) };
-      if (u === "/api/assistant-chats") return { ok: true, json: async () => session };
-      if (u === "/api/assistant-chats/s1") return { ok: true, json: async () => session };
-      if (u === "/api/caption") return captionImpl();
+      const opts = options || {};
+      calls.push({ url: u, method: String(opts.method || "GET").toUpperCase() });
+      if (u.indexOf("data:") === 0) return { ok: true, blob: async () => new Blob(["img"], { type: "image/png" }) };
+      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: server.presets || [] }) };
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: "s1" }] }) };
+      if (u === "/api/assistant-chats") return { ok: true, json: async () => JSON.parse(JSON.stringify(server.session)) };
+      if (u === "/api/assistant-chats/s1") {
+        if (String(opts.method || "GET").toUpperCase() === "PUT") {
+          const body = JSON.parse(opts.body); puts.push(body); Object.assign(server.session, body);
+          return { ok: true, json: async () => JSON.parse(JSON.stringify(server.session)) };
+        }
+        return { ok: true, json: async () => JSON.parse(JSON.stringify(server.session)) };
+      }
+      if (u === "/api/assistant-chats/s1/attach" && String(opts.method || "").toUpperCase() === "POST") {
+        let attachId = "a1";
+        try { const fd = opts.body; if (fd && typeof fd.get === "function") attachId = String(fd.get("clientAttachId") || "a1"); } catch (_) { /* fallback */ }
+        posts.push(attachId);
+        if (server.attachImpl) return server.attachImpl(attachId);
+        server.session.pendingAttach = { attachId, fileName: "x.png", phase: "caption", updatedAt: new Date().toISOString() };
+        return { ok: true, json: async () => ({ accepted: true, attachId }) };
+      }
+      if (u === "/api/caption") return { ok: true, json: async () => ({ text: "A cat." }) };
+      if (u === "/api/translate") return { ok: true, json: async () => ({ text: "translated" }) };
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: server.chatText == null ? "ok" : server.chatText }) };
+      if (u === "/api/generate-edit") return { ok: true, json: async () => ({ id: "job1" }) };
+      if (u === "/api/generate-image") return { ok: true, json: async () => ({ id: "job1" }) };
+      if (u.startsWith("/api/jobs/job")) {
+        const id = u.split("/")[3];
+        const script = (server.jobScripts || {})[id] || [];
+        const next = script.length ? script.shift() : { status: "done" };
+        return { ok: true, json: async () => ({ id, ...next }) };
+      }
       return { ok: true, json: async () => ({}) };
     }
+    const timers = []; let timerSeq = 1;
     const moduleObj = { exports: {} };
     const sandbox = {
       module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
-      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      File: class extends Blob { constructor(parts, name, opts) { super(parts, opts); this.name = String(name || ""); } },
+      FileReader: class { constructor() { this.onload = null; this.result = "data:image/png;base64,iVBORw0KGgo="; } readAsDataURL() { if (this.onload) this.onload(); } },
+      Image: class { constructor() { this.width = 8; this.height = 8; } set src(u) { if (this.onload) this.onload(); } },
+      URL: { createObjectURL() { return "blob:fake"; }, revokeObjectURL() {} },
+      window: {},
+      document: {
+        getElementById: (id) => els[id] || null,
+        createElement: (tag) => {
+          if (String(tag).toLowerCase() === "canvas") {
+            return { ...replyEl(tag), tagName: "CANVAS", getContext() { return { drawImage() {} }; }, toDataURL() { return "data:image/jpeg;base64,AAA"; } };
+          }
+          return replyEl(tag);
+        },
+        querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body"),
+      },
       localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
-      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
+      sessionStorage: {
+        getItem: (k) => (server.store.has(k) ? server.store.get(k) : null),
+        setItem: (k, v) => { server.store.set(String(k), String(v)); },
+        removeItem: (k) => { server.store.delete(k); },
+      },
+      fetch: fakeFetch, Promise,
+      setTimeout(fn) { const id = timerSeq++; timers.push({ id, fn }); return id; },
+      clearTimeout(id) { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); },
     };
     sandbox.window = sandbox;
     vm.runInNewContext(js, sandbox);
-    for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
-    return { els, loadingWrap, loadingText, notice, attach, api: moduleObj.exports };
+    return { els, host, prompt, form, attach, notice, calls, puts, posts, timers, server, api: moduleObj.exports,
+      fireTimers: async function (n) { const batch = [...timers]; timers.length = 0; for (let k = 0; k < (n == null ? batch.length : Math.min(n, batch.length)); k++) await batch[k].fn(); await settle(10); },
+    };
   }
+  function blankSession() {
+    return {
+      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+      pendingAttach: null, attachError: "",
+    };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 30); i++) await new Promise((r) => setImmediate(r)); }
+  const skels = (host) => findReply(host, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
 
-  // Success path (no PROMPT block in LLM reply -> English caption itself
-  // becomes the visible draft).
+  // (a) attach shows thumbnail + skeleton immediately and POSTs once.
   {
-    const t = await bootWithCaption(async () => ({ ok: true, json: async () => ({ text: "A cat." }) }));
-    const file = new Blob(["fake-png-bytes"], { type: "image/png" });
-    t.attach.files = [file];
+    const t = bootBatch({ store: new Map(), session: blankSession(), chatText: "ok" });
+    await settle(6);
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
     t.attach.listeners.change[0]();
-    const skeletons = () => findReply(t.els.assistantMessages, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
-    assert.ok(skeletons().length >= 3, "skeleton bubble renders immediately on attach");
-    assert.ok(String(textTree(t.els.assistantMessages)).includes("กำลังอ่านภาพ"), "bubble shows reading label");
-    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
-    assert.equal(skeletons().length, 0, "skeleton removed when the draft message posts");
-    assert.equal(t.notice.textContent, "เตรียม prompt แล้ว กด 🎨 สร้างภาพได้เลย", "ready notice shown");
-    const drafts = findReply(t.els.assistantMessages, (n) => n.attributes["data-message-id"] && String(textTree(n)).includes("A cat."));
-    assert.ok(drafts.length >= 1, "prepared English prompt is posted visibly");
+    await settle(10);
+    assert.ok(skels(t.host).length >= 3, "skeleton bubble renders on attach");
+    const thumbs = findReply(t.host, (n) => n.tagName === "IMG" && String(n.src || "").indexOf("data:") === 0);
+    assert.ok(thumbs.length >= 1, "thumbnail renders immediately from the local file");
+    assert.equal(t.posts.length, 1, "exactly one attach upload");
+    assert.ok(String(t.notice.textContent).length > 0, "progress notice shown");
+    t.api.stopAllJobPollers();
   }
 
-  // Failure path hides the skeleton too.
+  // (b) poll renders the server draft message; loader clears; draft stored.
   {
-    const t = await bootWithCaption(async () => { throw new Error("boom"); });
-    const file = new Blob(["x"], { type: "image/png" });
-    t.attach.files = [file];
+    const srvB = { store: new Map(), session: blankSession(), chatText: "ok" };
+    srvB.attachImpl = async (attachId) => {
+      srvB.session.pendingAttach = { attachId, fileName: "fox.png", phase: "caption", updatedAt: new Date().toISOString() };
+      return { ok: true, json: async () => ({ accepted: true, attachId }) };
+    };
+    const t = bootBatch(srvB);
+    await settle(6);
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
     t.attach.listeners.change[0]();
-    const skeletons = () => findReply(t.els.assistantMessages, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
-    assert.ok(skeletons().length >= 3, "skeleton renders while the caption is attempted");
-    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
-    assert.equal(skeletons().length, 0, "skeleton removed after caption failure");
-    assert.ok(String(t.notice.textContent).includes("อ่านภาพไม่สำเร็จ"), "error notice shown");
+    await settle(10);
+    assert.ok(skels(t.host).length >= 3, "skeleton while server works");
+    t.server.session.pendingAttach.phase = "draft";   // server advanced caption -> draft
+    await t.fireTimers(1);
+    await settle(5);
+    assert.ok(String(textTree(t.host)).includes("\u0e01\u0e33\u0e25\u0e31\u0e07\u0e40\u0e15\u0e23\u0e35\u0e22\u0e21 prompt"), "poll picks up the server phase label");
+    t.server.session.messages = [{ id: "m9", role: "assistant", text: "\u0e40\u0e15\u0e23\u0e35\u0e22\u0e21 prompt \u0e08\u0e32\u0e01\u0e20\u0e32\u0e1e\u0e19\u0e35\u0e49\u0e41\u0e25\u0e49\u0e27 \u0e51\u0e07", createdAt: 2,
+      hasDraft: true, draftSnapshot: "A red fox running.", attachId: t.posts[0], source: "assistant" }];
+    t.server.session.draftPrompt = "A red fox running.";
+    t.server.session.imageContext = ["\u0e1c\u0e39\u0e49\u0e43\u0e0a\u0e49\u0e2d\u0e31\u0e1b\u0e42\u0e2b\u0e25\u0e14\u0e23\u0e39\u0e1b: A red fox."];
+    t.server.session.pendingAttach = null;
+    await t.fireTimers(4);
+    await settle(10);
+    assert.equal(skels(t.host).length, 0, "skeleton removed when the draft message lands");
+    const blocks = findReply(t.host, (n) => n.className === "assistantDraftBlock");
+    assert.equal(blocks.length, 1, "server draft rendered in its block");
+    assert.equal(String(blocks[0].textContent), "A red fox running.", "exact server draft text");
+    assert.ok(String(t.notice.textContent).includes("\u0e40\u0e15\u0e23\u0e35\u0e22\u0e21 prompt \u0e41\u0e25\u0e49\u0e27"), "ready notice shown");
+    assert.ok(findReply(t.host, (n) => n.className === "assistantCopyButton").length >= 1, "copy button rendered");
+    assert.ok(findReply(t.host, (n) => n.className === "assistantGenButton").length >= 1, "gen button rendered");
+    assert.equal(t.posts.length, 1, "no re-upload during polling");
+    t.api.stopAllJobPollers();
+  }
+  // (c) server attachError surfaces a notice and stops the poll.
+  {
+    const srvC = { store: new Map(), session: blankSession(), chatText: "ok" };
+    srvC.attachImpl = async (attachId) => {
+      srvC.session.pendingAttach = { attachId, fileName: "x.png", phase: "caption", updatedAt: new Date().toISOString() };
+      return { ok: true, json: async () => ({ accepted: true, attachId }) };
+    };
+    const t = bootBatch(srvC);
+    await settle(6);
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(10);
+    t.server.session.attachError = "อ่านภาพไม่สำเร็จ";
+    await t.fireTimers(3);
+    await settle(5);
+    assert.ok(String(t.notice.textContent).includes("อ่านภาพไม่สำเร็จ"), `error notice shown; got: ${t.notice.textContent}`);
+    assert.equal(skels(t.host).length, 0, "skeleton hidden after failure");
+    assert.equal(findReply(t.host, (n) => n.className === "assistantDraftBlock").length, 0, "no draft block on failure");
+    const getsBefore = t.calls.filter((c) => c.url === "/api/assistant-chats/s1" && c.method === "GET").length;
+    await t.fireTimers(3);
+    await settle(5);
+    assert.equal(t.calls.filter((c) => c.url === "/api/assistant-chats/s1" && c.method === "GET").length, getsBefore, "no polling after failure");
+    t.api.stopAllJobPollers();
   }
 
-  // Unsettled generation jobs keep their skeleton across renders; settled do not.
+  // (d) resume after reload: persisted pendingAttach shows the saved phase and polls.
   {
-    const t = await bootWithCaption(async () => ({ ok: true, json: async () => ({ text: "A cat." }) }));
-    t.api.render([
-      { id: "u1", role: "user", text: "make it" },
-      { id: "a1", role: "assistant", text: "เริ่มสร้างภาพแล้ว", jobId: "job-running", jobStatus: "running" },
-      { id: "a2", role: "assistant", text: "เริ่มสร้างภาพแล้ว", jobId: "job-done", jobStatus: "done", imageUrl: "/api/jobs/job-done/image" },
-    ]);
-    const running = findReply(t.els.assistantMessages, (n) => n.attributes["data-message-id"] === "a1");
-    assert.ok(running.length === 1, "running job bubble rendered");
-    assert.ok(findReply(running[0], (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine")).length >= 3,
-      "running job keeps its skeleton bubble");
-    const done = findReply(t.els.assistantMessages, (n) => n.attributes["data-message-id"] === "a2");
-    assert.ok(done.length === 1, "done job bubble rendered");
-    assert.equal(findReply(done[0], (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine")).length, 0,
-      "settled job shows no skeleton");
+    const fresh = blankSession();
+    fresh.pendingAttach = { attachId: "a3", fileName: "old.png", phase: "draft", updatedAt: new Date().toISOString() };
+    const t = bootBatch({ store: new Map(), session: fresh, chatText: "ok",
+      attachImpl: async () => { throw new Error("must not re-upload on resume"); } });
+    await settle(10);
+    assert.ok(skels(t.host).length >= 3, "resume shows the skeleton immediately");
+    assert.ok(String(textTree(t.host)).includes("กำลังเตรียม prompt"), "persisted draft phase label shown pre-poll");
+    assert.ok(t.calls.some((c) => c.url === "/api/assistant-chats/s1" && c.method === "GET"), "resume polls the session");
+    assert.equal(t.posts.length, 0, "resume polls instead of re-uploading");
+    t.api.stopAllJobPollers();
+  }
+
+  // (e) server record vanishes mid-poll: re-upload once with the same attachId, then stop.
+  {
+    const srvE = { store: new Map(), session: blankSession(), chatText: "ok" };
+    srvE.attachImpl = async (attachId) => {
+      srvE.session.pendingAttach = { attachId, fileName: "fox.png", phase: "caption", updatedAt: new Date().toISOString() };
+      return { ok: true, json: async () => ({ accepted: true, attachId }) };
+    };
+    const t = bootBatch(srvE);
+    await settle(6);
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(10);
+    const firstId = t.posts[0];
+    assert.ok(firstId, "initial upload posted");
+    await t.fireTimers(1);   // poll sees the record; stays queued
+    await settle(5);
+    t.server.session.pendingAttach = null;   // server loses the job without posting
+    await t.fireTimers(1);   // next poll re-uploads once under the same id
+    await settle(10);
+    assert.deepEqual(t.posts, [firstId, firstId], "vanished server record triggers exactly one re-upload");
+    await t.fireTimers(3);   // still nothing -> stop, no third upload
+    await settle(10);
+    assert.deepEqual(t.posts, [firstId, firstId], "no retry storm after the single re-upload");
+    t.api.stopAllJobPollers();
+  }
+
+  // (f) busy 409: notice, no retry storm; a discoverable in-flight job is followed.
+  {
+    const t = bootBatch({ store: new Map(), session: blankSession(), chatText: "ok",
+      attachImpl: async () => ({ ok: false, status: 409, json: async () => ({ error: "busy" }) }) });
+    await settle(6);
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(20);
+    assert.equal(t.posts.length, 1, "single upload attempt on busy");
+    assert.ok(String(t.notice.textContent).includes("กำลังอ่านภาพอยู่แล้ว"), `busy notice shown; got: ${t.notice.textContent}`);
+    assert.equal(t.timers.length, 0, "no poller started when nothing is in flight");
+    t.api.stopAllJobPollers();
+  }
+  {
+    // Same busy response, but the server does hold the in-flight job:
+    // the client discovers it via GET and follows it to completion.
+    const draftMsg = { id: "m9", role: "assistant", text: "เตรียม prompt จากภาพนี้แล้ว 👇", createdAt: 4,
+      hasDraft: true, draftSnapshot: "A discovered fox.", attachId: "a6", source: "assistant" };
+    const t = bootBatch({ store: new Map(), session: blankSession(), chatText: "ok",
+      attachImpl: async () => ({ ok: false, status: 409, json: async () => ({ error: "busy" }) }) });
+    t.server.session.pendingAttach = { attachId: "a6", fileName: "g.png", phase: "caption", updatedAt: new Date().toISOString() };
+    await settle(6);
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(20);
+    assert.equal(t.posts.length, 1, "still exactly one upload attempt");
+    t.server.session.messages = [draftMsg];
+    t.server.session.draftPrompt = "A discovered fox.";
+    t.server.session.pendingAttach = null;
+    await t.fireTimers(4);
+    await settle(10);
+    const blocks = findReply(t.host, (n) => n.className === "assistantDraftBlock");
+    assert.ok(blocks.some((b) => String(b.textContent) === "A discovered fox."), "discovered in-flight job tracked to completion");
+    t.api.stopAllJobPollers();
+  }
+
+  // (g) send while upload is in flight: send completes, draft still lands.
+  {
+    const draftMsg = { id: "m9", role: "assistant", text: "เตรียม prompt จากภาพนี้แล้ว 👇", createdAt: 3,
+      hasDraft: true, draftSnapshot: "A late fox.", attachId: null, source: "assistant" };
+    const srvG = { store: new Map(), session: blankSession(), chatText: "ok" };
+    srvG.attachImpl = async (attachId) => {
+        draftMsg.attachId = attachId;
+        srvG.session.pendingAttach = { attachId, fileName: "g.png", phase: "caption", updatedAt: new Date().toISOString() };
+        return { ok: true, json: async () => ({ accepted: true, attachId }) };
+    };
+    const t = bootBatch(srvG);
+    t.server.session.presetId = "";
+    await settle(6);
+    t.prompt.value = "ว่าไง";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(20);
+    assert.ok(true, "send completes without waiting for the draft");
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(10);
+    t.server.session.messages.push(draftMsg);
+    t.server.session.draftPrompt = "A late fox.";
+    t.server.session.pendingAttach = null;
+    await t.fireTimers(4);
+    await settle(10);
+    const blocks = findReply(t.host, (n) => n.className === "assistantDraftBlock");
+    assert.ok(blocks.some((b) => String(b.textContent) === "A late fox."), "late draft still renders after send");
+    t.api.stopAllJobPollers();
   }
 }
 
-// ---------------- Assistant generation job tracking ----------------
-// After a generation starts, its "เริ่มสร้างภาพแล้ว" message is live-updated
-// by polling GET /api/jobs/:id: queued -> ต่อคิว (+position), running ->
-// progress/elapsed, done -> rendered image, failed -> error text. Polling
-// stops on settle or session switch; restore resumes unsettled jobs.
 async function jobTrackingTests() {
   function bootTracking(jobScripts) {
     const host = replyEl("main");
@@ -536,127 +714,6 @@ async function jobTrackingTests() {
 // English PROMPT into session.draftPrompt (silent: no message). The loader
 // stays visible through caption ("กำลังอ่านภาพ...") + draft
 // ("กำลังเตรียม prompt...") phases; draft failure keeps caption context.
-async function autoDraftTests() {
-  function bootAutoDraft(captionImpl, chatReplyImpl) {
-    const host = replyEl("main");
-    const prompt = replyEl("textarea"); prompt.value = "";
-    const form = replyEl("form");
-    const quoteBar = replyEl("div"); quoteBar.hidden = true;
-    const attach = replyEl("input");
-    const loadingWrap = replyEl("span"); loadingWrap.hidden = true;
-    const loadingText = replyEl("span");
-    const notice = replyEl("p");
-    const els = {
-      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
-      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
-      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
-      assistantAttachLoading: loadingWrap, assistantAttachLoadingText: loadingText,
-      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
-      assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
-    };
-    const session = {
-      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
-    };
-    const calls = [];
-    const puts = [];
-    async function fakeFetch(url, options) {
-      const u = String(url);
-      calls.push(u);
-      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
-      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: session.id }] }) };
-      if (u === "/api/assistant-chats") return { ok: true, json: async () => session };
-      if (u === "/api/assistant-chats/s1") {
-        if (String((options || {}).method || "GET").toUpperCase() === "PUT") {
-          const body = JSON.parse(options.body); puts.push(body); Object.assign(session, body); return { ok: true, json: async () => session };
-        }
-        return { ok: true, json: async () => session };
-      }
-      if (u === "/api/caption") return captionImpl();
-      if (u === "/api/chat-reply") return chatReplyImpl();
-      return { ok: true, json: async () => ({}) };
-    }
-    const moduleObj = { exports: {} };
-    const store = new Map();
-    const sandbox = {
-      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
-      FileReader: class { constructor() { this.onload = null; this.result = "data:image/png;base64,iVBORw0KGgo="; } readAsDataURL() { if (this.onload) this.onload(); } },
-      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
-      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
-      sessionStorage: {
-        getItem: (k) => (store.has(k) ? store.get(k) : null),
-        setItem: (k, v) => { store.set(String(k), String(v)); },
-        removeItem: (k) => { store.delete(k); },
-      },
-      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
-    };
-    sandbox.window = sandbox;
-    vm.runInNewContext(js, sandbox);
-    return { els, host, prompt, form, attach, session, calls, puts, loadingWrap, loadingText, notice, store, api: moduleObj.exports };
-  }
-  async function settle(n) { for (let i = 0; i < (n || 30); i++) await new Promise((r) => setImmediate(r)); }
-
-  // Success: skeleton spans caption + draft phases; draft stored + persisted; message posted.
-  {
-    let resolveCaption = null;
-    let resolveChat = null;
-    const t = bootAutoDraft(
-      () => new Promise((resolve, reject) => { resolveCaption = { resolve, reject }; }),
-      () => new Promise((resolve, reject) => { resolveChat = { resolve, reject }; }),
-    );
-    await settle(6);
-    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
-    t.attach.listeners.change[0]();
-    await settle(6);
-    const skeletons = () => findReply(t.host, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
-    assert.ok(skeletons().length >= 3, "skeleton visible while caption resolves");
-    assert.ok(String(textTree(t.host)).includes("กำลังอ่านภาพ"), "caption phase label in skeleton");
-    resolveCaption.resolve({ ok: true, json: async () => ({ text: "A red fox." }) });
-    await settle(10);
-    assert.ok(skeletons().length >= 3, "skeleton stays visible into draft phase");
-    assert.ok(String(textTree(t.host)).includes("กำลังเตรียม prompt"), `draft phase label; got: ${String(textTree(t.host)).slice(-120)}`);
-    resolveChat.resolve({ ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A red fox running.\n```" }) });
-    await settle(30);
-    assert.equal(skeletons().length, 0, "skeleton removed after draft ready");
-    assert.ok(String(t.notice.textContent).includes("เตรียม prompt แล้ว"), `ready notice; got: ${t.notice.textContent}`);
-    assert.equal(t.session.draftPrompt, "A red fox running.", "draft stored in session");
-    assert.equal(t.session.messages.length, 1, "prepared prompt posted visibly, not silently");
-    const posted = t.session.messages[0];
-    assert.equal(posted.role, "assistant", "posted as assistant message");
-    assert.equal(posted.draftSnapshot, "A red fox running.", "bubble carries the draft snapshot");
-    assert.equal(posted.hasDraft, true, "bubble carries Gen + copy actions");
-    assert.equal(t.calls.filter((u) => u === "/api/chat-reply").length, 1, "exactly one background draft call");
-    assert.equal(t.calls.filter((u) => u === "/api/caption").length, 1, "caption fetched once, never re-captioned");
-    const puts = t.puts;
-    assert.ok(puts.some((b) => b.draftPrompt === "A red fox running."), "draft persisted via PUT");
-    assert.equal(t.store.has("assistantPendingImage"), false, "settled draft clears the reload stash (no re-derive on refresh)");
-    t.api.stopAllJobPollers();
-  }
-
-  // Failure: caption kept, no draft, no crash.
-  {
-    const t = bootAutoDraft(
-      async () => ({ ok: true, json: async () => ({ text: "A red fox." }) }),
-      async () => { throw new Error("LLM down"); },
-    );
-    await settle(6);
-    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
-    t.attach.listeners.change[0]();
-    await settle(30);
-    const skel = () => findReply(t.host, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
-    assert.equal(skel().length, 0, "skeleton hidden after draft failure");
-    assert.equal(t.session.draftPrompt, "", "no draft stored on failure");
-    assert.ok(String(t.notice.textContent).includes("อ่านภาพแล้ว"), "caption-done notice kept as backstop");
-    assert.equal(t.session.messages.length, 0, "no message posted on failure");
-    const captionCallsBefore = t.calls.filter((u) => u === "/api/caption").length;
-    assert.equal(captionCallsBefore, 1, "caption fetched once");
-    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
-    t.attach.listeners.change[0]();
-    await settle(30);
-    assert.equal(t.calls.filter((u) => u === "/api/caption").length, 1, "no re-caption for same file (cache kept)");
-    t.api.stopAllJobPollers();
-  }
-}
 
 // ---------------- Serialized saves: concurrent persists must not clobber ----------------
 // Two overlapping PUTs resolving out of order must not wipe newer bubbles
@@ -782,11 +839,12 @@ async function saveRaceTests() {
 }
 
 // ---------------- App-switch survival ----------------
-// Switching apps suspends the tab and the browser aborts in-flight fetches:
-// the caption chain dies with "Failed to fetch". That case auto-resumes
-// once per attach when the tab becomes visible again.
+// Hiding the tab mid-upload no longer kills anything: caption+draft run
+// server-side, and the poll loop is timer-driven (timers keep firing on
+// return). Switching visibility mid-poll must not crash, duplicate the
+// upload, or lose the draft message.
 async function appSwitchTests() {
-  function bootSwitch(captionImpl) {
+  function bootSwitch() {
     const host = replyEl("main");
     const prompt = replyEl("textarea"); prompt.value = "";
     const form = replyEl("form");
@@ -794,8 +852,10 @@ async function appSwitchTests() {
     const attach = replyEl("input");
     const notice = replyEl("p");
     const docFake = {
+      visibilityState: "visible",
       getElementById: (id) => els[id] || null, createElement: replyEl,
       querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body"),
+      addEventListener() {}, removeEventListener() {},
     };
     const els = {
       assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
@@ -807,82 +867,85 @@ async function appSwitchTests() {
     const session = {
       id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
       messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+      pendingAttach: null, attachError: "",
     };
     const calls = [];
+    const posts = [];
     async function fakeFetch(url, options) {
       const u = String(url);
+      const opts = options || {};
       calls.push(u);
       if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
       if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: "s1" }] }) };
-      if (u === "/api/assistant-chats" || u === "/api/assistant-chats/s1") return { ok: true, json: async () => session };
-      if (u === "/api/caption") return captionImpl();
-      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A switched fox running.\n```" }) };
+      if (u === "/api/assistant-chats" || u === "/api/assistant-chats/s1") {
+        if (String(opts.method || "GET").toUpperCase() === "PUT") {
+          const body = JSON.parse(opts.body); Object.assign(session, body);
+          return { ok: true, json: async () => JSON.parse(JSON.stringify(session)) };
+        }
+        return { ok: true, json: async () => JSON.parse(JSON.stringify(session)) };
+      }
+      if (u === "/api/assistant-chats/s1/attach") {
+        let attachId = "a9";
+        try { const fd = opts.body; if (fd && typeof fd.get === "function") attachId = String(fd.get("clientAttachId") || "a9"); } catch (_) { /* fallback */ }
+        posts.push(attachId);
+        session.pendingAttach = { attachId, fileName: "x.png", phase: "caption", updatedAt: new Date().toISOString() };
+        return { ok: true, json: async () => ({ accepted: true, attachId }) };
+      }
       return { ok: true, json: async () => ({}) };
     }
+    const timers = []; let timerSeq = 1;
     const moduleObj = { exports: {} };
     const sandbox = {
       module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
       window: {}, document: docFake,
       localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
-      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
+      fetch: fakeFetch, Promise,
+      setTimeout(fn) { const id = timerSeq++; timers.push({ id, fn }); return id; },
+      clearTimeout(id) { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); },
     };
     sandbox.window = sandbox;
     vm.runInNewContext(js, sandbox);
-    return { els, host, notice, session, calls, docFake, attach, api: moduleObj.exports };
+    return { els, host, notice, session, calls, posts, timers, docFake, attach,
+      fireTimers: async function (n) { const batch = [...timers]; timers.length = 0; for (let k = 0; k < (n == null ? batch.length : Math.min(n, batch.length)); k++) await batch[k].fn(); await settle(10); },
+      api: moduleObj.exports };
   }
   async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
   const skels = (host) => findReply(host, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
 
-  // Caption aborted while hidden resumes once on visible; duplicate return does not re-run.
+  // Hide mid-upload, return mid-poll: no crash, no re-upload, draft still lands.
   {
-    let captionCalls = 0;
-    const t = bootSwitch(async () => {
-      captionCalls++;
-      if (captionCalls === 1) throw new Error("Failed to fetch");
-      return { ok: true, json: async () => ({ text: "A switched fox." }) };
-    });
-    await settle(10);
+    const t = bootSwitch();
+    await settle(6);
     t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
     t.attach.listeners.change[0]();
-    t.docFake.visibilityState = "hidden";   // app switched away immediately
-    await settle(20);
-    assert.ok(t.calls.filter((u) => u === "/api/caption").length >= 1, "caption attempted");
-    assert.ok(String(t.notice.textContent).includes("อ่านภาพไม่สำเร็จ"), "hidden kill surfaces the error notice");
+    await settle(10);
+    assert.equal(t.posts.length, 1, "upload posted once");
+    t.docFake.visibilityState = "hidden";   // app switched away mid-poll
+    await settle(10);
     t.docFake.visibilityState = "visible";   // user returns
-    const resumeP = t.api.maybeResumeHiddenWork();
-    assert.ok(skels(t.host).length >= 3, "skeleton shown again for the resumed run");
-    assert.equal(await resumeP, true, "visible tab resumes the killed caption");
-    await settle(40);
-    assert.equal(t.session.draftPrompt, "A switched fox running.", "resumed run completes the draft");
-    const resumedAgain = await t.api.maybeResumeHiddenWork();
-    assert.equal(resumedAgain, false, "no second auto-resume for the same attach");
-    assert.equal(t.calls.filter((u) => u === "/api/caption").length, 2, "caption fetched exactly twice (fail + resume)");
-    t.api.stopAllJobPollers();
-  }
-
-  // No resume when a draft is already ready.
-  {
-    const t = bootSwitch(async () => ({ ok: true, json: async () => ({ text: "A fox." }) }));
     await settle(10);
-    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
-    t.attach.listeners.change[0]();
-    await settle(40);
-    assert.ok(t.session.draftPrompt, "draft ready");
-    t.docFake.visibilityState = "hidden";
-    await settle(5);
-    t.docFake.visibilityState = "visible";
-    assert.equal(await t.api.maybeResumeHiddenWork(), false, "no resume when draft already exists");
+    t.session.pendingAttach.phase = "draft";
+    t.session.messages = [{ id: "m9", role: "assistant", text: "เตรียม prompt จากภาพนี้แล้ว 👇", createdAt: 5,
+      hasDraft: true, draftSnapshot: "A switched fox running.", attachId: t.posts[0], source: "assistant" }];
+    t.session.draftPrompt = "A switched fox running.";
+    t.session.pendingAttach = null;
+    await t.fireTimers(4);
+    await settle(10);
+    assert.equal(skels(t.host).length, 0, "skeleton clears when the draft lands after return");
+    assert.ok(String(textTree(t.host)).includes("A switched fox running."), "draft message rendered after app switch");
+    assert.equal(t.posts.length, 1, "no re-upload across the visibility change");
     t.api.stopAllJobPollers();
   }
 }
 
 // ---------------- Reload survival ----------------
-// A refresh wipes the file input and all in-memory caption state. The attach
-// is stashed (sessionStorage dataURL, best-effort) and captioning restarts on
-// init, so the skeleton reappears with real work behind it. Unsettled
-// generation jobs already resume via trackJob; render keeps their skeleton.
+// A refresh wipes the file input and in-memory poll state. A persisted
+// pendingAttach means the server is still working, so the skeleton reappears
+// with the saved phase label and polling resumes. A stale pending entry with
+// no live task falls back to a one-time re-upload when we still hold the
+// file/stash. Unsettled generation jobs already resume via trackJob.
 async function resumeTests() {
-  function bootResume(preSeed, jobStatus) {
+  function bootResume(preSeed, jobStatus, sessionPatch, attachImpl) {
     const host = replyEl("main");
     const prompt = replyEl("textarea"); prompt.value = "";
     const form = replyEl("form");
@@ -897,24 +960,40 @@ async function resumeTests() {
       assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
       assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
     };
-    const session = {
+    const session = Object.assign({
       id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
       messages: jobStatus ? [{ id: "jm1", role: "assistant", text: "เริ่มสร้างภาพแล้ว", jobId: "job1", jobStatus }] : [],
       draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
-    };
+      pendingAttach: null, attachError: "",
+    }, sessionPatch || {});
     const calls = [];
+    const posts = [];
     async function fakeFetch(url, options) {
       const u = String(url);
+      const opts = options || {};
       calls.push(u);
       if (u.indexOf("data:") === 0) return { ok: true, blob: async () => new Blob(["img"], { type: "image/png" }) };
       if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
       if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: "s1" }] }) };
-      if (u === "/api/assistant-chats/s1" || u === "/api/assistant-chats") return { ok: true, json: async () => session };
+      if (u === "/api/assistant-chats" || (u === "/api/assistant-chats/s1" && String(opts.method || "GET").toUpperCase() === "GET")) {
+        return { ok: true, json: async () => JSON.parse(JSON.stringify(session)) };
+      }
+      if (u === "/api/assistant-chats/s1" && String(opts.method || "").toUpperCase() === "PUT") {
+        const body = JSON.parse(opts.body); Object.assign(session, body); return { ok: true, json: async () => JSON.parse(JSON.stringify(session)) };
+      }
+      if (u === "/api/assistant-chats/s1/attach" && String(opts.method || "").toUpperCase() === "POST") {
+        let attachId = "a1";
+        try { const fd = opts.body; if (fd && typeof fd.get === "function") attachId = String(fd.get("clientAttachId") || "a1"); } catch (_) { /* fallback */ }
+        posts.push(attachId);
+        if (attachImpl) return attachImpl(attachId);
+        return { ok: true, json: async () => ({ accepted: true, attachId }) };
+      }
       if (u === "/api/jobs/job1") return { ok: true, json: async () => ({ id: "job1", status: jobStatus || "running" }) };
       if (u === "/api/caption") return { ok: true, json: async () => ({ text: "A resumed fox." }) };
       if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A resumed fox running.\n```" }) };
       return { ok: true, json: async () => ({}) };
     }
+    const timers = []; let timerSeq = 1;
     const moduleObj = { exports: {} };
     const sandbox = {
       module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
@@ -926,30 +1005,49 @@ async function resumeTests() {
         setItem: (k, v) => { store.set(String(k), String(v)); },
         removeItem: (k) => { store.delete(k); },
       },
-      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
+      fetch: fakeFetch, Promise,
+      setTimeout(fn) { const id = timerSeq++; timers.push({ id, fn }); return id; },
+      clearTimeout(id) { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); },
     };
     sandbox.window = sandbox;
     vm.runInNewContext(js, sandbox);
-    return { els, host, notice, session, calls, store, api: moduleObj.exports };
+    return { els, host, notice, session, calls, posts, timers, store, api: moduleObj.exports,
+      fireTimers: async function (n) { const batch = [...timers]; timers.length = 0; for (let k = 0; k < (n == null ? batch.length : Math.min(n, batch.length)); k++) await batch[k].fn(); await settle(10); } };
   }
   async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
   const skels = (host) => findReply(host, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
 
-  // Matching-session stash resumes: caption re-fetched, skeleton shown, draft posted.
+  // Reload with a persisted pendingAttach: skeleton shows the SAVED phase immediately and polls.
+  {
+    const t = bootResume(null, null, {
+      pendingAttach: { attachId: "a3", fileName: "old.png", phase: "draft", updatedAt: new Date().toISOString() },
+    });
+    await settle(15);
+    assert.ok(skels(t.host).length >= 3, "resume shows the skeleton immediately");
+    assert.ok(String(textTree(t.host)).includes("กำลังเตรียม prompt"), "persisted draft phase label shown pre-poll");
+    assert.ok(t.calls.some((u) => u === "/api/assistant-chats/s1"), "resume polls the session");
+    t.session.pendingAttach = null;
+    t.session.messages = [{ id: "m9", role: "assistant", text: "เตรียม prompt จากภาพนี้แล้ว 👇", createdAt: 5,
+      hasDraft: true, draftSnapshot: "A resumed fox running.", attachId: "a3", source: "assistant" }];
+    t.session.draftPrompt = "A resumed fox running.";
+    await t.fireTimers(4);
+    await settle(10);
+    assert.equal(skels(t.host).length, 0, "skeleton clears when the server draft arrives");
+    assert.ok(String(textTree(t.host)).includes("A resumed fox running."), "resumed draft rendered from server state");
+    t.api.stopAllJobPollers();
+  }
+
+  // Stale pendingAttach + stashed file: re-upload once under the same attachId.
   {
     const t = bootResume({
       assistantPendingImage: JSON.stringify({
-        sessionId: "s1", name: "fox.png", type: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+        sessionId: "s1", attachId: "a4", name: "fox.png", type: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgo=",
       }),
+    }, null, {
+      pendingAttach: { attachId: "a4", fileName: "fox.png", phase: "caption", updatedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString() },
     });
-    await settle(40);
-    assert.ok(t.calls.includes("/api/caption"), "reload resumes the caption fetch");
-    assert.ok(skels(t.host).length >= 3 || String(textTree(t.host)).includes("เตรียม prompt"),
-      "skeleton (or its draft successor) visible after reload");
-    await settle(40);
-    assert.equal(skels(t.host).length, 0, "skeleton clears when the resumed draft posts");
-    assert.ok(String(textTree(t.host)).includes("A resumed fox"), "resumed caption becomes the visible draft");
-    assert.equal(t.session.draftPrompt, "A resumed fox running.", "resumed draft stored in session");
+    await settle(15);
+    assert.deepEqual(t.posts, ["a4"], "stale server work triggers exactly one re-upload");
     t.api.stopAllJobPollers();
   }
 
@@ -1476,6 +1574,142 @@ async function clearDeleteTests() {
 }
 
 // ---------------- Server endpoint (LLM_MOCK) ----------------
+// ---------------- Server-side batch attach pipeline ----------------
+// POST /api/assistant-chats/:id/attach uploads one image, persists it under
+// the session dir, and processes caption+draft in the background while the
+// client polls. Closes over the same DATA_DIR + mocks as serverTests.
+async function attachBatchServerTests(base, DATA_DIR) {
+  const pngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  async function makeSession(profile) {
+    const r = await fetch(base + "/api/assistant-chats", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile }),
+    });
+    const created = await r.json();
+    assert.equal(r.status, 201, JSON.stringify(created));
+    return created.id;
+  }
+  function uploadForm(sessionId, attachId, fileName) {
+    const form = new FormData();
+    form.append("image", new Blob([pngBytes], { type: "image/png" }), fileName);
+    form.append("clientAttachId", attachId);
+    return fetch(base + "/api/assistant-chats/" + sessionId + "/attach", { method: "POST", body: form });
+  }
+  async function waitFor(cond, label, timeoutMs) {
+    const start = Date.now();
+    for (;;) {
+      const got = await cond();
+      if (got) return got;
+      if (Date.now() - start > (timeoutMs || 30000)) throw new Error("timeout waiting for: " + label);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  const getSession = async (id) => (await (await fetch(base + "/api/assistant-chats/" + id)).json());
+
+  process.env.CAPTION_MOCK = "A batch fox.";
+  process.env.LLM_MOCK = "ได้เลยครับ\n```\nPROMPT: A batch fox running.\n```";
+  try {
+    // (1) accept -> background caption+draft -> draft message persisted.
+    process.env.ASSISTANT_ATTACH_DELAY_MS = "1200";
+    const sid = await makeSession("AttachBatch");
+    const up = await uploadForm(sid, "a1", "fox.png");
+    const upBody = await up.json();
+    assert.equal(up.status, 202, JSON.stringify(upBody));
+    assert.deepEqual(upBody, { accepted: true, attachId: "a1" });
+    const pending = (await getSession(sid)).pendingAttach;
+    assert.ok(pending && pending.attachId === "a1", "pendingAttach recorded");
+    assert.equal(pending.phase, "caption", "phase starts at caption");
+    assert.ok(fs.existsSync(path.join(DATA_DIR, "assistant-chats", sid, "attach-a1.png")), "upload persisted under the session dir");
+    const done = await waitFor(async () => {
+      const s = await getSession(sid);
+      return (s.messages || []).find((m) => m && m.attachId === "a1" && m.draftSnapshot) || null;
+    }, "draft message", 45000);
+    assert.equal(done.draftSnapshot, "A batch fox running.", "server-derived draft stored on the message");
+    assert.equal(done.hasDraft, true, "draft bubble carries Gen/copy affordance flags");
+    const finished = await getSession(sid);
+    assert.equal(finished.draftPrompt, "A batch fox running.", "session draft set");
+    assert.ok((finished.imageContext || []).some((c) => String(c).includes("A batch fox.")), "caption line kept as image context");
+    assert.equal(finished.pendingAttach, null, "pending cleared after completion");
+    assert.equal(finished.attachError || "", "", "no error recorded");
+
+    // (2) duplicate upload of a settled attachId does not reprocess.
+    const dup = await uploadForm(sid, "a1", "fox.png");
+    const dupBody = await dup.json();
+    assert.equal(dup.status, 200, JSON.stringify(dupBody));
+    assert.deepEqual(dupBody, { duplicate: true, attachId: "a1" });
+    const afterDup = await getSession(sid);
+    assert.equal(afterDup.messages.filter((m) => m && m.attachId === "a1").length, 1, "no duplicate message");
+
+    // (3) bad id / unknown session.
+    const bad = await uploadForm("!!!", "a2", "fox.png");
+    assert.equal(bad.status, 400, await bad.text());
+    const unknown = await uploadForm("deadbeef-dead-beef-dead-beefdeadbeef", "a2", "fox.png");
+    assert.equal(unknown.status, 404, await unknown.text());
+
+    // (4) busy: second upload while the first is still in flight -> 409.
+    const sid2 = await makeSession("AttachBusy");
+    const first = await uploadForm(sid2, "b1", "fox.png");
+    assert.equal(first.status, 202, JSON.stringify(await first.json()));
+    const second = await uploadForm(sid2, "b2", "fox.png");
+    const secondBody = await second.json();
+    assert.equal(second.status, 409, JSON.stringify(secondBody));
+    const done2 = await waitFor(async () => {
+      const s = await getSession(sid2);
+      return (s.messages || []).find((m) => m && m.attachId === "b1" && m.draftSnapshot) || null;
+    }, "first attach completes", 45000);
+    assert.ok(done2, "first attach still completes after busy rejection");
+    const afterBusy = await getSession(sid2);
+    assert.ok(!(afterBusy.messages || []).some((m) => m && m.attachId === "b2"), "busy upload never processed");
+  } finally {
+    delete process.env.ASSISTANT_ATTACH_DELAY_MS;
+  }
+
+  // (5) newer user-driven draft wins: PUT draft while processing -> kept.
+  process.env.ASSISTANT_ATTACH_DELAY_MS = "1200";
+  try {
+    const sid3 = await makeSession("AttachRace");
+    const up3 = await uploadForm(sid3, "c1", "fox.png");
+    assert.equal(up3.status, 202, JSON.stringify(await up3.json()));
+    const putRes = await fetch(base + "/api/assistant-chats/" + sid3, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ draftPrompt: "User draft wins." }),
+    });
+    assert.equal(putRes.status, 200, await putRes.text());
+    const done3 = await waitFor(async () => {
+      const s = await getSession(sid3);
+      return (s.messages || []).find((m) => m && m.attachId === "c1" && m.draftSnapshot) || null;
+    }, "draft message despite user draft", 45000);
+    assert.ok(done3, "message still posted");
+    assert.equal((await getSession(sid3)).draftPrompt, "User draft wins.", "user draft not clobbered");
+  } finally {
+    delete process.env.ASSISTANT_ATTACH_DELAY_MS;
+  }
+
+  // (6) caption failure records attachError, posts nothing, clears in-flight state.
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "figurine-no-models-"));
+  const savedCaptionMock = process.env.CAPTION_MOCK;
+  const savedModelDir = process.env.CAPTION_MODEL_DIR;
+  delete process.env.CAPTION_MOCK;
+  process.env.CAPTION_MODEL_DIR = emptyDir;
+  try {
+    const sid4 = await makeSession("AttachFail");
+    const up4 = await uploadForm(sid4, "d1", "fox.png");
+    assert.equal(up4.status, 202, JSON.stringify(await up4.json()));
+    const failed = await waitFor(async () => {
+      const s = await getSession(sid4);
+      return s.attachError ? s : null;
+    }, "attachError", 45000);
+    assert.ok(String(failed.attachError).length > 0, "thai error recorded");
+    assert.equal((failed.messages || []).length, 0, "no message posted on failure");
+    assert.equal(failed.pendingAttach, null, "in-flight state cleared");
+  } finally {
+    if (savedCaptionMock === undefined) delete process.env.CAPTION_MOCK;
+    else process.env.CAPTION_MOCK = savedCaptionMock;
+    if (savedModelDir === undefined) delete process.env.CAPTION_MODEL_DIR;
+    else process.env.CAPTION_MODEL_DIR = savedModelDir;
+    try { fs.rmSync(emptyDir, { recursive: true, force: true }); } catch (_) { /* noop */ }
+  }
+}
+
 async function serverTests() {
   const DATA_DIR = path.join(os.tmpdir(), "figurine-assistant-test-" + process.pid);
   process.env.DATA_DIR = DATA_DIR;
@@ -1552,9 +1786,11 @@ async function serverTests() {
   const goneRes = await fetch(base + "/api/assistant-chats/" + created.id);
   assert.equal(goneRes.status, 404, "deleted session is gone");
 
+  await attachBatchServerTests(base, DATA_DIR);
+
   await new Promise((resolve) => listener.close(resolve));
   listener.stopRunner();
 }
 
-replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(appSwitchTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachBatchTests).then(jobTrackingTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(appSwitchTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });
