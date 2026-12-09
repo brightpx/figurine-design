@@ -278,6 +278,17 @@
       body.className = "assistantMsgBody";
       body.textContent = String(message.text || "");
       el.appendChild(body);
+      if (message.role === "assistant" && message.hasDraft) {   // Gen button: draft available
+        const gen = doc.createElement("button");
+        gen.type = "button";
+        gen.className = "assistantGenButton";
+        gen.textContent = "🎨 สร้างภาพ";
+        gen.addEventListener("click", (event) => {
+          if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+          onGenButtonClick();
+        });
+        el.appendChild(gen);
+      }
       if (message.jobId) {   // generation job state, live-updated by the poller
         if (message.jobStatus === "done") {
           const imageUrl = String(message.imageUrl || ("/api/jobs/" + encodeURIComponent(String(message.jobId)) + "/image"));
@@ -473,8 +484,10 @@
   }
 
   function appendMessage(role, text, extra) {
-    session.messages.push(Object.assign({ id: newId(), role, text: String(text || ""), createdAt: Date.now() }, extra || {}));
+    const message = Object.assign({ id: newId(), role, text: String(text || ""), createdAt: Date.now() }, extra || {});
+    session.messages.push(message);
     render(session.messages);
+    return message;
   }
 
   // Attach image caption loading indicator: spinner + elapsed seconds.
@@ -606,7 +619,35 @@
       })),
     });
     appendMessage("assistant", "เริ่มสร้างภาพแล้ว จาก prompt:\n" + prompt, { jobId: result.id || result.jobId || "", source: "assistant" });
+    const createdId = String((result && (result.id || result.jobId)) || "");
+    if (createdId) { const created = findJobMessage(createdId); if (created) trackJob(created); }
     return result;
+  }
+
+  // Shared generation core: typed gen commands and the Gen button funnel
+  // here, so both produce the identical createJob payload shape. Failures
+  // surface as a notice and resolve null; never throws into callers.
+  function startGenerationJob(generatedPrompt, file, forceImage) {
+    return createJob(generatedPrompt, file, forceImage)
+      .catch((error) => { showNotice("สร้างภาพไม่สำเร็จ: " + errorText(error)); return null; });
+  }
+
+  // Gen button path: run generation with the LATEST session draft (draft +
+  // current attachment per planSend generate rules). No draft -> notice only.
+  async function generateFromDraft(file) {
+    if (!session) return;
+    const draft = String(session.draftPrompt || "").trim();
+    if (!draft) { showNotice("ยังไม่มี prompt สำหรับสร้างภาพ — พิมพ์อธิบายหรือแนบรูปก่อนครับ"); return; }
+    showNotice("");
+    await startGenerationJob(draft, file || null, !!file);
+    try { await persist(); } catch (error) { showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)); }
+    await renderSessionList();
+  }
+
+  function onGenButtonClick() {
+    const attach = byId("assistantAttach");
+    const file = pendingFile || (attach && attach.files && attach.files[0]) || null;
+    creationChain = creationChain.then(() => generateFromDraft(file), () => generateFromDraft(file)).catch(() => {});
   }
 
   async function send() {
@@ -685,10 +726,10 @@
       if (plan.mode === "image-edit-generate") {
         let sentEnglish = await translateToEnglish(text);
         generatedPrompt = combineSentWithDraft(sentEnglish, draftBefore);
-        jobPromise = createJob(generatedPrompt, file, true).catch((error) => { showNotice("สร้างภาพไม่สำเร็จ: " + errorText(error)); return null; });
+        jobPromise = startGenerationJob(generatedPrompt, file, true);
       } else if (plan.mode === "generate-draft") {
         generatedPrompt = draftBefore;
-        jobPromise = createJob(generatedPrompt, null, false).catch((error) => { showNotice("สร้างภาพไม่สำเร็จ: " + errorText(error)); return null; });
+        jobPromise = startGenerationJob(generatedPrompt, null, false);
       }
       // `image-describe`, `chat`, `gen-no-draft`, image+text LLM observation:
       // chat-reply always runs; image+text generation above does NOT wait for LLM.
@@ -696,9 +737,13 @@
       const [replyResult] = await Promise.allSettled([chatPromise, jobPromise || Promise.resolve(null)]);
       const reply = replyResult.status === "fulfilled" ? replyResult.value : chatReplyText;
       if (reply) {
-        appendMessage("assistant", reply, { source: "assistant" });
+        const replyMessage = appendMessage("assistant", reply, { source: "assistant" });
         const extracted = extractPromptDraft(reply);
-        if (extracted) session.draftPrompt = extracted;   // last PROMPT in session; latest wins
+        if (extracted) {
+          session.draftPrompt = extracted;   // last PROMPT in session; latest wins
+          if (replyMessage) replyMessage.hasDraft = true;   // Gen button anchor
+          render(session.messages);
+        }
       }
       await persist().catch((error) => showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)));
       await renderSessionList();

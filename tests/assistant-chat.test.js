@@ -620,6 +620,149 @@ async function autoDraftTests() {
   }
 }
 
+// ---------------- Gen button on draft bubbles ----------------
+// An assistant reply that set/updated the session draft (hasDraft) renders a
+// 🎨 สร้างภาพ button; click generates with the LATEST session draft (same
+// payload shape as the typed-gen path). No draft at click -> notice, no job.
+async function genButtonTests() {
+  function bootGenButton() {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: replyEl("p"), assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    const calls = [];
+    const genBodies = [];
+    let chatText = "ok";
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      const opts = options || {};
+      calls.push(u);
+      if (u === "/api/presets") {
+        return { ok: true, json: async () => ({ presets: [
+          { id: "edit1", category: "edit-images", workflow: {}, unsupported: false, mediaType: "image" },
+          { id: "gen1", category: "create-images", workflow: {}, unsupported: false, mediaType: "image" },
+        ] }) };
+      }
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: session.id }] }) };
+      if (u === "/api/assistant-chats") return { ok: true, json: async () => session };
+      if (u === "/api/assistant-chats/s1") {
+        if (String(opts.method || "GET").toUpperCase() === "PUT") {
+          const body = JSON.parse(opts.body); Object.assign(session, body); return { ok: true, json: async () => session };
+        }
+        return { ok: true, json: async () => session };
+      }
+      if (u === "/api/caption") return { ok: true, json: async () => ({ text: "A cat." }) };
+      if (u === "/api/translate") return { ok: true, json: async () => ({ text: "translated" }) };
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: chatText }) };
+      if (u === "/api/generate-edit") return { ok: true, json: async () => ({ id: "job7" }) };
+      if (u === "/api/generate-image") {
+        genBodies.push(JSON.parse(opts.body));
+        return { ok: true, json: async () => ({ id: "job7" }) };
+      }
+      if (u.startsWith("/api/jobs/job")) return { ok: true, json: async () => ({ id: "job7", status: "done" }) };
+      return { ok: true, json: async () => ({}) };
+    }
+    const timers = []; let timerSeq = 1;
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise,
+      setTimeout(fn) { const id = timerSeq++; timers.push({ id, fn }); return id; },
+      clearTimeout(id) { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, prompt, form, attach, session, calls, genBodies, timers,
+      setChatText(t) { chatText = t; }, api: moduleObj.exports, notice: els.assistantNotice };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
+  function genButtons(host) { return findReply(host, (n) => n.className === "assistantGenButton"); }
+
+  // (a) reply with PROMPT block -> Gen button renders (assistant only).
+  {
+    const t = bootGenButton();
+    await settle(6);
+    t.setChatText("ได้เลยครับ\n```\nPROMPT: A red fox running.\n```");
+    t.prompt.value = "เล่าให้ฟังหน่อย";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    const buttons = genButtons(t.host);
+    assert.equal(buttons.length, 1, "exactly one Gen button on the draft bubble");
+    assert.ok(String(buttons[0].textContent).includes("สร้างภาพ"), "button labelled สร้างภาพ");
+    const userBubbles = findReply(t.host, (n) => n.attributes["data-message-id"] && String(textTree(n)).includes("เล่าให้ฟังหน่อย"));
+    assert.ok(userBubbles.length >= 1, "user bubble present");
+    assert.equal(findReply(userBubbles[0], (n) => n.className === "assistantGenButton").length, 0, "no button on user bubbles");
+    assert.equal(t.genBodies.length, 0, "descriptive chat creates no job");
+  }
+
+  // (b) click -> generation POST with the draft, same shape as typed-gen.
+  {
+    const t = bootGenButton();
+    await settle(6);
+    t.setChatText("ได้เลยครับ\n```\nPROMPT: A red fox running.\n```");
+    t.prompt.value = "เล่าให้ฟังหน่อย";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    genButtons(t.host)[0].click();
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.genBodies.length, 1, "button click creates one generation job");
+    assert.equal(t.genBodies[0].prompt, "A red fox running.", "click uses the draft text");
+    // Typed-gen path with the same draft must produce the identical payload shape.
+    t.prompt.value = "gen";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.genBodies.length, 2, "typed gen creates its job too");
+    assert.deepEqual(t.genBodies[1], t.genBodies[0], "button payload matches typed-gen payload shape");
+  }
+
+  // (c) reply without PROMPT -> no button.
+  {
+    const t = bootGenButton();
+    await settle(6);
+    t.setChatText("ok");
+    t.prompt.value = "ว่าไง";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(genButtons(t.host).length, 0, "no button without a draft");
+  }
+
+  // (d) click with draft cleared -> no POST + notice.
+  {
+    const t = bootGenButton();
+    await settle(6);
+    t.setChatText("ได้เลยครับ\n```\nPROMPT: A red fox running.\n```");
+    t.prompt.value = "เล่าให้ฟังหน่อย";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    t.session.draftPrompt = "";   // draft cleared after the bubble was rendered
+    genButtons(t.host)[0].click();
+    await settle(20);
+    t.api.stopAllJobPollers();
+    assert.equal(t.genBodies.length, 0, "no job without a draft");
+    assert.ok(String(t.notice.textContent).includes("ยังไม่มี prompt"), `refine-first notice; got: ${t.notice.textContent}`);
+  }
+}
+
 // ---------------- Server endpoint (LLM_MOCK) ----------------
 async function serverTests() {
   const DATA_DIR = path.join(os.tmpdir(), "figurine-assistant-test-" + process.pid);
@@ -685,5 +828,5 @@ async function serverTests() {
   listener.stopRunner();
 }
 
-replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(genButtonTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });
