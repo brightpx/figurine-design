@@ -1068,8 +1068,17 @@ function editParams(presetId, params = {}) {
     const n = Number(params.cfg);
     return n === 1 || n === 2.5 ? n : fallback;
   };
+  // Base (non-Lightning) edit models tolerate a user-chosen step count;
+  // default 25, honor any positive finite choice (clamped to a sane range).
+  // Lightning 4-step presets stay pinned (trained step count; off-count
+  // sampling degrades and risks XPU OOM).
+  const pickSteps = (fallback) => {
+    const n = Number(params.steps);
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    return Math.min(100, Math.max(1, Math.floor(n)));
+  };
   if (presetId === "qwen-image-21-edit") return { ...params, prompt: withRef(params.prompt), steps: 4, cfg: pickCfg(1) };
-  if (presetId === "qwen-image-21-edit-25") return { ...params, prompt: withRef(params.prompt), steps: 25, cfg: pickCfg(1) };
+  if (presetId === "qwen-image-21-edit-25") return { ...params, prompt: withRef(params.prompt), steps: pickSteps(25), cfg: pickCfg(1) };
   // Qwen-Image-2.1 BF16 edit (official Comfy-Org template
   // image_qwen_image_2_1_image_edit.json): template cfg 1 / 25 steps / euler /
   // simple. NO forcing (unlike edit-25 no pickCfg 1|2.5, no steps pin): body

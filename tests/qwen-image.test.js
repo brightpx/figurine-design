@@ -94,7 +94,13 @@ assert.deepEqual(server.editParams("qwen-image-21-edit", { prompt: "x", steps: 2
 assert.deepEqual(server.editParams("qwen-image-21-edit", { prompt: "already <image1>", steps: 20, cfg: 7 }),
   { prompt: "already <image1>", steps: 4, cfg: 1 });
 assert.deepEqual(server.editParams("qwen-image-21-edit-25", { prompt: "x", steps: 4, cfg: 7 }),
-  { prompt: "x <image1>", steps: 25, cfg: 1 });
+  { prompt: "x <image1>", steps: 4, cfg: 1 });
+assert.equal(server.editParams("qwen-image-21-edit-25", { prompt: "x", steps: 12 }).steps, 12,
+  "edit-25 must honor a user-chosen step count");
+assert.equal(server.editParams("qwen-image-21-edit-25", { prompt: "x" }).steps, 25,
+  "edit-25 defaults to 25 steps when unset");
+assert.equal(server.editParams("qwen-image-21-edit-25", { prompt: "x", steps: "abc" }).steps, 25,
+  "edit-25 falls back to 25 on non-numeric steps");
 // User-selectable CFG: 1 or 2.5 honored, anything else falls back to preset default.
 assert.equal(server.editParams("qwen-image-21-edit", { prompt: "x", cfg: 2.5 }).cfg, 2.5);
 assert.equal(server.editParams("qwen-image-21-edit", { prompt: "x", cfg: 1 }).cfg, 1);
