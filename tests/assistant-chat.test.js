@@ -341,6 +341,172 @@ async function attachLoadingTests() {
   }
 }
 
+// ---------------- Assistant generation job tracking ----------------
+// After a generation starts, its "เริ่มสร้างภาพแล้ว" message is live-updated
+// by polling GET /api/jobs/:id: queued -> ต่อคิว (+position), running ->
+// progress/elapsed, done -> rendered image, failed -> error text. Polling
+// stops on settle or session switch; restore resumes unsettled jobs.
+async function jobTrackingTests() {
+  function bootTracking(jobScripts) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: replyEl("p"), assistantSend: replyEl("button"),
+    };
+    const sessions = {
+      s1: {
+        id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+      },
+      s2: {
+        id: "s2", title: "Assistant 2", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+      },
+    };
+    const calls = [];
+    const jobCalls = [];
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      const opts = options || {};
+      calls.push({ url: u, method: String(opts.method || "GET").toUpperCase() });
+      if (u === "/api/presets") {
+        return { ok: true, json: async () => ({ presets: [{ id: "edit1", category: "edit-images", workflow: {}, unsupported: false, mediaType: "image" }] }) };
+      }
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: "s1" }, { id: "s2" }] }) };
+      if (u === "/api/assistant-chats") return { ok: true, json: async () => sessions.s1 };
+      if (u === "/api/assistant-chats/s1" && String(opts.method || "GET").toUpperCase() === "GET") return { ok: true, json: async () => sessions.s1 };
+      if (u === "/api/assistant-chats/s2" && String(opts.method || "GET").toUpperCase() === "GET") return { ok: true, json: async () => sessions.s2 };
+      if (u === "/api/assistant-chats/s1" && String(opts.method || "").toUpperCase() === "PUT") {
+        const body = JSON.parse(opts.body); Object.assign(sessions.s1, body); return { ok: true, json: async () => sessions.s1 };
+      }
+      if (u === "/api/assistant-chats/s2" && String(opts.method || "").toUpperCase() === "PUT") {
+        const body = JSON.parse(opts.body); Object.assign(sessions.s2, body); return { ok: true, json: async () => sessions.s2 };
+      }
+      if (u === "/api/caption") return { ok: true, json: async () => ({ text: "A cat." }) };
+      if (u === "/api/translate") return { ok: true, json: async () => ({ text: "make a cat" }) };
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "ok" }) };
+      if (u === "/api/generate-edit") return { ok: true, json: async () => ({ id: "job1" }) };
+      if (u === "/api/generate-image") return { ok: true, json: async () => ({ id: "job1" }) };
+      if (u.startsWith("/api/jobs/job")) {
+        jobCalls.push(u);
+        const id = u.split("/")[3];
+        const script = jobScripts[id] || [];
+        const next = script.length ? script.shift() : { status: "done" };
+        return { ok: true, json: async () => ({ id, ...next }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    }
+    const timers = []; let timerSeq = 1;
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise,
+      setTimeout(fn) { const id = timerSeq++; timers.push({ id, fn }); return id; },
+      clearTimeout(id) { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, prompt, form, attach, sessions, calls, jobCalls, timers, api: moduleObj.exports, fakeFetch };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 30); i++) await new Promise((r) => setImmediate(r)); }
+  function lastAssistantJobMessage(session) {
+    const list = (session.messages || []).filter((m) => m && m.role === "assistant" && m.jobId);
+    return list[list.length - 1];
+  }
+
+  // (a) image+text send -> generation POST -> queued poll shows ต่อคิว + position.
+  {
+    const t = bootTracking({ job1: [{ status: "queued", queue: { position: 2, remaining: 1, queued: 1, running: 0 } }, { status: "queued", queue: { position: 2 } }] });
+    await settle(6);
+    t.prompt.value = "ทำรูปแมว";
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    const genCalls = t.calls.filter((c) => c.url === "/api/generate-edit");
+    assert.ok(genCalls.length >= 1, "image+text send creates generation job");
+    const msg = lastAssistantJobMessage(t.sessions.s1);
+    assert.ok(msg && msg.jobId === "job1", "start message keeps jobId");
+    assert.ok(t.jobCalls.length >= 1, "job status polled after start");
+    const tree = textTree(t.host);
+    assert.ok(tree.includes("ต่อคิว"), `queued state shown; ${tree.slice(0, 200)}`);
+    assert.ok(tree.includes("ลำดับที่ 2"), `queue position shown; ${tree.slice(0, 200)}`);
+    t.api.stopAllJobPollers();
+  }
+
+  // (b) done poll renders image with job image URL; poller stops afterwards.
+  {
+    const t = bootTracking({ job1: [{ status: "queued", queue: { position: 1 } }, { status: "done" }] });
+    await settle(6);
+    t.prompt.value = "ทำรูปหมา";
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    await t.api.pollJobOnce("job1");   // queued
+    const timersBefore = t.timers.length;
+    await t.api.pollJobOnce("job1");   // done
+    await settle(10);
+    const imgs = findReply(t.host, (n) => n.tagName === "IMG");
+    assert.ok(imgs.length >= 1, "done job renders an image");
+    assert.ok(String(imgs[0].src || "").includes("/api/jobs/job1/image"), `image url points at job; src=${imgs[0].src}`);
+    const links = findReply(t.host, (n) => n.tagName === "A" && String(n.href || "").includes("/api/jobs/job1/image"));
+    assert.ok(links.length >= 1 && links[0].target === "_blank", "image opens full image in new tab");
+    const callsAfterDone = t.jobCalls.length;
+    for (const timer of [...t.timers]) await timer.fn();
+    await settle(10);
+    assert.equal(t.jobCalls.length, callsAfterDone, "no polling after done");
+    assert.equal(timersBefore >= 0, true);
+    t.api.stopAllJobPollers();
+  }
+
+  // (c) failed poll shows error text, renders no image.
+  {
+    const t = bootTracking({ job1: [{ status: "failed", error: "XPU OOM" }, { status: "failed", error: "XPU OOM" }] });
+    await settle(6);
+    t.prompt.value = "ทำรูปนก";
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    await t.api.pollJobOnce("job1");
+    await settle(10);
+    const tree = textTree(t.host);
+    assert.ok(tree.includes("ผิดพลาด"), `failed state shown; ${tree.slice(0, 200)}`);
+    assert.ok(tree.includes("XPU OOM"), "server error surfaced");
+    assert.equal(findReply(t.host, (n) => n.tagName === "IMG").length, 0, "no image on failure");
+    const msg = lastAssistantJobMessage(t.sessions.s1);
+    assert.ok(msg && String(msg.text || "").includes("เริ่มสร้างภาพแล้ว"), "original message kept, never deleted");
+    t.api.stopAllJobPollers();
+  }
+
+  // (d) session switch stops polling: old timers fire no more job fetches.
+  {
+    const t = bootTracking({ job1: [{ status: "queued", queue: { position: 1 } }] });
+    await settle(6);
+    t.prompt.value = "ทำรูปปลา";
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    assert.ok(t.jobCalls.length >= 1, "polling while session active");
+    const stale = [...t.timers];
+    assert.ok(stale.length >= 1, "poller scheduled");
+    await t.api.openSession("s2");   // session switch
+    await settle(10);
+    const callsBefore = t.jobCalls.length;
+    for (const timer of stale) await timer.fn();   // stale callbacks fire late
+    await settle(10);
+    assert.equal(t.jobCalls.length, callsBefore, "no job fetches after session switch");
+    t.api.stopAllJobPollers();
+  }
+}
+
 // ---------------- Server endpoint (LLM_MOCK) ----------------
 async function serverTests() {
   const DATA_DIR = path.join(os.tmpdir(), "figurine-assistant-test-" + process.pid);
@@ -406,5 +572,5 @@ async function serverTests() {
   listener.stopRunner();
 }
 
-replyToTests().then(attachLoadingTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });

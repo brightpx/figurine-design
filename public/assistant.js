@@ -93,6 +93,124 @@
   function writeStored(key, value) { try { if (root && root.localStorage) root.localStorage.setItem(key, value); } catch { /* ignore */ } }
   function newId() { return "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
+  // ---- Generation job tracking (assistant tab only) ------------------
+  // After createJob appends "เริ่มสร้างภาพแล้ว", one poller per jobId polls
+  // GET /api/jobs/:id every ~2.5s while its session stays active and updates
+  // that message in place (queued -> ต่อคิว+position, running -> progress or
+  // elapsed, done -> rendered image, failed -> error text, never deleted).
+  const JOB_POLL_MS = 2500;
+  const SETTLED_JOB_STATUSES = Object.freeze({ done: true, failed: true });
+  const jobPollers = new Map();   // jobId -> { sessionId, timer }
+
+  function findJobMessage(jobId) {
+    const list = session && Array.isArray(session.messages) ? session.messages : [];
+    return list.find((m) => m && String(m.jobId || "") === String(jobId)) || null;
+  }
+
+  function jobStatusText(message) {
+    const status = String(message.jobStatus || "");
+    if (status === "done") return "";
+    if (status === "failed") {
+      return "ผิดพลาด: " + (String(message.jobError || "").trim() || "ไม่ทราบสาเหตุ");
+    }
+    if (status === "queued") {
+      const position = Number(message.jobPosition);
+      if (Number.isFinite(position) && position >= 1) return "ต่อคิว · ลำดับที่ " + position;
+      return "ต่อคิว…";
+    }
+    if (status === "running") {
+      const progress = String(message.jobProgress || "").trim();
+      if (progress) return progress;
+      const start = Number(message.createdAt) || Date.now();
+      return "กำลังทำ… " + Math.max(0, Math.round((Date.now() - start) / 1000)) + "วิ";
+    }
+    return "ส่งคำขอแล้ว…";
+  }
+
+  async function pollJobOnce(jobId) {
+    // NOTE: find the message AFTER the fetch, not before: persist() replaces
+    // session.messages with server copies, so a pre-fetch reference can go
+    // stale and its mutation would be lost on the next render.
+    let job = null;
+    try {
+      job = await requestJson("/api/jobs/" + encodeURIComponent(String(jobId)));
+    } catch (_) { return null; }   // unknown id / transient error: leave state, stop this round
+    const target = findJobMessage(jobId);
+    if (!target) return null;
+    const status = String((job && job.status) || "");
+    if (status !== "queued" && status !== "running" && status !== "done" && status !== "failed") return null;
+    target.jobStatus = status;
+    if (status === "done") {
+      target.imageUrl = "/api/jobs/" + encodeURIComponent(String(jobId)) + "/image";
+    } else if (status === "failed") {
+      const log = job && Array.isArray(job.log) ? job.log[job.log.length - 1] : job && job.log;
+      target.jobError = String((job && job.error) || log || "").slice(0, 500) || "ไม่ทราบสาเหตุ";
+    } else {
+      const queue = (job && job.queue && typeof job.queue === "object") ? job.queue : {};
+      const position = Number(queue.position);
+      if (Number.isFinite(position) && position >= 1) target.jobPosition = position;
+      else delete target.jobPosition;
+      if (status === "running") {
+        if (job && job.progressText) target.jobProgress = String(job.progressText);
+        else if (job && job.progressPct != null && Number.isFinite(Number(job.progressPct))) {
+          target.jobProgress = "กำลังทำ… " + Math.round(Number(job.progressPct)) + "%";
+        } else target.jobProgress = "";
+      } else target.jobProgress = "";
+    }
+    render(session.messages);
+    try { await persist(); } catch (error) { showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)); }
+    return target;
+  }
+
+  function scheduleJobPoll(record) {
+    if (typeof setTimeout !== "function") return;
+    try {
+      record.timer = setTimeout(() => { void pollJobLoop(record).catch(() => {}); }, JOB_POLL_MS);
+    } catch (_) { /* timers unavailable; the immediate poll already ran */ }
+  }
+
+  async function pollJobLoop(record) {
+    jobPollers.delete(record.jobId);
+    if (!session || String(session.id || "") !== String(record.sessionId)) return;   // session switched
+    const target = findJobMessage(record.jobId);
+    if (!target || SETTLED_JOB_STATUSES[String(target.jobStatus || "")]) return;
+    try { await pollJobOnce(record.jobId); } catch (_) { /* transient; keep polling */ }
+    const current = session && String(session.id || "") === String(record.sessionId)
+      ? findJobMessage(record.jobId)
+      : null;
+    if (current && !SETTLED_JOB_STATUSES[String(current.jobStatus || "")] && !jobPollers.has(record.jobId)) {
+      jobPollers.set(record.jobId, record);
+      scheduleJobPoll(record);
+    }
+  }
+
+  function trackJob(message) {
+    const jobId = message && message.jobId ? String(message.jobId) : "";
+    if (!jobId || !session || !session.id) return;
+    if (jobPollers.has(jobId)) return;   // one poller per job
+    if (SETTLED_JOB_STATUSES[String(message.jobStatus || "")]) return;
+    const record = { jobId, sessionId: session.id, timer: 0 };
+    jobPollers.set(jobId, record);
+    void pollJobOnce(jobId).catch(() => {});   // immediate first check
+    scheduleJobPoll(record);
+  }
+
+  function stopAllJobPollers() {
+    for (const record of jobPollers.values()) {
+      if (record && record.timer && typeof clearTimeout === "function") {
+        try { clearTimeout(record.timer); } catch (_) { /* noop */ }
+      }
+    }
+    jobPollers.clear();
+  }
+
+  function resumeUnsettledJobs() {
+    if (!session || !Array.isArray(session.messages)) return;
+    for (const message of session.messages) {
+      if (message && message.jobId && !SETTLED_JOB_STATUSES[String(message.jobStatus || "")]) trackJob(message);
+    }
+  }
+
   // ---- Reply-to-message quotes (assistant tab only) ----------------------
   const REPLY_EXCERPT_LENGTH = 80;
   let replyTargetId = null;
@@ -160,6 +278,30 @@
       body.className = "assistantMsgBody";
       body.textContent = String(message.text || "");
       el.appendChild(body);
+      if (message.jobId) {   // generation job state, live-updated by the poller
+        if (message.jobStatus === "done") {
+          const imageUrl = String(message.imageUrl || ("/api/jobs/" + encodeURIComponent(String(message.jobId)) + "/image"));
+          const link = doc.createElement("a");
+          link.href = imageUrl;
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.className = "assistantJobLink";
+          const img = doc.createElement("img");
+          img.src = imageUrl;
+          img.alt = "";
+          img.className = "assistantJobImage";
+          link.appendChild(img);
+          el.appendChild(link);
+        } else {
+          const statusText = jobStatusText(message);
+          if (statusText) {
+            const status = doc.createElement("div");
+            status.className = "assistantJobStatus";
+            status.textContent = statusText;
+            el.appendChild(status);
+          }
+        }
+      }
       host.appendChild(el);
     }
     renderQuoteBar();
@@ -212,7 +354,7 @@
   const api = {
     GEN_COMMANDS, matchGenCommand, extractPromptDraft, planSend, combineSentWithDraft,
     render, requestChatReply, setReplyTarget, clearReplyTarget, renderQuoteBar, excerpt,
-    openSession, createSession,
+    openSession, createSession, pollJobOnce, trackJob, stopAllJobPollers,
   };
   if (root) root.AssistantChat = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
@@ -273,17 +415,20 @@
 
   async function openSession(id) {
     replyTargetId = null;   // session switching clears reply target
+    stopAllJobPollers();   // stale pollers never follow into another session
     renderQuoteBar();
     session = await requestJson("/api/assistant-chats/" + encodeURIComponent(id));
     session.messages = Array.isArray(session.messages) ? session.messages : [];
     session.imageContext = Array.isArray(session.imageContext) ? session.imageContext : [];
     session.draftPrompt = session.draftPrompt || "";
     render(session.messages);
+    resumeUnsettledJobs();   // restore keeps tracking unfinished generations
     await renderSessionList();
   }
 
   async function createSession() {
     replyTargetId = null;   // new session clears reply target
+    stopAllJobPollers();
     renderQuoteBar();
     session = await requestJson("/api/assistant-chats", {
       method: "POST",
@@ -407,6 +552,8 @@
       form.append("params", JSON.stringify(Object.assign({}, sourceMarker, { prompt, resolution })));
       const result = await requestJson("/api/generate-edit", { method: "POST", body: form });
       appendMessage("assistant", "เริ่มสร้างภาพแล้ว จาก prompt:\n" + prompt, { jobId: result.id || result.jobId || "", source: "assistant" });
+      const createdId = String((result && (result.id || result.jobId)) || "");
+      if (createdId) { const created = findJobMessage(createdId); if (created) trackJob(created); }
       return result;
     }
     const preset = pickCreatePreset();
