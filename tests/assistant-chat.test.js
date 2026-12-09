@@ -507,6 +507,119 @@ async function jobTrackingTests() {
   }
 }
 
+// ---------------- Auto-draft on attach ----------------
+// After the attach caption resolves, one background /api/chat-reply derives an
+// English PROMPT into session.draftPrompt (silent: no message). The loader
+// stays visible through caption ("กำลังอ่านภาพ...") + draft
+// ("กำลังเตรียม prompt...") phases; draft failure keeps caption context.
+async function autoDraftTests() {
+  function bootAutoDraft(captionImpl, chatReplyImpl) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const loadingWrap = replyEl("span"); loadingWrap.hidden = true;
+    const loadingText = replyEl("span");
+    const notice = replyEl("p");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantAttachLoading: loadingWrap, assistantAttachLoadingText: loadingText,
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    const calls = [];
+    const puts = [];
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      calls.push(u);
+      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: session.id }] }) };
+      if (u === "/api/assistant-chats") return { ok: true, json: async () => session };
+      if (u === "/api/assistant-chats/s1") {
+        if (String((options || {}).method || "GET").toUpperCase() === "PUT") {
+          const body = JSON.parse(options.body); puts.push(body); Object.assign(session, body); return { ok: true, json: async () => session };
+        }
+        return { ok: true, json: async () => session };
+      }
+      if (u === "/api/caption") return captionImpl();
+      if (u === "/api/chat-reply") return chatReplyImpl();
+      return { ok: true, json: async () => ({}) };
+    }
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, prompt, form, attach, session, calls, puts, loadingWrap, loadingText, notice, api: moduleObj.exports };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 30); i++) await new Promise((r) => setImmediate(r)); }
+
+  // Success: loader spans caption + draft phases; draft stored + persisted; no message posted.
+  {
+    let resolveCaption = null;
+    let resolveChat = null;
+    const t = bootAutoDraft(
+      () => new Promise((resolve, reject) => { resolveCaption = { resolve, reject }; }),
+      () => new Promise((resolve, reject) => { resolveChat = { resolve, reject }; }),
+    );
+    await settle(6);
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(6);
+    assert.equal(t.loadingWrap.hidden, false, "loader visible while caption resolves");
+    assert.ok(String(t.loadingText.textContent).includes("กำลังอ่านภาพ"), "caption phase label");
+    resolveCaption.resolve({ ok: true, json: async () => ({ text: "A red fox." }) });
+    await settle(10);
+    assert.equal(t.loadingWrap.hidden, false, "loader stays visible into draft phase");
+    assert.ok(String(t.loadingText.textContent).includes("กำลังเตรียม prompt"), `draft phase label; got: ${t.loadingText.textContent}`);
+    resolveChat.resolve({ ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A red fox running.\n```" }) });
+    await settle(30);
+    assert.equal(t.loadingWrap.hidden, true, "loader hidden after draft ready");
+    assert.ok(String(t.notice.textContent).includes("เตรียม prompt แล้ว"), `ready notice; got: ${t.notice.textContent}`);
+    assert.equal(t.session.draftPrompt, "A red fox running.", "draft stored in session");
+    assert.equal(t.session.messages.length, 0, "silent preparation: no message posted");
+    assert.equal(t.calls.filter((u) => u === "/api/chat-reply").length, 1, "exactly one background draft call");
+    assert.equal(t.calls.filter((u) => u === "/api/caption").length, 1, "caption fetched once, never re-captioned");
+    const puts = t.puts;
+    assert.ok(puts.some((b) => b.draftPrompt === "A red fox running."), "draft persisted via PUT");
+    t.api.stopAllJobPollers();
+  }
+
+  // Failure: caption kept, no draft, no crash.
+  {
+    const t = bootAutoDraft(
+      async () => ({ ok: true, json: async () => ({ text: "A red fox." }) }),
+      async () => { throw new Error("LLM down"); },
+    );
+    await settle(6);
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(30);
+    assert.equal(t.loadingWrap.hidden, true, "loader hidden after draft failure");
+    assert.equal(t.session.draftPrompt, "", "no draft stored on failure");
+    assert.ok(String(t.notice.textContent).includes("อ่านภาพแล้ว"), "caption-done notice kept as backstop");
+    assert.equal(t.session.messages.length, 0, "no message posted on failure");
+    const captionCallsBefore = t.calls.filter((u) => u === "/api/caption").length;
+    assert.equal(captionCallsBefore, 1, "caption fetched once");
+    t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(30);
+    assert.equal(t.calls.filter((u) => u === "/api/caption").length, 1, "no re-caption for same file (cache kept)");
+    t.api.stopAllJobPollers();
+  }
+}
+
 // ---------------- Server endpoint (LLM_MOCK) ----------------
 async function serverTests() {
   const DATA_DIR = path.join(os.tmpdir(), "figurine-assistant-test-" + process.pid);
@@ -572,5 +685,5 @@ async function serverTests() {
   listener.stopRunner();
 }
 
-replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachLoadingTests).then(jobTrackingTests).then(autoDraftTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });

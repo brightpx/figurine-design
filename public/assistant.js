@@ -364,6 +364,7 @@
   let session = null;
   let pendingFile = null;
   let pendingCaptionPromise = null;
+  let pendingDraftPromise = null;   // in-flight background PROMPT derivation for the attached image
   let presets = [];
   let creationChain = Promise.resolve();
   const imageCaptionCache = new Map();   // file sha256 -> English caption
@@ -476,26 +477,42 @@
     render(session.messages);
   }
 
-  // Attach image caption loading indicator: spinner + elapsed seconds
-  // while the VLM reads the attached image (~1 min on GPU). Timers are
-  // guarded so VM tests (no setInterval) still toggle visibility.
+  // Attach image caption loading indicator: spinner + elapsed seconds.
+  // Stays visible through caption ("กำลังอ่านภาพ...") and background draft
+  // ("กำลังเตรียม prompt...") phases. Timers are guarded so VM tests (no
+  // setInterval) still toggle visibility.
   let captionTimer = null;
   let captionStart = 0;
+  let loadingPhase = "caption";
+  function loadingLabel() { return loadingPhase === "draft" ? "กำลังเตรียม prompt... " : "กำลังอ่านภาพ... "; }
+  function tickLoadingText() {
+    const el = byId("assistantAttachLoadingText");
+    if (!el) return;
+    const s = Math.max(0, Math.round((Date.now() - captionStart) / 1000));
+    el.textContent = loadingLabel() + s + "วิ";
+  }
+  function startLoadingTimer() {
+    if (captionTimer !== null || typeof setInterval !== "function") return;
+    captionTimer = setInterval(tickLoadingText, 1000);
+  }
   function showCaptionLoading() {
     hideCaptionLoading();
+    loadingPhase = "caption";
     const label = byId("assistantAttachLoadingText");
     if (label) label.textContent = "กำลังอ่านภาพ...";
     const wrap = byId("assistantAttachLoading");
     if (wrap) wrap.hidden = false;
     captionStart = Date.now();
-    if (typeof setInterval === "function") {
-      captionTimer = setInterval(() => {
-        const el = byId("assistantAttachLoadingText");
-        if (!el) return;
-        const s = Math.max(0, Math.round((Date.now() - captionStart) / 1000));
-        el.textContent = "กำลังอ่านภาพ... " + s + "วิ";
-      }, 1000);
-    }
+    startLoadingTimer();
+  }
+  function showDraftLoading() {
+    loadingPhase = "draft";
+    const label = byId("assistantAttachLoadingText");
+    if (label) label.textContent = "กำลังเตรียม prompt...";
+    const wrap = byId("assistantAttachLoading");
+    if (wrap) wrap.hidden = false;
+    captionStart = Date.now();
+    startLoadingTimer();
   }
   function hideCaptionLoading() {
     if (captionTimer !== null && typeof clearInterval === "function") {
@@ -522,6 +539,24 @@
     })();
     captionInFlight.set(key, promise);
     try { return await promise; } finally { captionInFlight.delete(key); }
+  }
+
+  // One background PROMPT derivation per attached image: focused instruction +
+  // attach caption as the image context; the PROMPT block becomes the session
+  // draft (silent, no message). Never throws; draft failure keeps the caption.
+  async function draftPromptForCaption(captionLine, draftSession) {
+    const caption = String(captionLine || "").replace(/^ผู้ใช้อัปโหลดรูป:\s*/, "").trim();
+    if (!caption) return "";
+    const target = draftSession || session;
+    const result = await requestChatReply(target && target.id,
+      [{ role: "user", text: "จากรูปนี้ เขียน PROMPT ภาษาอังกฤษบรรทัดเดียวสำหรับสั่ง gen ภาพ" }],
+      [caption], "");
+    const draft = extractPromptDraft(String(result && result.text ? result.text : ""));
+    if (draft && target && session === target) {
+      session.draftPrompt = draft;
+      try { await persist(); } catch (error) { showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)); }
+    }
+    return draft;
   }
 
   function imageContextLine(caption) { return "ผู้ใช้อัปโหลดรูป: " + String(caption || "").trim(); }
@@ -585,6 +620,12 @@
     const hasText = text.length > 0;
     if (!hasImage && !hasText) return;
     showNotice("");
+    // A background attach draft may still be deriving: await the same
+    // in-flight promise instead of racing it, so gen uses the fresh draft.
+    if (pendingDraftPromise) {
+      try { await pendingDraftPromise; } catch (_) { /* draft failure never breaks send */ }
+      pendingDraftPromise = null;
+    }
     const plan = planSend({ text, hasImage, hasText, draftPrompt: session.draftPrompt || "" });
     const draftBefore = session.draftPrompt || "";
     const replyTo = replyTargetId ? String(replyTargetId) : "";
@@ -683,14 +724,31 @@
     if (attach) attach.addEventListener("change", () => {
       pendingFile = attach.files ? (Array.from(attach.files)[0] || null) : null;
       pendingCaptionPromise = null;
+      pendingDraftPromise = null;
       if (pendingFile) {
         // Auto-caption once per file hash; send reuses cache / in-flight promise.
+        // A background PROMPT derivation follows the caption (loader spans both).
+        const file = pendingFile;
+        const draftSession = session;
+        loadingPhase = "caption";
         showCaptionLoading();
-        pendingCaptionPromise = captionFile(pendingFile).then(imageContextLine).catch((error) => {
+        pendingCaptionPromise = captionFile(file).then(imageContextLine).catch((error) => {
           showNotice("อ่านภาพไม่สำเร็จ: " + errorText(error)); return "";
         });
+        pendingDraftPromise = pendingCaptionPromise.then((line) => {
+          if (!line || session !== draftSession) { hideCaptionLoading(); return ""; }
+          loadingPhase = "draft";
+          showDraftLoading();
+          showNotice("กำลังเตรียม prompt...");
+          return draftPromptForCaption(line, draftSession).then((draft) => {
+            hideCaptionLoading();
+            if (draft) showNotice("เตรียม prompt แล้ว พิมพ์เจนเลยเพื่อสร้าง");
+            else showNotice("อ่านภาพแล้ว");
+            return draft;
+          }).catch(() => { hideCaptionLoading(); showNotice("อ่านภาพแล้ว"); return ""; });
+        });
         showNotice("กำลังอ่านภาพ...");
-        void pendingCaptionPromise.then((line) => { hideCaptionLoading(); if (line) showNotice("อ่านภาพแล้ว"); });
+        void pendingCaptionPromise.then((line) => { if (line && loadingPhase === "caption") showNotice("กำลังอ่านภาพ..."); });
       } else {
         hideCaptionLoading();
       }
