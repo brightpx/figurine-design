@@ -33,16 +33,19 @@
   function extractPromptDraft(replyText) {
     const text = String(replyText || "");
     let last = "";
-    // Fenced block whose CONTENT contains `PROMPT: <single-line English prompt>`.
+    // Fenced block whose FIRST non-empty content line is `PROMPT: ...`; the
+    // rest of the block continues the same prompt (joined with spaces), so
+    // multi-sentence detailed prompts survive intact.
     const fenceRe = /```(?:[a-zA-Z0-9_-]+)?[ \t]*\r?\n([\s\S]*?)```/g;
     let match;
     while ((match = fenceRe.exec(text)) !== null) {
-      const body = String(match[1] || "").trim();
-      const promptMatch = body.match(/^PROMPT:\s*(.+)$/i);
-      if (promptMatch && !promptMatch[1].includes("\n") && !promptMatch[1].includes("\r")) {
-        const value = promptMatch[1].trim();
-        if (value) last = value;
-      }
+      const lines = String(match[1] || "").split(/\r?\n/);
+      const firstIdx = lines.findIndex((l) => l.trim() !== "");
+      if (firstIdx < 0) continue;
+      const head = lines[firstIdx].match(/^PROMPT:\s*([\s\S]*)$/i);
+      if (!head) continue;   // marker must lead the content, not the fence tag
+      const value = [head[1]].concat(lines.slice(firstIdx + 1)).join(" ").replace(/\s+/g, " ").trim();
+      if (value) last = value;
     }
     // Compatibility for ```PROMPT: one-line``` fenced blocks.
     const compactRe = /```PROMPT:\s*([^\r\n`]+)```/gi;
@@ -277,7 +280,7 @@
     // A pending skeleton bubble is transient (never in messages): detach it
     // here and re-show at the end if its work is still in flight, so any
     // re-render during the wait keeps it as the last bubble.
-    const keepPending = pendingActive;
+    const keepPending = pendingReasons.size > 0;
     pendingNode = null;
     host.replaceChildren();
     const list = Array.isArray(messages) ? messages : [];
@@ -286,7 +289,7 @@
       empty.className = "assistantMsg system";
       empty.textContent = "พิมพ์เริ่มบทสนทนาได้เลย — แนบภาพพร้อมข้อความเพื่อสร้าง, แนบภาพอย่างเดียวเพื่อให้บรรยาย";
       host.appendChild(empty);
-      if (keepPending) showPendingBubble(pendingLabel);
+      if (keepPending) revealPendingBubble();
       return;
     }
     for (const message of list) {
@@ -383,17 +386,17 @@
       }
       host.appendChild(el);
     }
-    if (keepPending) showPendingBubble(pendingLabel);
+    if (keepPending) revealPendingBubble();
     renderQuoteBar();
   }
 
   function renderSessions() { /* session list rendered by renderSessionList after server loads */ }
 
-  async function requestChatReply(sessionId, messages, imageContext, quotedText) {
+  async function requestChatReply(sessionId, messages, imageContext, quotedText, draft) {
     return requestJson("/api/chat-reply", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId, messages, imageContext, quotedText: String(quotedText || "") }),
+      body: JSON.stringify({ sessionId, messages, imageContext, quotedText: String(quotedText || ""), draft: String(draft || "") }),
     });
   }
 
@@ -602,6 +605,9 @@
   let session = null;
   let sessionEpoch = 0;   // bumped on session switch/clear/delete; in-flight attach work checks it
   let pendingFile = null;
+  let attachFresh = false;   // true only between picking a file and its first
+  // consumption: a stale pendingFile from an earlier draft must NOT turn a
+  // later text-only follow-up into an image generate.
   let presets = [];
   let creationChain = Promise.resolve();
   const imageCaptionCache = new Map();   // file sha256 -> English caption
@@ -872,16 +878,20 @@
   // setInterval) still toggle visibility.
   let captionTimer = null;
   let captionStart = 0;
-  let pendingActive = false;   // skeleton bubble shown while caption/draft prepares
+  let pendingActive = false;   // skeleton bubble shown while work is in flight
   let pendingLabel = "";
   let pendingNode = null;   // transient skeleton bubble (never in session.messages)
+  // Multiple flows can hold the bubble at once (attach batch vs chat reply):
+  // each shows with its own reason and only the last release hides it.
+  const pendingReasons = new Set();
   // NOTE: fake-DOM harnesses do not maintain parentElement, so liveness is
   // managed explicitly (render()/hide null it) — never inferred from parents.
   function pendingBubble() { return pendingNode; }
   let pendingThumbUrl = "";   // dataURL thumbnail of the attached file
-  function showPendingBubble(label) {
+  // Re-show without touching holds (used by render() re-renders).
+  function revealPendingBubble() {
+    if (pendingReasons.size === 0) return;
     pendingActive = true;
-    pendingLabel = String(label || "");
     const host = byId("assistantMessages");
     if (!doc || !host || typeof host.appendChild !== "function") return;
     let node = pendingBubble();
@@ -916,6 +926,13 @@
     }
     updatePendingLabel(pendingLabel);
   }
+  function showPendingBubble(label, reason) {
+    pendingReasons.add(reason || "attach");
+    pendingActive = true;
+    pendingLabel = String(label || "");
+    revealPendingBubble();
+    updatePendingLabel(pendingLabel);
+  }
   function pendingNodeHasThumb(node) {
     if (!node) return false;
     const kids = node.children ? Array.from(node.children) : [];
@@ -931,7 +948,15 @@
       || (typeof node.querySelector === "function" ? node.querySelector(".assistantPendingLabel") : null);
     if (lab) lab.textContent = pendingLabel;
   }
-  function hidePendingBubble() {
+  function hidePendingBubble(reason) {
+    // Reason-counted: one flow hiding must not kill another flow's bubble.
+    // Called without a reason = force-hide (legacy attach paths).
+    if (reason) {
+      pendingReasons.delete(reason);
+      if (pendingReasons.size > 0) return;
+    } else {
+      pendingReasons.clear();
+    }
     pendingActive = false;
     pendingLabel = "";
     pendingThumbUrl = "";
@@ -944,6 +969,7 @@
   let loadingPhase = "caption";
   function loadingLabel() { return loadingPhase === "draft" ? "กำลังเตรียม prompt... " : "กำลังอ่านภาพ... "; }
   function tickLoadingText() {
+    if (!pendingReasons.has("attach")) return;   // chat-only wait keeps its own label
     const s = Math.max(0, Math.round((Date.now() - captionStart) / 1000));
     updatePendingLabel(loadingLabel() + s + "วิ");
   }
@@ -952,7 +978,11 @@
     captionTimer = setInterval(tickLoadingText, 1000);
   }
   function showCaptionLoading() {
-    hideCaptionLoading();
+    if (captionTimer !== null && typeof clearInterval === "function") {
+      try { clearInterval(captionTimer); } catch (_) { /* noop */ }
+    }
+    captionTimer = null;
+    hidePendingBubble("attach");   // reset only the attach hold, never the chat hold
     loadingPhase = "caption";
     captionStart = Date.now();
     startLoadingTimer();
@@ -969,7 +999,7 @@
       try { clearInterval(captionTimer); } catch (_) { /* noop */ }
     }
     captionTimer = null;
-    hidePendingBubble();
+    hidePendingBubble("attach");
   }
 
   async function captionFile(file) {
@@ -1049,6 +1079,7 @@
     const draftMsg = (session.messages || []).find((m) => m && String(m.attachId || "") === String(rec.attachId) && m.draftSnapshot);
     if (draftMsg) {
       if (!rec.readyNoticed) { rec.readyNoticed = true; showNotice("เตรียม prompt แล้ว พิมพ์เจนเลยเพื่อสร้าง"); }
+      attachFresh = false;   // file fulfilled its purpose; later text sends are chat, not re-uploads
       hideCaptionLoading();
       render(session.messages);
       return "done";
@@ -1125,6 +1156,7 @@
     if (!file || !session || !session.id) { hideCaptionLoading(); return; }
     stopAttachPoll();
     pendingFile = file;
+    attachFresh = true;   // fresh user intent to use this image on send
     pendingThumbUrl = "";
     stashFile(file);   // reload survival; quota failures silently skip resume
     stashPendingImage({ attachId: "" });
@@ -1134,7 +1166,7 @@
       if (url && file === pendingFile) {
         pendingThumbUrl = url;
         stashPendingImage({ thumbUrl: url });
-        if (pendingActive) showPendingBubble(pendingLabel);
+        if (pendingReasons.has("attach")) showPendingBubble(pendingLabel);
       }
     }).catch(() => {});
     loadingPhase = "caption";
@@ -1234,7 +1266,13 @@
     const draft = String(session.draftPrompt || "").trim();
     if (!draft) { showNotice("ยังไม่มี prompt สำหรับสร้างภาพ — พิมพ์อธิบายหรือแนบรูปก่อนครับ"); return; }
     showNotice("");
-    await startGenerationJob(draft, file || null, !!file);
+    attachFresh = false;   // the picked file is consumed by this explicit generation
+    showPendingBubble("กำลังประมวลผล...", "chat");
+    try {
+      await startGenerationJob(draft, file || null, !!file);
+    } finally {
+      hidePendingBubble("chat");
+    }
     try { await persist(); } catch (error) { showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)); }
     await renderSessionList();
   }
@@ -1252,9 +1290,14 @@
     const text = String((input && input.value) || "").trim();
     const file = pendingFile || (attach && attach.files && attach.files[0]) || null;
     pendingFile = file;
-    const hasImage = !!file;
+    // A stale pendingFile from an earlier draft must not turn a text-only
+    // follow-up into an image generate: only a freshly attached file counts.
+    // Freshness is consumed only by a real send (picks below); an empty
+    // submit leaves the attachment armed for the next send.
+    const hasImage = !!file && attachFresh;
     const hasText = text.length > 0;
     if (!hasImage && !hasText) return;
+    attachFresh = false;
     showNotice("");
     const plan = planSend({ text, hasImage, hasText, draftPrompt: session.draftPrompt || "" });
     const draftBefore = session.draftPrompt || "";
@@ -1283,6 +1326,8 @@
     renderQuoteBar();
 
     const run = async () => {
+      showPendingBubble("กำลังประมวลผล...", "chat");
+      try {
       let imageContextForTurn = [];
       if (hasImage) {
         try {
@@ -1306,7 +1351,7 @@
       historyForLlm.push({ role: "user", text });
 
       let chatReplyText = "";
-      const chatPromise = requestChatReply(session.id, historyForLlm, allImageContext, quotedText)
+      const chatPromise = requestChatReply(session.id, historyForLlm, allImageContext, quotedText, draftBefore)
         .then((result) => { chatReplyText = String(result && result.text ? result.text : "").trim(); return chatReplyText; })
         .catch((error) => { showNotice("LLM ไม่พร้อม: " + errorText(error)); return ""; });
 
@@ -1336,6 +1381,9 @@
           }
           render(session.messages);
         }
+      }
+      } finally {
+        hidePendingBubble("chat");
       }
       await persist().catch((error) => showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)));
       await renderSessionList();

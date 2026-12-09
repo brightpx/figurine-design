@@ -25,12 +25,15 @@ SYSTEM_PROMPT_THAI = """คุณเป็นผู้ช่วยแชทแ�
 และอย่าลบรายละเอียดเดิมโดยไม่ให้เหตุผล
 
 ให้บำรุง `draft prompt` ภาษาอังกฤษ พร้อมคัดลอกไปใช้สำหรับโมเดลสร้างภาพ
-เมื่อมี draft ใหม่ หรือเมื่อ draft เปลี่ยน ให้ปิดท้ายคำตอบด้วย fenced block เดียวในรูปแบบ:
+ระบบจะให้ `แบบร่างปัจจุบัน` ของ session นี้มาด้วยทุกครั้ง — ต้องคงเนื้อหาเดิมไว้ทั้งหมด
+เว้นแต่ผู้ใช้สั่งให้เปลี่ยน, เพิ่ม, หรือลบส่วนใดอย่างชัดเจนเท่านั้น
+เมื่อตอบเรื่องที่เกี่ยวกับภาพหรือ prompt (ถาม, อธิบาย, เพิ่มรายละเอียด, แก้ไข)
+ให้ปิดท้ายคำตอบด้วย fenced block เดียวที่เป็นฉบับเต็มล่าสุดเสมอ แม้จะไม่เปลี่ยนอะไรเลย:
 ```
-PROMPT: <single-line English prompt>
+PROMPT: <detailed English prompt, several sentences, rich visual detail>
+...additional detail sentences allowed on following lines...
 ```
-`PROMPT:` ต้องเป็นภาษาอังกฤษบรรทัดเดียวเท่านั้น; `PROMPT` ล่าสุดของ session ชนะ
-ถ้าไม่ได้สร้างหรือแก้ draft ในตานี้ ไม่จำเป็นต้องใส่บล็อก
+`PROMPT:` ต้องเป็นภาษาอังกฤษเท่านั้น; ใส่รายละเอียดให้มากที่สุด (ฉาก ตัวละคร ท่าทาง แสง สไตล์); `PROMPT` ล่าสุดของ session ชนะ
 ห้ามสร้างภาพเอง; งานสร้างภาพจะเกิดเฉพาะเมื่อชั้นแอปตรวจพบคำสั่งสร้าง
 คำสั่งสร้าง (ภาษาไทย): เจน, สร้างรูปเลย, วาดเลย, ทำรูป, เอารูป
 คำสั่งสร้าง (English): gen, generate, render
@@ -91,7 +94,7 @@ def _clean_messages(messages):
     return out
 
 
-def chat_reply(messages, image_context=None, model_path=None, session_id=None, max_tokens=512, temperature=0.7, quoted_text=None):
+def chat_reply(messages, image_context=None, model_path=None, session_id=None, max_tokens=512, temperature=0.7, quoted_text=None, current_draft=None):
     """Return the LLM's Thai reply; append image-context lines as system context.
 
     `messages`: ordered [{role:user|assistant,text}]. `image_context`: list of
@@ -99,6 +102,9 @@ def chat_reply(messages, image_context=None, model_path=None, session_id=None, m
     attribution only; callers maintain separate per-session history.
     `quoted_text`: explicitly selected reply-to message text for THIS turn;
     passed separately in addition to last-N history.
+    `current_draft`: the session's latest English PROMPT draft (or ""); it is
+    injected as system context so follow-up turns (e.g. "more detail", "face
+    like X as a child") revise the FULL text instead of starting over.
     """
     void_session_id = session_id  # explicitly not mixed into another session
     del void_session_id
@@ -115,6 +121,11 @@ def chat_reply(messages, image_context=None, model_path=None, session_id=None, m
     system = SYSTEM_PROMPT_THAI
     if contexts:
         system += "\n\nImage context for THIS session only:\n" + "\n".join("- " + c for c in contexts[-12:])
+    draft_text = str(current_draft or "").strip()
+    if draft_text:
+        system += ("\n\nแบบร่าง PROMPT ภาษาอังกฤษปัจจุบันของ session นี้ "
+                   "(ต้องคงไว้ทั้งหมดเว้นแต่ผู้ใช้สั่งเปลี่ยน; เวลาตอบเรื่องภาพให้ปิดท้าย "
+                   "ด้วยฉบับเต็มที่ปรับแล้วเสมอ):\n" + draft_text[:2000])
     if quoted_text and str(quoted_text).strip():
         system += "\n\nUser-selected reply target / quoted message (respond to this explicitly; it remains part of conversation context):\n" + str(quoted_text).strip()[:8000]
     if history and history[-1]["role"] == "user" and not history[-1]["content"]:
@@ -160,6 +171,7 @@ def main():
             session_id=payload.get("sessionId") or payload.get("session_id"),
             max_tokens=args.max_tokens,
             quoted_text=payload.get("quotedText") or payload.get("quoted_text") or "",
+            current_draft=payload.get("draft") or payload.get("currentDraft") or "",
         )
         print(json.dumps({"text": result}, ensure_ascii=True))
     except Exception as err:

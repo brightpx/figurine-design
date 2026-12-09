@@ -740,7 +740,7 @@ async function captionImageToPrompt(stagedPath, originalName) {
 // Shared conversational-LLM core: the /api/chat-reply route and the
 // background assistant attach pipeline funnel here (same mock/model checks).
 // Throws (statusCode 400/503) instead of responding.
-async function chatReplyText({ sessionId = null, messages = [], imageContext = [], quotedText = "" } = {}) {
+async function chatReplyText({ sessionId = null, messages = [], imageContext = [], quotedText = "", draft = "" } = {}) {
   const rawMessages = Array.isArray(messages) ? messages : [];
   const context = imageContext.slice(-12).map((v) => {
     if (v && typeof v === "object") return String(v.caption || v.context || v.text || "").slice(0, 2000);
@@ -752,6 +752,7 @@ async function chatReplyText({ sessionId = null, messages = [], imageContext = [
     throw err;
   }
   const quoted = String(quotedText || "").slice(0, 8000);
+  const draftText = String(draft || "").slice(0, 2000);
   const history = rawMessages.slice(-30).map((m) => ({
     role: String((m && m.role) || "user").toLowerCase() === "assistant" ? "assistant" : "user",
     text: String((m && (m.text != null ? m.text : m.content)) || "").slice(0, 8000),
@@ -775,7 +776,7 @@ async function chatReplyText({ sessionId = null, messages = [], imageContext = [
     err.statusCode = 503;
     throw err;
   }
-  return runLlmSidecar({ sessionId, messages: history, imageContext: context, quotedText: quoted });
+  return runLlmSidecar({ sessionId, messages: history, imageContext: context, quotedText: quoted, draft: draftText });
 }
 
 // PROMPT-block extractor shared with the browser assistant page: the page is
@@ -793,8 +794,13 @@ function extractAssistantPrompt(replyText) {
   const fenceRe = /```(?:[a-zA-Z0-9_-]+)?[ \t]*\r?\n([\s\S]*?)```/g;
   let match;
   while ((match = fenceRe.exec(text)) !== null) {
-    const promptMatch = String(match[1] || "").trim().match(/^PROMPT:\s*(.+)$/i);
-    if (promptMatch && !/[\r\n]/.test(promptMatch[1]) && promptMatch[1].trim()) last = promptMatch[1].trim();
+    const lines = String(match[1] || "").split(/\r?\n/);
+    const firstIdx = lines.findIndex((l) => l.trim() !== "");
+    if (firstIdx < 0) continue;
+    const head = lines[firstIdx].match(/^PROMPT:\s*([\s\S]*)$/i);
+    if (!head) continue;
+    const value = [head[1]].concat(lines.slice(firstIdx + 1)).join(" ").replace(/\s+/g, " ").trim();
+    if (value) last = value;
   }
   return last;
 }
@@ -807,6 +813,7 @@ app.post("/api/chat-reply", async (req, res) => {
       messages: body.messages,
       imageContext: body.imageContext,
       quotedText: body.quotedText,
+      draft: typeof body.draft === "string" ? body.draft : "",
     });
     return res.json({ text });
   } catch (err) {
@@ -854,7 +861,7 @@ const ATTACH_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".b
 const ATTACH_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ATTACH_STALE_MS = 5 * 60 * 1000;   // resume: older pending work is treated as dead
 const attachTasks = new Map();   // sessionId -> true while its background attach runs
-const ATTACH_DRAFT_INSTRUCTION = "จากรูปนี้ เขียน PROMPT ภาษาอังกฤษบรรทัดเดียวสำหรับสั่ง gen ภาพ";
+const ATTACH_DRAFT_INSTRUCTION = "จากรูปนี้ เขียน PROMPT ภาษาอังกฤษแบบละเอียดหลายประโยคสำหรับสั่ง gen ภาพ ใส่รายละเอียดภาพให้มากที่สุด";
 
 async function processAssistantAttach(sessionId, attachId, absPath, originalName) {
   const delayMs = Number(process.env.ASSISTANT_ATTACH_DELAY_MS || 0);
@@ -897,11 +904,14 @@ async function processAssistantAttach(sessionId, attachId, absPath, originalName
   // Draft stage (same LLM core as /api/chat-reply + shared PROMPT extractor).
   let draft = "";
   try {
+    let existingDraft = "";
+    try { existingDraft = String((assistantChats.get(sessionId) || {}).draftPrompt || ""); } catch (_) { /* ignore */ }
     const reply = await chatReplyText({
       sessionId,
       messages: [{ role: "user", text: ATTACH_DRAFT_INSTRUCTION }],
       imageContext: [line],
       quotedText: "",
+      draft: existingDraft,
     });
     draft = extractAssistantPrompt(reply);
   } catch (_) { draft = ""; }

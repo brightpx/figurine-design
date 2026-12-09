@@ -56,14 +56,22 @@ assert.equal(assistant.matchGenCommand("please gen"), true);
 assert.equal(assistant.matchGenCommand("please render this"), true);
 assert.equal(assistant.matchGenCommand("please generate this"), true);
 
-// Draft parse: last fenced PROMPT block per reply; single-line English; latest wins at session level.
+// Draft parse: last fenced PROMPT block per reply; detailed multi-sentence
+// English allowed (first content line carries the marker); latest wins.
 const reply1 = "ปรับให้แล้วครับ\n```\nPROMPT: A fictional fox sitting on a rock.\n```";
 const reply2 = "เพิ่มให้คุกเข่าแล้ว\n```\nPROMPT: A fictional fox kneeling on a rock, turning its face toward the camera.\n```";
 assert.equal(assistant.extractPromptDraft(reply1), "A fictional fox sitting on a rock.");
 assert.equal(assistant.extractPromptDraft("no block"), "");
 assert.equal(assistant.extractPromptDraft(reply1 + "\n" + reply2), "A fictional fox kneeling on a rock, turning its face toward the camera.");
-assert.equal(assistant.extractPromptDraft("```PROMPT:\nA fox.\n```"), "", "PROMPT content must be single-line; label on fence language not supported");
+assert.equal(assistant.extractPromptDraft("```PROMPT:\nA fox.\n```"), "", "marker on fence language (not content) stays unsupported");
 assert.equal(assistant.extractPromptDraft("```\nPROMPT: A fox.\n```\n```\nPROMPT: A cat.\n```"), "A cat.");
+const multiReply = "เสร็จแล้วครับ\n```\nPROMPT: A smiling toddler in a golden dress.\nShe stands before a Christmas tree.\nBright warm lighting, photorealistic.\n```";
+assert.equal(assistant.extractPromptDraft(multiReply),
+  "A smiling toddler in a golden dress. She stands before a Christmas tree. Bright warm lighting, photorealistic.",
+  "multi-sentence PROMPT blocks join into one draft");
+const multiBlank = "```\n\nPROMPT: First line.\nSecond line here.\n```";
+assert.equal(assistant.extractPromptDraft(multiBlank), "First line. Second line here.", "leading blank lines skipped");
+assert.equal(assistant.extractPromptDraft("```\nSome intro\nPROMPT: not first.\n```"), "", "marker must lead the block content");
 
 // Send planning: three rules, amended image cases + text-only gen gate.
 function plan(input) { return assistant.planSend(input); }
@@ -596,6 +604,11 @@ async function jobTrackingTests() {
       if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "ok" }) };
       if (u === "/api/generate-edit") return { ok: true, json: async () => ({ id: "job1" }) };
       if (u === "/api/generate-image") return { ok: true, json: async () => ({ id: "job1" }) };
+      if (u === "/api/assistant-chats/s1/attach" && String(opts.method || "").toUpperCase() === "POST") {
+        let attachId = "a1";
+        try { const fd = opts.body; if (fd && typeof fd.get === "function") attachId = String(fd.get("clientAttachId") || "a1"); } catch (_) { /* fallback */ }
+        return { ok: true, json: async () => ({ accepted: true, attachId }) };
+      }
       if (u.startsWith("/api/jobs/job")) {
         jobCalls.push(u);
         const id = u.split("/")[3];
@@ -631,6 +644,8 @@ async function jobTrackingTests() {
     await settle(6);
     t.prompt.value = "ทำรูปแมว";
     t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(10);
     t.form.listeners.submit[0]({ preventDefault() {} });
     await settle(40);
     const genCalls = t.calls.filter((c) => c.url === "/api/generate-edit");
@@ -650,6 +665,8 @@ async function jobTrackingTests() {
     await settle(6);
     t.prompt.value = "ทำรูปหมา";
     t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(10);
     t.form.listeners.submit[0]({ preventDefault() {} });
     await settle(40);
     await t.api.pollJobOnce("job1");   // queued
@@ -675,6 +692,8 @@ async function jobTrackingTests() {
     await settle(6);
     t.prompt.value = "ทำรูปนก";
     t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(10);
     t.form.listeners.submit[0]({ preventDefault() {} });
     await settle(40);
     await t.api.pollJobOnce("job1");
@@ -694,6 +713,8 @@ async function jobTrackingTests() {
     await settle(6);
     t.prompt.value = "ทำรูปปลา";
     t.attach.files = [new Blob(["fake-png"], { type: "image/png" })];
+    t.attach.listeners.change[0]();
+    await settle(10);
     t.form.listeners.submit[0]({ preventDefault() {} });
     await settle(40);
     assert.ok(t.jobCalls.length >= 1, "polling while session active");
@@ -714,6 +735,84 @@ async function jobTrackingTests() {
 // English PROMPT into session.draftPrompt (silent: no message). The loader
 // stays visible through caption ("กำลังอ่านภาพ...") + draft
 // ("กำลังเตรียม prompt...") phases; draft failure keeps caption context.
+
+// ---------------- Chat thinking skeleton ----------------
+// While the assistant reply is being generated the composer shows a skeleton
+// bubble; it hides the moment the reply lands (or fails).
+async function chatWaitTests() {
+  function bootWait(resolveChatFn) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const notice = replyEl("p");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      messages: [], draftPrompt: "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      const opts = options || {};
+      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: "s1" }] }) };
+      if (u === "/api/assistant-chats" || u === "/api/assistant-chats/s1" && String(opts.method || "GET").toUpperCase() === "GET") return { ok: true, json: async () => session };
+      if (u === "/api/assistant-chats/s1" && String(opts.method || "").toUpperCase() === "PUT") {
+        const body = JSON.parse(opts.body); Object.assign(session, body); return { ok: true, json: async () => session };
+      }
+      if (u === "/api/chat-reply") return resolveChatFn();
+      return { ok: true, json: async () => ({}) };
+    }
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise, setTimeout() { return 0; }, clearTimeout() {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, prompt, form, notice, api: moduleObj.exports };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
+  const skels = (host) => findReply(host, (n) => String(n.className || "").split(/\s+/).includes("assistantSkeletonLine"));
+
+  // Thinking skeleton shows while the LLM reply is in flight, hides on arrival.
+  {
+    let resolveChat = null;
+    const t = bootWait(() => new Promise((resolve, reject) => { resolveChat = { resolve, reject }; }));
+    await settle(10);
+    t.prompt.value = "วาดแมว";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(10);
+    assert.ok(skels(t.host).length >= 3, "thinking skeleton shows while the reply is pending");
+    assert.ok(String(textTree(t.host)).includes("กำลังประมวลผล"), "processing label shown");
+    resolveChat.resolve({ ok: true, json: async () => ({ text: "ได้เลย" }) });
+    await settle(30);
+    assert.equal(skels(t.host).length, 0, "skeleton hidden once the reply lands");
+    assert.ok(String(textTree(t.host)).includes("ได้เลย"), "assistant reply rendered");
+    t.api.stopAllJobPollers();
+  }
+
+  // A failing reply still clears the skeleton (no stuck loader).
+  {
+    const t = bootWait(async () => { throw new Error("LLM down"); });
+    await settle(10);
+    t.prompt.value = "hello";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(30);
+    assert.equal(skels(t.host).length, 0, "skeleton cleared when the reply fails");
+    assert.ok(String(t.notice.textContent).includes("LLM ไม่พร้อม"), "LLM error notice shown");
+    t.api.stopAllJobPollers();
+  }
+}
 
 // ---------------- Serialized saves: concurrent persists must not clobber ----------------
 // Two overlapping PUTs resolving out of order must not wipe newer bubbles
@@ -740,15 +839,24 @@ async function saveRaceTests() {
     async function fakeFetch(url, options) {
       const u = String(url);
       const opts = options || {};
-      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
+      if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [{ id: "edit1", category: "edit-images", workflow: {}, unsupported: false, mediaType: "image" }] }) };
       if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: "s1" }] }) };
       if (u === "/api/assistant-chats" || u === "/api/assistant-chats/s1" && String(opts.method || "GET").toUpperCase() === "GET") return { ok: true, json: async () => session };
       if (u === "/api/jobs/job1") return { ok: true, json: async () => ({ id: "job1", status: "running" }) };
       if (u === "/api/assistant-chats/s1" && String(opts.method || "").toUpperCase() === "PUT") return putImpl(JSON.parse(opts.body));
       if (u === "/api/caption") return { ok: true, json: async () => ({ text: "A race fox." }) };
-      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A race fox running.\n```" }) };
+      if (u === "/api/generate-edit" || u === "/api/generate-image" || u === "/api/jobs") {
+        genCalls.push(u);
+        return { ok: true, json: async () => ({ id: "job-new", status: "queued" }) };
+      }
+      if (u === "/api/chat-reply") {
+        try { chatBodies.push(JSON.parse(opts.body || "{}")); } catch (_) { /* ignore */ }
+        return { ok: true, json: async () => ({ text: "นี่ครับ\n```\nPROMPT: A race fox running.\n```" }) };
+      }
       return { ok: true, json: async () => ({}) };
     }
+    const chatBodies = [];
+    const genCalls = [];
     const moduleObj = { exports: {} };
     const sandbox = {
       module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
@@ -759,7 +867,7 @@ async function saveRaceTests() {
     };
     sandbox.window = sandbox;
     vm.runInNewContext(js, sandbox);
-    return { els, host, prompt, form, attach, notice, session, api: moduleObj.exports };
+    return { els, host, prompt, form, attach, notice, session, chatBodies, genCalls, api: moduleObj.exports };
   }
   async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
 
@@ -834,6 +942,32 @@ async function saveRaceTests() {
     await settle(30);
     const posted = t.session.messages.filter((m) => m.role === "assistant" && m.draftSnapshot === "A lonely fox.");
     assert.equal(posted.length, 1, "orphan draft gets exactly one visible bubble");
+    t.api.stopAllJobPollers();
+  }
+
+  // Follow-up text after a draft refines via chat: the LLM gets the current
+  // draft, no image job is created from a stale attachment, and the reply
+  // updates the draft.
+  {
+    const t = bootRace(async (body) => ({ ok: true, json: async () => Object.assign({ id: "s1", title: "One" }, body) }), {
+      id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      messages: [{
+        id: "a0", role: "assistant", text: "เตรียม prompt จากภาพนี้แล้ว 👇",
+        hasDraft: true, draftSnapshot: "A fox.", source: "assistant",
+      }],
+      draftPrompt: "A fox.", imageContext: ["ผู้ใช้อัปโหลดรูป: A fox."],
+      presetId: "", resolution: 1024, source: "assistant",
+    });
+    await settle(10);
+    t.attach.files = [new Blob(["stale-bytes"], { type: "image/png" })];
+    t.prompt.value = "ขอรายละเอียดมากขึ้น";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    assert.equal(t.genCalls.length, 0, "stale attachment must not trigger an image job on follow-up text");
+    assert.ok(t.chatBodies.length >= 1, "follow-up goes through chat");
+    const lastChat = t.chatBodies[t.chatBodies.length - 1];
+    assert.equal(lastChat.draft, "A fox.", "server receives the current draft for refinement");
+    assert.equal(t.session.draftPrompt, "A race fox running.", "LLM reply updates the draft");
     t.api.stopAllJobPollers();
   }
 }
