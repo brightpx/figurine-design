@@ -1007,6 +1007,13 @@ app.post("/api/generate-image", async (req, res) => {
     recordEvent("generate-image", `unknown preset: ${id || ""}`, { presetId: id });
     return res.status(404).json({ error: "preset has no image workflow" });
   }
+  // Same missing-models gate as /api/generate-edit: never queue a job whose
+  // files are absent (ComfyUI would 400 value_not_in_list on the loader node).
+  const missing = missingModels(preset).missing;
+  if (missing.length) {
+    recordEvent("generate-image", `missing models: ${missing.map((m) => m.name).join(", ")}`, { presetId: id });
+    return res.status(409).json({ error: "missing models", missing });
+  }
   if (!(await comfy.ensure())) {
     recordEvent("generate-image", "ComfyUI backend could not start", { presetId: id });
     return res.status(503).json({ error: "ComfyUI จากโค้ด AI Playground ไม่สามารถสตาร์ทได้" });

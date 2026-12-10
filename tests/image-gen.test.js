@@ -24,9 +24,21 @@ const server = require("../server");
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ presetId: "sdxl", prompt: "a cat" }),
   });
-  assert.equal(res.status, 503);
+  // sdxl has missing files in this environment: the missing-models gate
+  // (same as /api/generate-edit) rejects before ComfyUI is even touched.
+  assert.equal(res.status, 409);
   const body = await res.json();
-  assert.match(body.error, /ComfyUI/);
+  assert.equal(body.error, "missing models");
+  assert.ok(Array.isArray(body.missing) && body.missing.length > 0);
+
+  // A fully-downloaded preset reaches the backend check (mocked down here).
+  const down = await fetch(base + "/api/generate-image", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ presetId: "qwen-image-21-edit-bf16", prompt: "a cat" }),
+  });
+  assert.equal(down.status, 503);
+  const downBody = await down.json();
+  assert.match(downBody.error, /ComfyUI/);
 
   const bad = await fetch(base + "/api/generate-image", {
     method: "POST", headers: { "Content-Type": "application/json" },

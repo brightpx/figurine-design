@@ -1364,7 +1364,7 @@
       const picker = byId("assistantModel");
       if (!picker || typeof picker.replaceChildren !== "function") return;
       picker.replaceChildren();
-      const usable = presets.filter((p) => p && !p.unsupported && p.workflow && p.mediaType !== "model3d");
+      const usable = presets.filter((p) => p && !p.unsupported && p.downloaded !== false && p.workflow && p.mediaType !== "model3d");
       for (const preset of usable) {
         const option = doc.createElement("option");
         option.value = preset.id;
@@ -1713,16 +1713,24 @@
     });
   }
 
+  // A preset counts as pickable only when its models are actually on disk
+  // (`downloaded !== false`; the flag is absent in old stubs/tests, which
+  // stay usable). Otherwise a missing-models preset (e.g. ernie-image)
+  // sails through to a ComfyUI 400 value_not_in_list.
+  function isPresetRunnable(p) {
+    return !!p && !p.unsupported && p.downloaded !== false && !!p.workflow;
+  }
+
   function pickEditPreset() {
     const current = presets.find((p) => p && p.id === selectedPresetId());
-    if (current && current.category === "edit-images" && !current.unsupported) return current;
-    return presets.find((p) => p && p.category === "edit-images" && !p.unsupported && p.workflow) || current || null;
+    if (current && current.category === "edit-images" && isPresetRunnable(current)) return current;
+    return presets.find((p) => p && p.category === "edit-images" && isPresetRunnable(p)) || current || null;
   }
 
   function pickCreatePreset() {
     const current = presets.find((p) => p && p.id === selectedPresetId());
-    if (current && current.category !== "edit-images" && !current.unsupported) return current;
-    return presets.find((p) => p && p.category === "create-images" && !p.unsupported && p.workflow) || current || null;
+    if (current && current.category !== "edit-images" && isPresetRunnable(current)) return current;
+    return presets.find((p) => p && p.category === "create-images" && isPresetRunnable(p)) || current || null;
   }
 
   async function createJob(prompt, file, forceImage) {
@@ -1732,7 +1740,7 @@
     const imageFile = file || pendingFile;   // current image; session image-context retains prior captions
     if (forceImage || file || imageFile) {
       const preset = pickEditPreset();
-      if (!preset) throw new Error("ไม่พบโมเดลแก้ภาพ");
+      if (!preset || !isPresetRunnable(preset)) throw new Error("ไม่พบโมเดลแก้ภาพที่พร้อมใช้ (ไฟล์โมเดลยังไม่ครบ)");
       const form = new FormData();
       form.append("fullBody", imageFile, (imageFile && imageFile.name) || "assistant-image.png");
       form.append("presetId", preset.id);
@@ -1744,7 +1752,7 @@
       return result;
     }
     const preset = pickCreatePreset();
-    if (!preset) throw new Error("ไม่พบโมเดลสร้างภาพ");
+    if (!preset || !isPresetRunnable(preset)) throw new Error("ไม่พบโมเดลสร้างภาพที่พร้อมใช้ (ไฟล์โมเดลยังไม่ครบ)");
     const result = await requestJson("/api/generate-image", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
