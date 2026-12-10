@@ -90,7 +90,9 @@ function bootWithMessage(message, jobStub) {
     if (u === "/api/assistant-chats/s1") return { ok: true, json: async () => session };
     if (u.startsWith("/api/jobs/") && u.endsWith("/cancel")) return { ok: true, json: async () => ({ id: "j1", status: "failed", error: "ยกเลิกโดยผู้ใช้" }) };
     if (u === "/api/jobs/j1") return { ok: true, json: async () => stubFor() };
-    if (u === "/api/comfy/progress") return { ok: true, json: async () => ({}) };
+    // Another job is sampling on the shared backend: global step progress
+    // must never leak onto another job's bubble (queued or otherwise).
+    if (u === "/api/comfy/progress") return { ok: true, json: async () => ({ value: 20, max: 25, pct: 80 }) };
     return { ok: true, json: async () => ({}) };
   }
   const els = {
@@ -160,6 +162,21 @@ async function progressTests() {
     t.api.stopAllJobPollers();
   }
 
+  // 8. A queued job never mirrors the running job's global step progress:
+  // its label keeps the queue order and no determinate pct is stored.
+  {
+    const t = bootWithMessage({ jobId: "j1", jobStatus: "queued", jobPosition: 2, createdAt: Date.now() });
+    await settle(30);
+    await t.api.refreshAssistantProgress("m1");
+    await settle(10);
+    const msg = t.session.messages.find((m) => String(m.jobId) === "j1");
+    assert.ok(!String(msg.jobProgress || "").includes("ขั้นที่"), "queued keeps queue text, got: " + msg.jobProgress);
+    assert.equal(msg.jobProgressPct, undefined, "no global pct stored on a queued job");
+    const labels = findAll(t.host, (n) => hasClass(n, "assistantProgressLabel")).map((l) => String(l.textContent));
+    assert.ok(labels.some((x) => x.includes("ลำดับที่ 2")), "queue order still shown: " + labels.join("|"));
+    assert.ok(!labels.some((x) => x.includes("20/25") || x.includes("80%")), "no foreign numbers: " + labels.join("|"));
+    t.api.stopAllJobPollers();
+  }
   // 7. Polling a running job stores the numeric pct (feeds the bar on next render).
   {
     const t = bootWithMessage(

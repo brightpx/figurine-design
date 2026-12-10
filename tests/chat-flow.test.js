@@ -2054,6 +2054,38 @@ function boot(options) {
     assert.ok(!progressTexts.some((t) => t.includes("NaN")), "elapsed must never render NaN");
   }
 
+  // Part B: queued bubbles must never mirror the RUNNING job's global step
+  // progress. While job j9 waits behind an active prompt at 20/25, its bubble
+  // keeps the queue label — otherwise the user sees 20/25 "restart" to 1/25
+  // when their own prompt finally starts.
+  {
+    const legacy = [
+      { id: "u9", role: "user", type: "text", text: "queued one" },
+      { id: "a9", role: "assistant", type: "image", status: "queued", jobId: "j9", sourceMessageId: "u9", queue: { position: 2 } },
+    ];
+    const box = boot({
+      profile: "Alice",
+      legacy,
+      presets: [{ id: "flux2-klein-4b-edit", name: "FLUX.2 Klein 4B Edit", category: "edit-images", mediaType: "image", unsupported: false }],
+      fetchExtra: (url) => {
+        if (url === "/api/jobs/j9") return ok({ id: "j9", status: "queued", queue: { position: 2 } });
+        if (url.includes("/api/comfy/progress")) return ok({ value: 20, max: 25, pct: 80 });
+        return ok({});
+      },
+    });
+    await flush(10);
+    const labels = [];
+    (function walk(node) {
+      if (!node) return;
+      if (String(node.className || "").split(/\s+/).includes("chatProgressLabel")) labels.push(String(node.textContent || ""));
+      (node.children || []).forEach(walk);
+    })(box.els.chatMessages);
+    assert.ok(!labels.some((t) => t.includes("ขั้นที่")),
+      "queued bubble never shows another job's step text: " + labels.join(" | "));
+    assert.ok(!labels.some((t) => t.includes("20/25") || t.includes("80%")),
+      "queued bubble never shows another job's numbers: " + labels.join(" | "));
+  }
+
   // --- Cross-session queue visibility ---------------------------------------
   // Helper: collect rendered session rows from the sidebar host.
   function collectRows(host) {

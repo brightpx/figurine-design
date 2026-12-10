@@ -2987,7 +2987,11 @@
     const sessionId = activeSessionId;
     const message = getMessage(messageId);
     if (!message || !job) return;
-    if (job.status !== "running" && job.status !== "queued") return;
+    // Step progress belongs to the RUNNING prompt only. Queued bubbles keep
+    // their queue label: stamping the shared /api/comfy/progress onto them
+    // makes users watch another job's steps (20/25) "restart" at 1/25 when
+    // their own prompt finally starts.
+    if (job.status !== "running") return;
     let detail = `รอมาแล้ว ${elapsedText(message)} วิ`;
     // 3D workers expose no step counter; elapsed time is the honest progress.
     if (message.type === "model3d") {
