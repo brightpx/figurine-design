@@ -107,8 +107,12 @@ async function quoteDraftTests() {
     await settle(10);
     assert.equal(t.quoteBar.hidden, false, "tapping the prompt box opens the quote bar");
     assert.ok(
-      String(t.quoteExcerpt.textContent).includes("red fox"),
-      "quote excerpt shows the quoted draft, got: " + String(t.quoteExcerpt.textContent),
+      String(t.quoteExcerpt.textContent).includes("ปรับให้แล้วครับ"),
+      "quote bar shows the message text, got: " + String(t.quoteExcerpt.textContent),
+    );
+    assert.ok(
+      !String(t.quoteExcerpt.textContent).includes("red fox"),
+      "prompt itself appears only in the code box, never repeated in the quote",
     );
     t.api.stopAllJobPollers();
   }

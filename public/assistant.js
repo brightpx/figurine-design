@@ -500,11 +500,9 @@
       target = messages.find((m) => m && String(m.id || "") === String(replyTargetId)) || null;
     }
     bar.hidden = !target;
-    // A quoted draft bubble excerpts the DRAFT (what the user tapped),
-    // otherwise the message text (existing contract).
-    if (text) text.textContent = target
-      ? excerpt(target.draftSnapshot || target.text, REPLY_EXCERPT_LENGTH)
-      : "";
+    // The quote bar names the referenced MESSAGE (Thai text). The English
+    // draft itself lives only in its code box — never repeated here.
+    if (text) text.textContent = target ? excerpt(target.text, REPLY_EXCERPT_LENGTH) : "";
   }
 
   function setReplyTarget(messageId) {
