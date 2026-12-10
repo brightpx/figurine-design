@@ -743,6 +743,7 @@
     }
     if (keepPending) revealPendingBubble();
     renderQuoteBar();
+    syncGenButtons();   // re-rendered Gen buttons respect an in-flight start
   }
 
   function renderSessions() { /* session list rendered by renderSessionList after server loads */ }
@@ -1842,6 +1843,22 @@
 
   // Gen button path: run generation with the LATEST session draft (draft +
   // current attachment per planSend generate rules). No draft -> notice only.
+  // Double-tap guard: the Gen button locks from the first press until the
+  // generation actually starts, so one press can never queue two jobs.
+  // Plain property (not per-session): any in-flight Gen start blocks another.
+  let genStartInFlight = false;
+
+  function syncGenButtons() {
+    if (!doc || typeof doc.querySelectorAll !== "function") return;
+    try {
+      const nodes = doc.querySelectorAll(".assistantGenButton");
+      const list = nodes ? Array.from(nodes) : [];
+      for (const btn of list) {
+        try { btn.disabled = genStartInFlight; } catch (_) { /* noop */ }
+      }
+    } catch (_) { /* fake-DOM best effort */ }
+  }
+
   async function generateFromDraft(file) {
     if (!session) return;
     const draft = String(session.draftPrompt || "").trim();
@@ -1859,9 +1876,16 @@
   }
 
   function onGenButtonClick() {
+    if (genStartInFlight) return;   // second tap while the first start is queued
+    genStartInFlight = true;
+    syncGenButtons();
     const attach = byId("assistantAttach");
     const file = pendingFile || (attach && attach.files && attach.files[0]) || null;
-    creationChain = creationChain.then(() => generateFromDraft(file), () => generateFromDraft(file)).catch(() => {});
+    const done = () => { genStartInFlight = false; syncGenButtons(); };
+    creationChain = creationChain
+      .then(() => generateFromDraft(file), () => generateFromDraft(file))
+      .then(done, done)
+      .catch(() => {});
   }
 
   async function send() {

@@ -38,6 +38,7 @@ function findAll(node, pred, out) {
   for (const child of node.children || []) findAll(child, pred, out);
   return out;
 }
+function hasClass(node, cls) { return String((node && node.className) || "").split(/\s+/).includes(cls); }
 async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
 
 const PRESETS = [
@@ -52,7 +53,11 @@ function bootGuard() {
   const form = replyEl("form");
   const session = {
     id: "s1", title: "One", owner: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
-    messages: [], draftPrompt: "A red fox running in a field.",
+    messages: [{
+      id: "m0", role: "assistant", text: "เตรียม prompt จากภาพนี้แล้ว", hasDraft: true,
+      draftSnapshot: "A red fox running in a field.", createdAt: Date.now(),
+    }],
+    draftPrompt: "A red fox running in a field.",
     imageContext: [], presetId: "", resolution: 1024, source: "assistant",
   };
   const calls = [];
@@ -83,7 +88,15 @@ function bootGuard() {
   const moduleObj = { exports: {} };
   const sandbox = {
     module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
-    window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+    window: {}, document: {
+      getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; },
+      querySelectorAll: (sel) => {
+        const m = /^\.(.+)$/.exec(String(sel || ""));
+        if (!m) return [];
+        return findAll(host, (n) => hasClass(n, m[1]));
+      },
+      body: replyEl("body"),
+    },
     localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
     fetch: fakeFetch, Promise, setTimeout(fn) { return 0; }, clearTimeout() {},
   };
@@ -117,6 +130,22 @@ async function guardTests() {
       !String(started.text).includes("A red fox running in a field."),
       "gen-start does not repeat the old prompt, got: " + String(started.text).slice(0, 120),
     );
+    t.api.stopAllJobPollers();
+  }
+
+  // 2c. Double-tapping the Gen button submits only one job: the button locks
+  // while generation starts instead of queueing a duplicate job per tap.
+  {
+    const t = bootGuard();
+    await settle(30);
+    const gens = findAll(t.host, (n) => hasClass(n, "assistantGenButton"));
+    assert.ok(gens.length >= 1, "draft bubble has a Gen button");
+    gens[0].click();
+    assert.equal(gens[0].disabled, true, "Gen button locks synchronously on first tap");
+    gens[0].click();   // second tap lands while the first start is in flight
+    await settle(60);
+    const genCalls = t.calls.filter((c) => c.url === "/api/generate-image");
+    assert.equal(genCalls.length, 1, "double tap submits exactly one job, got " + genCalls.length);
     t.api.stopAllJobPollers();
   }
   {
