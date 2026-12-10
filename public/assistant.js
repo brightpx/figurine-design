@@ -405,7 +405,11 @@
       .find((m) => m && String(m.id || "") === String(messageId)) || null;
     if (!msg || !msg.jobId) return;
     const st = String(msg.jobStatus || "");
-    if (st !== "running" && st !== "queued") return;
+    // Step progress belongs to the RUNNING prompt only (same contract as
+    // /chat). Queued bubbles keep their queue-order label: stamping the
+    // shared /api/comfy/progress onto them makes users watch another job's
+    // steps (20/25) "restart" at 1/25 when their own prompt finally starts.
+    if (st !== "running") return;
     if (!session || String(session.id || "") !== String(sessionId)) return;
     let detail = "รอมาแล้ว " + assistantElapsedSec(msg) + " วิ";
     let pct = null;
