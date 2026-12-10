@@ -103,7 +103,22 @@ async function guardTests() {
     t.api.stopAllJobPollers();
   }
 
-  // 2. Text-to-image auto-pick skips missing-model presets (the ernie 400).
+  // 2b. The gen-start message must not echo the whole old prompt again —
+  // the prompt already lives in the draft code box.
+  {
+    const t = bootGuard();
+    await settle(30);
+    t.prompt.value = "เจน";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(60);
+    const started = t.session.messages.find((m) => String(m.text || "").includes("เริ่มสร้างภาพแล้ว"));
+    assert.ok(started, "gen-start message posted");
+    assert.ok(
+      !String(started.text).includes("A red fox running in a field."),
+      "gen-start does not repeat the old prompt, got: " + String(started.text).slice(0, 120),
+    );
+    t.api.stopAllJobPollers();
+  }
   {
     const t = bootGuard();
     await settle(30);

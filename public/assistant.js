@@ -1744,7 +1744,9 @@
       form.append("presetId", preset.id);
       form.append("params", JSON.stringify(Object.assign({}, sourceMarker, { prompt, resolution })));
       const result = await requestJson("/api/generate-edit", { method: "POST", body: form });
-      appendMessage("assistant", "เริ่มสร้างภาพแล้ว จาก prompt:\n" + prompt, { jobId: result.id || result.jobId || "", source: "assistant" });
+      // The prompt itself already lives in the draft code box — the
+      // start notice names nothing to avoid repeating it on every gen.
+      appendMessage("assistant", "เริ่มสร้างภาพแล้ว 🎨", { jobId: result.id || result.jobId || "", source: "assistant" });
       const createdId = String((result && (result.id || result.jobId)) || "");
       if (createdId) { const created = findJobMessage(createdId); if (created) trackJob(created); }
       return result;
@@ -1763,7 +1765,9 @@
         engine: "xpu",
       })),
     });
-    appendMessage("assistant", "เริ่มสร้างภาพแล้ว จาก prompt:\n" + prompt, { jobId: result.id || result.jobId || "", source: "assistant" });
+    // The prompt itself already lives in the draft code box — the
+    // start notice names nothing to avoid repeating it on every gen.
+    appendMessage("assistant", "เริ่มสร้างภาพแล้ว 🎨", { jobId: result.id || result.jobId || "", source: "assistant" });
     const createdId = String((result && (result.id || result.jobId)) || "");
     if (createdId) { const created = findJobMessage(createdId); if (created) trackJob(created); }
     return result;
