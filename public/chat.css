@@ -312,6 +312,7 @@ body {
   border: 1px solid var(--line); border-radius: 20px;
   background: rgba(255,255,255,0.92); box-shadow: var(--shadow);
   word-break: break-word; overflow-wrap: anywhere;
+  touch-action: pan-y;
   animation: bubbleIn 0.24s ease-out;
 }
 .chatBubble--user {

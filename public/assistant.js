@@ -516,6 +516,38 @@
 
   function clearReplyTarget() { setReplyTarget(null); }
 
+  // ---- Swipe-left to quote (mobile) -------------------------------------
+  // A left swipe on a bubble quotes it, exactly like tapping it. No library:
+  // touchstart records the anchor, touchend checks the gesture. The trailing
+  // click a swipe produces is swallowed so buttons under the finger (copy,
+  // gen, cancel) don't fire from the same gesture.
+  const SWIPE_MIN_DX = 60;   // px left, at least this far
+  const SWIPE_MAX_DY = 60;   // and this vertical at most
+  let swipeSuppressUntil = 0;
+
+  function swipePoint(touch) {
+    const x = Number(touch && touch.clientX);
+    const y = Number(touch && touch.clientY);
+    return { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 };
+  }
+
+  function swipeAnchor(event) {
+    const touches = event && event.touches;
+    if (!touches || touches.length !== 1) return null;
+    return swipePoint(touches[0]);
+  }
+
+  function swipeEnd(event) {
+    const changed = event && event.changedTouches;
+    if (!changed || changed.length !== 1) return null;
+    return swipePoint(changed[0]);
+  }
+
+  function isSwipeLeft(start, end) {
+    if (!start || !end) return false;
+    return (start.x - end.x) >= SWIPE_MIN_DX && Math.abs(end.y - start.y) <= SWIPE_MAX_DY;
+  }
+
   function render(messages) {
     const host = byId("assistantMessages");
     if (!doc || !host || typeof host.replaceChildren !== "function") return;
@@ -541,7 +573,30 @@
       el.className = "assistantMsg " + role;
       if (message.id) {
         el.setAttribute("data-message-id", String(message.id));
-        el.addEventListener("click", () => setReplyTarget(message.id));   // tap/click any real bubble
+        el.addEventListener("click", () => {
+          if (Date.now() < swipeSuppressUntil) return;
+          setReplyTarget(message.id);
+        });   // tap/click any real bubble
+        if (typeof el.addEventListener === "function") {
+          let swipeStart = null;
+          el.addEventListener("touchstart", (event) => { swipeStart = swipeAnchor(event); });
+          el.addEventListener("touchend", (event) => {
+            const start = swipeStart;
+            swipeStart = null;
+            if (isSwipeLeft(start, swipeEnd(event))) {
+              swipeSuppressUntil = Date.now() + 600;
+              setReplyTarget(message.id);
+            }
+          });
+          try {
+            el.addEventListener("click", (event) => {
+              if (Date.now() < swipeSuppressUntil) {
+                if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+                if (event && typeof event.preventDefault === "function") event.preventDefault();
+              }
+            }, true);
+          } catch (_) { /* capture unsupported: trailing click re-quotes the same id, harmless */ }
+        }
       }
       // Safe text insertion; no innerHTML.
       const replyTo = message.replyTo ? String(message.replyTo) : "";

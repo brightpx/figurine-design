@@ -1239,12 +1239,78 @@
     return cancel;
   }
 
+  // ---- Swipe-left to quote (mobile) --------------------------------------
+  // A left swipe on a bubble inserts its text into the composer, so the next
+  // message continues from it. Chat has no reply-target system: quoting here
+  // means reusing the text. The trailing click a swipe produces is swallowed
+  // so copy/lightbox actions under the finger don't fire from the gesture.
+  const SWIPE_MIN_DX = 60;   // px left, at least this far
+  const SWIPE_MAX_DY = 60;   // and this vertical at most
+  let swipeSuppressUntil = 0;
+
+  function swipePoint(touch) {
+    const x = Number(touch && touch.clientX);
+    const y = Number(touch && touch.clientY);
+    return { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 };
+  }
+
+  function swipeAnchor(event) {
+    const touches = event && event.touches;
+    if (!touches || touches.length !== 1) return null;
+    return swipePoint(touches[0]);
+  }
+
+  function swipeEnd(event) {
+    const changed = event && event.changedTouches;
+    if (!changed || changed.length !== 1) return null;
+    return swipePoint(changed[0]);
+  }
+
+  function isSwipeLeft(start, end) {
+    if (!start || !end) return false;
+    return (start.x - end.x) >= SWIPE_MIN_DX && Math.abs(end.y - start.y) <= SWIPE_MAX_DY;
+  }
+
+  function quoteBubbleTextToComposer(msg) {
+    const text = String((msg && msg.text) || "");
+    if (!text.trim()) return false;
+    const box = byId("chatPrompt");
+    if (!box) return false;
+    try {
+      const cur = String(box.value || "");
+      box.value = cur ? cur + "\n" + text : text;
+    } catch (_) { return false; }
+    if (typeof box.focus === "function") {
+      try { box.focus(); } catch (_) { /* noop */ }
+    }
+    return true;
+  }
+
   function createBubble(msg) {
     const el = doc.createElement("div");
     const role = String(msg.role || "assistant").toLowerCase();
     el.className = "chatBubble " + (role === "user" ? "chatBubble--user" : "chatBubble--assistant");
     el.setAttribute("data-message-id", String(msg.id || ""));
     el.setAttribute("data-role", role);
+    if (typeof el.addEventListener === "function") {
+      let swipeStart = null;
+      el.addEventListener("touchstart", (event) => { swipeStart = swipeAnchor(event); });
+      el.addEventListener("touchend", (event) => {
+        const start = swipeStart;
+        swipeStart = null;
+        if (isSwipeLeft(start, swipeEnd(event)) && quoteBubbleTextToComposer(msg)) {
+          swipeSuppressUntil = Date.now() + 600;
+        }
+      });
+      try {
+        el.addEventListener("click", (event) => {
+          if (Date.now() < swipeSuppressUntil) {
+            if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+            if (event && typeof event.preventDefault === "function") event.preventDefault();
+          }
+        }, true);
+      } catch (_) { /* capture unsupported: trailing click still copies, harmless */ }
+    }
     if (msg.type) el.setAttribute("data-type", String(msg.type));
     if (msg.status) el.setAttribute("data-status", String(msg.status));
 

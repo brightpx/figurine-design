@@ -16,6 +16,11 @@ assert.ok(
   /\.assistantDraftBlock\s*\{[^}]*cursor\s*:\s*pointer/.test(css),
   "draft box has pointer affordance",
 );
+// Bubbles must let horizontal swipes reach JS (vertical scroll stays native).
+assert.ok(
+  /\.assistantMsg[^{]*\{[^}]*touch-action\s*:\s*pan-y/.test(css),
+  "assistant bubbles allow horizontal swipe",
+);
 
 function replyEl(tag) {
   const el = {
@@ -114,6 +119,36 @@ async function quoteDraftTests() {
       !String(t.quoteExcerpt.textContent).includes("red fox"),
       "prompt itself appears only in the code box, never repeated in the quote",
     );
+    t.api.stopAllJobPollers();
+  }
+
+  // 4. Swipe left on a bubble quotes it, exactly like tapping it.
+  {
+    const t = bootDraft("");
+    await settle(30);
+    const bubbles = findAll(t.host, (n) => n.attributes && n.attributes["data-message-id"] === "d1");
+    assert.ok(bubbles.length, "bubble rendered");
+    const el = bubbles[0];
+    assert.ok(el.listeners.touchstart && el.listeners.touchstart.length, "bubble listens for swipe start");
+    assert.ok(el.listeners.touchend && el.listeners.touchend.length, "bubble listens for swipe end");
+    el.listeners.touchstart[0]({ touches: [{ clientX: 150, clientY: 60 }] });
+    el.listeners.touchend[0]({ changedTouches: [{ clientX: 60, clientY: 66 }] });
+    await settle(10);
+    assert.equal(t.quoteBar.hidden, false, "swipe left quotes the bubble like a tap");
+    t.api.stopAllJobPollers();
+  }
+
+  // 5. A short drag is not a swipe: no quote opens.
+  {
+    const t = bootDraft("");
+    await settle(30);
+    const el = findAll(t.host, (n) => n.attributes && n.attributes["data-message-id"] === "d1")[0];
+    assert.ok(el.listeners.touchstart && el.listeners.touchstart.length, "bubble listens for swipe start");
+    assert.ok(el.listeners.touchend && el.listeners.touchend.length, "bubble listens for swipe end");
+    el.listeners.touchstart[0]({ touches: [{ clientX: 150, clientY: 60 }] });
+    el.listeners.touchend[0]({ changedTouches: [{ clientX: 130, clientY: 62 }] });
+    await settle(10);
+    assert.equal(t.quoteBar.hidden, true, "short drag must not quote");
     t.api.stopAllJobPollers();
   }
 
