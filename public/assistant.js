@@ -327,7 +327,12 @@
         else if (job && job.progressPct != null && Number.isFinite(Number(job.progressPct))) {
           target.jobProgress = "กำลังทำ… " + Math.round(Number(job.progressPct)) + "%";
         } else target.jobProgress = "";
-      } else target.jobProgress = "";
+        // Numeric pct feeds the determinate <progress> bar (chat parity);
+        // absent when the backend reports no step counter yet.
+        if (job && job.progressPct != null && Number.isFinite(Number(job.progressPct))) {
+          target.jobProgressPct = Math.max(0, Math.min(100, Number(job.progressPct)));
+        } else delete target.jobProgressPct;
+      } else { target.jobProgress = ""; delete target.jobProgressPct; }
     }
     render(session.messages);
     try { await persist(); } catch (error) { showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)); }
@@ -347,6 +352,7 @@
     const target = findJobMessage(record.jobId);
     if (!target || SETTLED_JOB_STATUSES[String(target.jobStatus || "")]) return;
     try { await pollJobOnce(record.jobId); } catch (_) { /* transient; keep polling */ }
+    try { await refreshAssistantProgress(target.id); } catch (_) { /* step detail is best-effort */ }
     const current = session && String(session.id || "") === String(record.sessionId)
       ? findJobMessage(record.jobId)
       : null;
@@ -383,6 +389,96 @@
     }
   }
 
+  function assistantElapsedSec(message) {
+    const raw = (message && message.createdAt) || Date.now();
+    const parsed = typeof raw === "number" ? raw : Date.parse(raw);
+    const start = Number.isFinite(parsed) ? parsed : Date.now();
+    return Math.max(0, Math.floor((Date.now() - start) / 1000));
+  }
+
+  // Chat-parity step progress: same /api/comfy/progress contract as /chat
+  // (value/max/pct) plus the same elapsed fallbacks. Guarded by session id
+  // so a switch mid-flight never patches another session's bubble.
+  async function refreshAssistantProgress(messageId) {
+    const sessionId = session && session.id;
+    const msg = (session && Array.isArray(session.messages) ? session.messages : [])
+      .find((m) => m && String(m.id || "") === String(messageId)) || null;
+    if (!msg || !msg.jobId) return;
+    const st = String(msg.jobStatus || "");
+    if (st !== "running" && st !== "queued") return;
+    if (!session || String(session.id || "") !== String(sessionId)) return;
+    let detail = "รอมาแล้ว " + assistantElapsedSec(msg) + " วิ";
+    let pct = null;
+    try {
+      const progress = await requestJson("/api/comfy/progress");
+      if (!session || String(session.id || "") !== String(sessionId)) return;
+      if (progress && Number(progress.max) > 0 && progress.pct != null) {
+        pct = Math.max(0, Math.min(100, Number(progress.pct) || 0));
+        detail = "ขั้นที่ " + Math.round(Number(progress.value)) + "/" + progress.max + " (" + pct + "%) · " + detail;
+      }
+    } catch (_) { /* keep the elapsed-time display */ }
+    if (!session || String(session.id || "") !== String(sessionId)) return;
+    if (pct == null && assistantElapsedSec(msg) >= 10) {
+      msg.jobProgress = "กำลังโหลดโมเดล... รอมาแล้ว " + assistantElapsedSec(msg) + " วิ";
+      delete msg.jobProgressPct;
+    } else {
+      msg.jobProgress = "กำลัง gen รูปภาพ... " + detail;
+      if (pct != null) msg.jobProgressPct = pct;
+      else delete msg.jobProgressPct;
+    }
+    render(session.messages);
+  }
+
+  function shouldShowAssistantCancel(message) {
+    return !!message && !!message.jobId &&
+      (String(message.jobStatus || "") === "queued" || String(message.jobStatus || "") === "running");
+  }
+
+  // Chat-parity cancel: POST /api/jobs/:id/cancel, stop this job's poller,
+  // surface the terminal state. Session-guarded like the poll loop.
+  async function cancelAssistantJob(messageId, jobId) {
+    const sessionId = session && session.id;
+    const targetJobId = jobId ? String(jobId) : null;
+    const message = (session && Array.isArray(session.messages) ? session.messages : [])
+      .find((m) => m && String(m.id || "") === String(messageId)) || null;
+    if (!message || !targetJobId || String(message.jobId || "") !== targetJobId) return false;
+    if (!shouldShowAssistantCancel(message)) return false;
+    let job = null;
+    try {
+      job = await requestJson("/api/jobs/" + encodeURIComponent(targetJobId) + "/cancel", { method: "POST" });
+    } catch (error) {
+      if (!session || String(session.id || "") !== String(sessionId)) return false;
+      showNotice("ยกเลิกงานไม่สำเร็จ: " + errorText(error));
+      return false;
+    }
+    if (!session || String(session.id || "") !== String(sessionId)) return false;
+    const current = (session.messages || []).find((m) => m && String(m.id || "") === String(messageId)) || null;
+    if (!current || String(current.jobId || "") !== targetJobId) return false;
+    const record = jobPollers.get(targetJobId);
+    if (record && record.timer && typeof clearTimeout === "function") {
+      try { clearTimeout(record.timer); } catch (_) { /* best effort */ }
+    }
+    jobPollers.delete(targetJobId);
+    if (job && job.status) {
+      current.jobStatus = String(job.status);
+      if (job.status === "failed") {
+        const log = job && Array.isArray(job.log) ? job.log[job.log.length - 1] : job && job.log;
+        current.jobError = String((job && job.error) || log || "").slice(0, 500) || "ยกเลิกโดยผู้ใช้";
+      } else if (job.status === "done") {
+        current.imageUrl = "/api/jobs/" + encodeURIComponent(targetJobId) + "/image";
+      }
+      delete current.jobProgressPct;
+    } else {
+      current.jobStatus = "failed";
+      current.jobError = "ยกเลิกโดยผู้ใช้";
+      delete current.jobProgressPct;
+    }
+    render(session.messages);
+    try { await persist(); } catch (error) { showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error)); }
+    await renderSessionList();
+    return true;
+  }
+
   // ---- Reply-to-message quotes (assistant tab only) ----------------------
   const REPLY_EXCERPT_LENGTH = 80;
   let replyTargetId = null;
@@ -404,7 +500,11 @@
       target = messages.find((m) => m && String(m.id || "") === String(replyTargetId)) || null;
     }
     bar.hidden = !target;
-    if (text) text.textContent = target ? excerpt(target.text, REPLY_EXCERPT_LENGTH) : "";
+    // A quoted draft bubble excerpts the DRAFT (what the user tapped),
+    // otherwise the message text (existing contract).
+    if (text) text.textContent = target
+      ? excerpt(target.draftSnapshot || target.text, REPLY_EXCERPT_LENGTH)
+      : "";
   }
 
   function setReplyTarget(messageId) {
@@ -461,6 +561,29 @@
           const block = doc.createElement("div");
           block.className = "assistantDraftBlock";
           block.textContent = String(message.draftSnapshot);
+          // The prompt box itself quotes THIS draft so the next message
+          // continues it (tap = reply-to this bubble, excerpt shows the draft).
+          if (typeof block.setAttribute === "function") {
+            try {
+              block.setAttribute("role", "button");
+              block.setAttribute("tabindex", "0");
+              block.setAttribute("title", "แตะเพื่ออ้างอิง draft นี้ไปต่อ prompt");
+              block.setAttribute("aria-label", "อ้างอิง draft นี้ไปต่อ prompt");
+            } catch (_) { /* noop */ }
+          }
+          if (typeof block.addEventListener === "function") {
+            const quoteThis = (event) => {
+              if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+              setReplyTarget(message.id);
+            };
+            block.addEventListener("click", quoteThis);
+            block.addEventListener("keydown", (event) => {
+              if (event && (event.key === "Enter" || event.key === " ")) {
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                quoteThis(event);
+              }
+            });
+          }
           el.appendChild(block);
         }
         const actions = doc.createElement("div");
@@ -504,6 +627,14 @@
           img.className = "assistantJobImage";
           link.appendChild(img);
           el.appendChild(link);
+        } else if (String(message.jobStatus || "") === "failed") {
+          const statusText = jobStatusText(message);
+          if (statusText) {
+            const status = doc.createElement("div");
+            status.className = "assistantJobStatus";
+            status.textContent = statusText;
+            el.appendChild(status);
+          }
         } else {
           // Unsettled jobs keep a skeleton bubble (same visual language as
           // the caption flow) so a reload mid-generation still shows work in
@@ -515,12 +646,39 @@
               el.appendChild(sk);
             }
           }
-          const statusText = jobStatusText(message);
-          if (statusText) {
-            const status = doc.createElement("div");
-            status.className = "assistantJobStatus";
-            status.textContent = statusText;
-            el.appendChild(status);
+          // Chat-parity progress: determinate bar when the step % is known,
+          // indeterminate while queued/booting, plus a text label.
+          const wrap = doc.createElement("div");
+          wrap.className = "assistantProgressWrap";
+          const bar = doc.createElement("progress");
+          bar.className = "assistantProgressBar";
+          try { bar.max = 100; } catch (_) { /* noop */ }
+          const pct = Number(message.jobProgressPct);
+          if (Number.isFinite(pct)) {
+            try { bar.value = Math.max(0, Math.min(100, pct)); } catch (_) { /* noop */ }
+          } else if (bar && typeof bar.removeAttribute === "function") {
+            try { bar.removeAttribute("value"); } catch (_) { /* noop */ }
+          }
+          const label = doc.createElement("span");
+          label.className = "assistantProgressLabel";
+          label.textContent = jobStatusText(message) || "กำลังสร้าง…";
+          try {
+            wrap.appendChild(bar);
+            wrap.appendChild(label);
+            el.appendChild(wrap);
+          } catch (_) { /* fake-DOM best effort */ }
+          if (shouldShowAssistantCancel(message)) {
+            const cancel = doc.createElement("button");
+            cancel.type = "button";
+            cancel.className = "assistantCancelJob";
+            cancel.textContent = "ยกเลิก";
+            if (typeof cancel.addEventListener === "function") {
+              cancel.addEventListener("click", (event) => {
+                if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+                void cancelAssistantJob(message.id, message.jobId);
+              });
+            }
+            try { el.appendChild(cancel); } catch (_) { /* noop */ }
           }
         }
       }
@@ -739,6 +897,7 @@
     normalizeProfile, titleFromMessages, uniquifyDerivedTitle, metaText,
     renameSession, startSessionRename, toggleSidebar, closeSidebar,
     applyAssistantProfile, rememberActiveAssistantSession, readStoredActiveAssistantSession,
+    cancelAssistantJob, refreshAssistantProgress,
   };
   if (root) root.AssistantChat = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
@@ -1652,12 +1811,16 @@
     if (!hasImage && !hasText) return;
     attachFresh = false;
     showNotice("");
-    const plan = planSend({ text, hasImage, hasText, draftPrompt: session.draftPrompt || "" });
-    const draftBefore = session.draftPrompt || "";
     const replyTo = replyTargetId ? String(replyTargetId) : "";
     const replyTarget = replyTo
       ? (session.messages || []).find((m) => m && String(m.id || "") === replyTo) || null
       : null;
+    // Quoting a draft bubble continues THAT snapshot; otherwise the latest
+    // session draft (unchanged behavior for plain quotes and no quote).
+    const draftBefore = (replyTarget && replyTarget.draftSnapshot)
+      ? String(replyTarget.draftSnapshot)
+      : (session.draftPrompt || "");
+    const plan = planSend({ text, hasImage, hasText, draftPrompt: draftBefore });
     const quotedText = replyTarget ? String(replyTarget.text || "") : "";
 
     // Snapshot + clear composer; reply target clears only after a real send.

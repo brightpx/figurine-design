@@ -48,9 +48,23 @@ body { margin:0; font-family:system-ui,"Segoe UI",Tahoma,sans-serif; color:var(-
 .assistantMsgBody { min-width:0; }
 .assistantGenButton { display:inline-block; font-size:.75rem; padding:.3rem .6rem; border:1px solid var(--line); border-radius:8px; background:var(--soft); color:var(--ink); cursor:pointer; }
 .assistantCopyButton { display:inline-block; font-size:.75rem; padding:.3rem .6rem; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); cursor:pointer; }
-.assistantDraftBlock { margin-top:.4rem; max-height:9rem; overflow-y:auto; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.75rem; background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:.4rem .55rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+.assistantDraftBlock { margin-top:.4rem; max-height:9rem; overflow-y:auto; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.75rem; background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:.4rem .55rem; white-space:pre-wrap; overflow-wrap:anywhere; cursor:pointer; }
+.assistantDraftBlock:hover { border-color:var(--accent); }
 .assistantDraftActions { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.4rem; }
 .assistantJobStatus { margin-top:.35rem; font-size:.75rem; color:var(--muted); }
+/* Chat-parity generation progress: determinate <progress> when step % is
+   known, indeterminate while queued/booting, plus a text label. */
+.assistantProgressWrap { display:flex; align-items:center; gap:.5rem; margin-top:.5rem; font-size:.72rem; color:var(--muted); }
+.assistantProgressBar { width:100%; max-width:12rem; accent-color:var(--accent); }
+.assistantProgressLabel { white-space:nowrap; }
+.assistantCancelJob {
+  display:inline-block; margin-top:.6rem; min-height:44px; max-width:100%;
+  padding:.4rem .9rem; border:1px solid #b3261e; border-radius:10px;
+  background:#fff; color:#b3261e; font:inherit; font-weight:600; cursor:pointer;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.assistantCancelJob:hover { background:#fff4f3; }
+.assistantCancelJob:disabled { opacity:.5; cursor:default; }
 .assistantJobLink { display:block; max-width:100%; margin-top:.4rem; }
 .assistantJobImage { display:block; max-width:100%; height:auto; border-radius:8px; }
 .assistantAttach { width:42px; height:42px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--accent); cursor:pointer; }
