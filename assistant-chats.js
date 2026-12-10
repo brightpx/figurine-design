@@ -150,6 +150,46 @@ function remove(id) {
   return !fs.existsSync(file);
 }
 
+// Title-only rename like chat-sessions.rename: unknown id -> null;
+// empty title falls back to DEFAULT_TITLE; bumps updatedAt;
+// messages and owner unchanged.
+function rename(id, title) {
+  if (!isValidId(id)) return null;
+  const session = get(id);
+  if (!session) return null;
+  session.title = normalizeTitle(title);
+  session.updatedAt = new Date().toISOString();
+  persist(session);
+  return clone(session);
+}
+
+// Carry history on profile rename: move every session owned by `from` to `to`.
+// Same semantics as chat-sessions.reassignOwner.
+function reassignOwner(from, to) {
+  const fromNorm = normalizeOwner(from);
+  const toNorm = normalizeOwner(to);
+  if (fromNorm === toNorm) return 0;
+  let names;
+  try {
+    names = fs.readdirSync(dir());
+  } catch {
+    return 0;
+  }
+  let moved = 0;
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    const id = name.slice(0, -5);
+    if (!isValidId(id)) continue;
+    const session = get(id);
+    if (!session) continue;
+    if (session.owner !== fromNorm) continue;
+    session.owner = toNorm;
+    persist(session);
+    moved++;
+  }
+  return moved;
+}
+
 function sessionDir(id) {
   assertValidId(id);
   const d = path.join(dir(), id);
@@ -157,4 +197,4 @@ function sessionDir(id) {
   return d;
 }
 
-module.exports = { get, list, create, save, remove, sessionDir, normalizeOwner, isValidId };
+module.exports = { get, list, create, save, remove, rename, reassignOwner, sessionDir, normalizeOwner, isValidId, DEFAULT_TITLE };

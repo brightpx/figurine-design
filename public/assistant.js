@@ -111,6 +111,131 @@
   function writeStored(key, value) { try { if (root && root.localStorage) root.localStorage.setItem(key, value); } catch { /* ignore */ } }
   function newId() { return "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
+  // ---- Session system parity with /chat ---------------------------------
+  // Same profile namespace, same createdAt-desc ordering, same derived-title
+  // + inline-rename + per-profile active memory + claim-owner carry.
+  const ASSISTANT_DEFAULT_TITLE = "Assistant";
+  const ASSISTANT_OWNER_MAX = 40;
+  const ASSISTANT_ACTIVE_KEY = "figurineActiveAssistantSessionByProfile";
+  const ASSISTANT_PROFILE_KEY = "figurineProfile";
+
+  function normalizeProfile(value) {
+    return Array.from(String(value || "").trim()).slice(0, ASSISTANT_OWNER_MAX).join("").trim();
+  }
+
+  function titleFromMessages(list) {
+    const source = Array.isArray(list) ? list : [];
+    const first = source.find((m) => m && String(m.role || "").toLowerCase() === "user"
+      && typeof m.text === "string" && m.text.trim());
+    if (!first) return ASSISTANT_DEFAULT_TITLE;
+    const collapsed = first.text.replace(/\s+/g, " ").trim();
+    const title = Array.from(collapsed).slice(0, 40).join("").trim();
+    return title || ASSISTANT_DEFAULT_TITLE;
+  }
+
+  function uniquifyDerivedTitle(base, selfId, sessions) {
+    const title = String(base || "").trim() || ASSISTANT_DEFAULT_TITLE;
+    const taken = new Set();
+    for (const s of (Array.isArray(sessions) ? sessions : [])) {
+      if (!s || s.id === selfId) continue;
+      taken.add(String(s.title || ASSISTANT_DEFAULT_TITLE));
+    }
+    if (!taken.has(title)) return title;
+    let n = 2;
+    while (taken.has(title + " (" + n + ")")) n++;
+    return title + " (" + n + ")";
+  }
+
+  function currentTitle(sessions) {
+    const stored = session && typeof session.title === "string" && session.title ? session.title : "";
+    if (stored && stored !== ASSISTANT_DEFAULT_TITLE) return stored;
+    return uniquifyDerivedTitle(titleFromMessages(session ? session.messages : []), session ? session.id : null, sessions);
+  }
+
+  function metaText(summary) {
+    const count = Number(summary && summary.messageCount != null ? summary.messageCount
+      : (summary && Array.isArray(summary.messages) ? summary.messages.length : 0)) || 0;
+    const base = count + " ข้อความ";
+    const raw = String((summary && (summary.updatedAt || "")) || "");
+    const t = Date.parse(raw);
+    if (Number.isNaN(t)) {
+      const dateOnly = /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : "";
+      return base + (dateOnly ? " · " + dateOnly : "");
+    }
+    const d = new Date(t);
+    const pad = (n) => String(n).padStart(2, "0");
+    return base + " · " + d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  function readActiveAssistantSessionMap() {
+    const empty = () => Object.create(null);
+    try {
+      const raw = root && root.localStorage ? root.localStorage.getItem(ASSISTANT_ACTIVE_KEY) : "";
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return empty();
+      const map = empty();
+      for (const key of Object.keys(parsed)) {
+        if (typeof parsed[key] === "string" && parsed[key]) map[key] = parsed[key];
+      }
+      return map;
+    } catch (_) { return empty(); }
+  }
+
+  function readStoredActiveAssistantSession(profile) {
+    const map = readActiveAssistantSessionMap();
+    const id = map[normalizeProfile(profile)];
+    return typeof id === "string" && id ? id : null;
+  }
+
+  // Remember the last active assistant session per profile (survives refresh).
+  function rememberActiveAssistantSession(profile, id) {
+    try {
+      const sessionId = id == null ? "" : String(id);
+      if (!sessionId) return;
+      const map = readActiveAssistantSessionMap();
+      map[normalizeProfile(profile)] = sessionId;
+      if (root && root.localStorage) root.localStorage.setItem(ASSISTANT_ACTIVE_KEY, JSON.stringify(map));
+    } catch (_) { /* storage disabled */ }
+  }
+
+  function clearStoredActiveAssistantSession(profile, id) {
+    try {
+      const key = normalizeProfile(profile);
+      const map = readActiveAssistantSessionMap();
+      if (!Object.prototype.hasOwnProperty.call(map, key)) return;
+      if (id !== undefined && id !== null && map[key] !== String(id)) return;
+      delete map[key];
+      if (root && root.localStorage) root.localStorage.setItem(ASSISTANT_ACTIVE_KEY, JSON.stringify(map));
+    } catch (_) { /* storage disabled */ }
+  }
+
+  function renameInputOpen() {
+    if (!doc || typeof doc.querySelector !== "function") return false;
+    try { return !!doc.querySelector(".assistantSessionRenameInput"); } catch (_) { return false; }
+  }
+
+  function toggleSidebar() {
+    const app = byId("assistantApp");
+    if (!app || !app.classList) return;
+    const open = !(app.classList.contains ? app.classList.contains("sidebar-open") : false);
+    try {
+      if (open && typeof app.classList.add === "function") app.classList.add("sidebar-open");
+      else if (!open && typeof app.classList.remove === "function") app.classList.remove("sidebar-open");
+      else if (typeof app.classList.toggle === "function") app.classList.toggle("sidebar-open");
+    } catch (_) { /* noop */ }
+    const t = byId("assistantSidebarToggle");
+    if (t && typeof t.setAttribute === "function") t.setAttribute("aria-expanded", String(open));
+  }
+
+  function closeSidebar() {
+    const app = byId("assistantApp");
+    if (app && app.classList && typeof app.classList.remove === "function") {
+      try { app.classList.remove("sidebar-open"); } catch (_) { /* noop */ }
+    }
+    const t = byId("assistantSidebarToggle");
+    if (t && typeof t.setAttribute === "function") t.setAttribute("aria-expanded", "false");
+  }
+
   // Copy the visible English draft. Clipboard API first, textarea +
   // execCommand fallback; every step is feature-checked and never throws.
   // Clipboard failure only shows a manual-copy hint, never touches state.
@@ -611,12 +736,15 @@
     GEN_COMMANDS, matchGenCommand, extractPromptDraft, planSend, combineSentWithDraft,
     render, requestChatReply, setReplyTarget, clearReplyTarget, renderQuoteBar, excerpt,
     openSession, createSession, pollJobOnce, trackJob, stopAllJobPollers,
+    normalizeProfile, titleFromMessages, uniquifyDerivedTitle, metaText,
+    renameSession, startSessionRename, toggleSidebar, closeSidebar,
+    applyAssistantProfile, rememberActiveAssistantSession, readStoredActiveAssistantSession,
   };
   if (root) root.AssistantChat = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (!doc) return;   // Node pure tests
 
-  let profileName = readStored("figurineProfile");
+  let profileName = normalizeProfile(readStored("figurineProfile"));
   let session = null;
   let sessionEpoch = 0;   // bumped on session switch/clear/delete; in-flight attach work checks it
   let pendingFile = null;
@@ -628,7 +756,10 @@
   const imageCaptionCache = new Map();   // file sha256 -> English caption
   const captionInFlight = new Map();    // file sha256 -> Promise<English caption>
 
-  function currentProfile() { return String((byId("assistantProfileName") && byId("assistantProfileName").value) || profileName || "").trim(); }
+  function currentProfile() {
+    const fromInput = byId("assistantProfileName") && byId("assistantProfileName").value;
+    return normalizeProfile(typeof fromInput === "string" && fromInput ? fromInput : profileName);
+  }
   function selectedPresetId() { const el = byId("assistantModel"); return String((el && el.value) || (session && session.presetId) || ""); }
   function selectedResolution() { const el = byId("assistantResolution"); return String((el && el.value) || (session && session.resolution) || "1024"); }
 
@@ -646,12 +777,17 @@
       const resolution = selectedResolution();
       session.presetId = presetId;
       session.resolution = resolution;
+      // Title parity with /chat: keep manual renames, otherwise derive the
+      // title from the first user message so the sidebar stays meaningful.
+      const title = currentTitle();
+      session.title = title;
       const body = () => JSON.stringify({
         messages: session.messages,
         draftPrompt: session.draftPrompt || "",
         imageContext: session.imageContext || [],
         presetId,
         resolution,
+        title,
       });
       let lastError = null;
       for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
@@ -681,33 +817,172 @@
   async function renderSessionList() {
     const host = byId("assistantSessionList");
     if (!host || typeof host.replaceChildren !== "function") return;
+    if (renameInputOpen()) return;
     const profile = currentProfile();
     let sessions = [];
     try {
       const data = await requestJson("/api/assistant-chats?profile=" + encodeURIComponent(profile));
       sessions = Array.isArray(data.sessions) ? data.sessions : [];
     } catch (_) { /* keep current session */ }
+    // Newest-created first like /chat; opening a session never reshuffles.
+    try {
+      sessions = sessions.slice().sort((a, b) =>
+        String(b.createdAt || "").localeCompare(String(a.createdAt || "")) ||
+        String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    } catch (_) { /* keep server order */ }
     host.replaceChildren();
+    if (!sessions.length) {
+      if (doc && typeof doc.createElement === "function") {
+        const empty = doc.createElement("p");
+        empty.className = "assistantSidebarEmpty";
+        empty.textContent = "ยังไม่มีบทสนทนา";
+        try { host.appendChild(empty); } catch (_) { /* noop */ }
+      }
+      return;
+    }
     for (const item of sessions) {
+      if (!item || !item.id) continue;
       const row = doc.createElement("div");
       row.className = "assistantSessionRow" + (session && session.id === item.id ? " active" : "");
+      if (typeof row.setAttribute === "function") {
+        try { row.setAttribute("role", "listitem"); } catch (_) { /* noop */ }
+      }
       const btn = doc.createElement("button");
       btn.type = "button";
       btn.className = "assistantSessionItem" + (session && session.id === item.id ? " active" : "");
-      btn.textContent = item.title || "Assistant";
-      btn.addEventListener("click", () => { void openSession(item.id); });
+      btn.textContent = item.title || ASSISTANT_DEFAULT_TITLE;
+      if (typeof btn.setAttribute === "function") {
+        try { btn.setAttribute("data-session-id", String(item.id)); } catch (_) { /* noop */ }
+        if (session && session.id === item.id) {
+          try { btn.setAttribute("aria-current", "true"); } catch (_) { /* noop */ }
+        }
+      }
+      // Title + meta like /chat: keep btn.textContent as the plain title for
+      // tests/clipboard, meta lives in a child span (textTree still sees it).
+      try {
+        if (typeof btn.replaceChildren === "function") {
+          const titleEl = doc.createElement("span");
+          titleEl.className = "assistantSessionTitle";
+          titleEl.textContent = String(item.title || ASSISTANT_DEFAULT_TITLE);
+          const metaEl = doc.createElement("span");
+          metaEl.className = "assistantSessionMeta";
+          metaEl.textContent = metaText(item);
+          btn.replaceChildren(titleEl, metaEl);
+          // Keep the plain title on the button itself for rowTitles() tests.
+          btn.textContent = String(item.title || ASSISTANT_DEFAULT_TITLE);
+          btn.appendChild(titleEl);
+          btn.appendChild(metaEl);
+        }
+      } catch (_) { /* fake-DOM fallback: textContent already set */ }
+      if (typeof btn.addEventListener === "function") {
+        btn.addEventListener("click", () => {
+          if (session && session.id === item.id) { closeSidebar(); return; }
+          void openSession(item.id);
+        });
+      }
+      const renameBtn = doc.createElement("button");
+      renameBtn.type = "button";
+      renameBtn.className = "assistantSessionRename";
+      if (typeof renameBtn.setAttribute === "function") {
+        try {
+          renameBtn.setAttribute("aria-label", "เปลี่ยนชื่อบทสนทนา");
+          renameBtn.setAttribute("title", "เปลี่ยนชื่อบทสนทนา");
+        } catch (_) { /* noop */ }
+      }
+      renameBtn.textContent = "✎";
+      if (typeof renameBtn.addEventListener === "function") {
+        renameBtn.addEventListener("click", (event) => {
+          if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+          const titleNode = (btn && btn.querySelector && typeof btn.querySelector === "function")
+            ? (btn.querySelector(".assistantSessionTitle") || null)
+            : null;
+          void startSessionRename(item, titleNode || btn);
+        });
+      }
       const del = doc.createElement("button");
       del.type = "button";
       del.className = "assistantSessionDelete";
       del.textContent = (deleteArmedId === String(item.id) && Date.now() - deleteArmedAt < DELETE_ARM_MS) ? "แน่ใจ?" : "×";
-      del.setAttribute("aria-label", "ลบห้องแชท " + (item.title || "Assistant"));
-      del.addEventListener("click", (event) => {
+      if (typeof del.setAttribute === "function") {
+        try { del.setAttribute("aria-label", "ลบบทสนทนา " + (item.title || ASSISTANT_DEFAULT_TITLE)); } catch (_) { /* noop */ }
+      }
+      if (typeof del.addEventListener === "function") {
+        del.addEventListener("click", (event) => {
+          if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+          void confirmDeleteSession(item.id);
+        });
+      }
+      try {
+        row.appendChild(btn);
+        row.appendChild(renameBtn);
+        row.appendChild(del);
+        host.appendChild(row);
+      } catch (_) { /* fake-DOM best effort */ }
+    }
+  }
+
+  function startSessionRename(item, titleEl) {
+    if (!item || !item.id || !titleEl || !doc || typeof doc.createElement !== "function") return;
+    const parent = titleEl.parentElement || titleEl.parentNode || null;
+    if (!parent) return;
+    const currentTitleText = String(item.title || ASSISTANT_DEFAULT_TITLE);
+    const input = doc.createElement("input");
+    input.className = "assistantSessionRenameInput";
+    input.type = "text";
+    input.value = currentTitleText;
+    if (typeof input.setAttribute === "function") {
+      try { input.setAttribute("aria-label", "เปลี่ยนชื่อบทสนทนา"); } catch (_) { /* noop */ }
+    }
+    try {
+      if (typeof parent.insertBefore === "function") parent.insertBefore(input, titleEl);
+      else if (typeof parent.appendChild === "function") parent.appendChild(input);
+      if (typeof parent.removeChild === "function") parent.removeChild(titleEl);
+    } catch (_) { return; }
+    let done = false;
+    function finish(commit) {
+      if (done) return;
+      done = true;
+      if (commit) void renameSession(item.id, input.value);
+      else void renderSessionList();
+    }
+    if (typeof input.addEventListener === "function") {
+      input.addEventListener("click", (event) => {
         if (event && typeof event.stopPropagation === "function") event.stopPropagation();
-        void confirmDeleteSession(item.id);
       });
-      row.appendChild(btn);
-      row.appendChild(del);
-      host.appendChild(row);
+      input.addEventListener("keydown", (event) => {
+        if (!event) return;
+        if (event.key === "Enter") {
+          if (typeof event.preventDefault === "function") event.preventDefault();
+          if (typeof event.stopPropagation === "function") event.stopPropagation();
+          finish(true);
+        } else if (event.key === "Escape") {
+          if (typeof event.preventDefault === "function") event.preventDefault();
+          if (typeof event.stopPropagation === "function") event.stopPropagation();
+          finish(false);
+        }
+      });
+      input.addEventListener("blur", () => finish(true));
+    }
+    if (typeof input.focus === "function") { try { input.focus(); } catch (_) { /* noop */ } }
+  }
+
+  async function renameSession(id, rawTitle) {
+    const next = String(rawTitle == null ? "" : rawTitle).trim();
+    if (!next) { await renderSessionList(); return false; }
+    try {
+      const saved = await requestJson("/api/assistant-chats/" + encodeURIComponent(id), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: next }),
+      });
+      if (!saved || !saved.id) throw new Error("เซิร์ฟเวอร์ไม่ส่งผลการเปลี่ยนชื่อกลับมา");
+      if (session && session.id === id) session.title = saved.title || next;
+      await renderSessionList();
+      return true;
+    } catch (error) {
+      showNotice("บันทึกแชทไม่สำเร็จ: " + errorText(error));
+      await renderSessionList();
+      return false;
     }
   }
 
@@ -761,6 +1036,7 @@
     stopAllJobPollers();
     stopAttachPoll();
     sessionEpoch++;
+    clearStoredActiveAssistantSession(currentProfile(), id);
     if (session && String(session.id || "") === String(id)) {
       await loadSessions();   // active deleted: newest remaining, or fresh when none
     } else {
@@ -819,18 +1095,28 @@
   }
 
   async function openSession(id) {
+    if (!id) return false;
     replyTargetId = null;   // session switching clears reply target
     stopAllJobPollers();   // stale pollers never follow into another session
     stopAttachPoll();
     sessionEpoch++;
     renderQuoteBar();
+    closeSidebar();
     session = await requestJson("/api/assistant-chats/" + encodeURIComponent(id));
     session.messages = Array.isArray(session.messages) ? session.messages : [];
     session.imageContext = Array.isArray(session.imageContext) ? session.imageContext : [];
     session.draftPrompt = session.draftPrompt || "";
+    if (session.owner && normalizeProfile(session.owner) !== normalizeProfile(currentProfile())) {
+      // Defense in depth: never adopt another profile's session.
+      showNotice("เปิดบทสนทนาไม่สำเร็จ: ไม่ใช่ของโปรไฟล์นี้");
+      await renderSessionList();
+      return false;
+    }
     render(session.messages);
     resumeUnsettledJobs();   // restore keeps tracking unfinished generations
+    rememberActiveAssistantSession(currentProfile(), session.id);
     await renderSessionList();
+    return true;
   }
 
   async function createSession() {
@@ -842,12 +1128,14 @@
     session = await requestJson("/api/assistant-chats", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ profile: currentProfile(), title: "Assistant" }),
+      body: JSON.stringify({ profile: currentProfile(), title: ASSISTANT_DEFAULT_TITLE }),
     });
     session.messages = [];
     session.imageContext = session.imageContext || [];
     session.draftPrompt = session.draftPrompt || "";
     render(session.messages);
+    closeSidebar();
+    rememberActiveAssistantSession(currentProfile(), session.id);
     await renderSessionList();
   }
 
@@ -857,8 +1145,58 @@
       const data = await requestJson("/api/assistant-chats?profile=" + encodeURIComponent(currentProfile()));
       sessions = Array.isArray(data.sessions) ? data.sessions : [];
     } catch (_) { sessions = []; }
-    if (sessions.length) await openSession(sessions[0].id);
-    else await createSession();
+    sessions = sessions.slice().sort((a, b) =>
+      String(b.createdAt || "").localeCompare(String(a.createdAt || "")) ||
+      String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    if (sessions.length) {
+      const storedId = readStoredActiveAssistantSession(currentProfile());
+      const target = storedId && sessions.some((s) => s && s.id === storedId)
+        ? storedId : sessions[0].id;
+      await openSession(target);
+    } else await createSession();
+  }
+
+  // Profile switch like /chat: normalize, carry history via claim-owner, reload.
+  async function applyAssistantProfile() {
+    const input = byId("assistantProfileName");
+    const requested = normalizeProfile(input ? input.value : profileName);
+    if (input) input.value = requested;
+    const oldProfile = normalizeProfile(profileName);
+    try {
+      if (root && root.localStorage) root.localStorage.setItem(ASSISTANT_PROFILE_KEY, requested);
+    } catch (_) { /* storage disabled */ }
+    profileName = requested;
+    writeStored("figurineProfile", requested);
+    // Claim history when naming an unnamed profile or moving to an empty one.
+    if (requested !== oldProfile) {
+      try {
+        let targetList = [];
+        let listOk = false;
+        try {
+          const data = await requestJson("/api/assistant-chats?profile=" + encodeURIComponent(requested));
+          targetList = Array.isArray(data.sessions) ? data.sessions : [];
+          listOk = true;
+        } catch (_) { listOk = false; }
+        const hasRealHistory = (s) => s && (String(s.title || "") !== ASSISTANT_DEFAULT_TITLE || Number(s.messageCount || 0) > 0 || (Array.isArray(s.messages) && s.messages.length > 0));
+        let shouldClaim = false;
+        if (oldProfile === "") shouldClaim = requested !== "" && listOk && !targetList.some(hasRealHistory);
+        else shouldClaim = listOk && targetList.length === 0;
+        if (shouldClaim) {
+          try {
+            const result = await requestJson("/api/assistant-chats/claim-owner", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ from: oldProfile, to: requested }),
+            });
+            if (result && Number(result.moved) > 0) showNotice("ย้ายประวัติบทสนทนามาแล้ว " + result.moved + " รายการ");
+          } catch (_) { /* proceed with the switch anyway */ }
+        }
+      } catch (_) { /* never strand the switch */ }
+    }
+    await loadSessions();
+    const latest = byId("assistantProfileName");
+    if (latest) latest.value = profileName;
+    return true;
   }
 
   function loadPresets() {
@@ -1441,12 +1779,12 @@
     if (clear) clear.addEventListener("click", () => { void clearCurrentSession(); });
     const clearTop = byId("assistantClearTop");
     if (clearTop) clearTop.addEventListener("click", () => { void clearCurrentSession(); });
+    const toggle = byId("assistantSidebarToggle");
+    if (toggle) toggle.addEventListener("click", () => { toggleSidebar(); });
+    const backdrop = byId("assistantSidebarBackdrop");
+    if (backdrop) backdrop.addEventListener("click", () => { closeSidebar(); });
     const profile = byId("assistantProfileName");
-    if (profile) profile.addEventListener("change", () => {
-      profileName = String(profile.value || "");
-      writeStored("figurineProfile", profileName);
-      void loadSessions();
-    });
+    if (profile) profile.addEventListener("change", () => { void applyAssistantProfile(); });
     const picker = byId("assistantModel");
     if (picker) picker.addEventListener("change", () => { void persist(); });
     const resolution = byId("assistantResolution");

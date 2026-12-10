@@ -8,21 +8,27 @@
 </head>
 <body>
 <div id="assistantApp">
-  <aside class="assistantSidebar">
+  <aside id="assistantSidebar" class="assistantSidebar" aria-label="บทสนทนาที่บันทึกไว้">
+    <div class="assistantSidebarHead">
+      <strong class="assistantSidebarTitle">บทสนทนาทั้งหมด</strong>
+      <button id="assistantNew" type="button" class="assistantNewSession">+ บทสนทนาใหม่</button>
+    </div>
     <a class="assistantBack" href="/">← กลับ</a>
     <a class="assistantBack" href="/chat">แชทสร้างภาพเดิม</a>
-    <h1>Assistant</h1>
     <label class="assistantProfile" for="assistantProfileName">โปรไฟล์
       <input id="assistantProfileName" type="text" maxlength="40" placeholder="ชื่อโปรไฟล์" autocomplete="nickname">
     </label>
-    <button id="assistantNew" type="button">+ บทสนทนาใหม่</button>
     <button id="assistantClear" type="button">ล้างบทสนทนานี้</button>
-    <div id="assistantSessionList" class="assistantSessionList"></div>
+    <div id="assistantSessionList" class="assistantSessionList" role="list" aria-label="บทสนทนาที่บันทึกไว้"></div>
   </aside>
+  <div id="assistantSidebarBackdrop" class="assistantSidebarBackdrop" aria-hidden="true"></div>
   <main class="assistantMain">
     <header class="assistantHeader">
-      <strong>แชทสนทนา + prompt ภาพ</strong>
-      <button id="assistantClearTop" type="button" class="assistantClearTop" title="ล้างบทสนทนานี้" aria-label="ล้างบทสนทนานี้">🗑</button>
+      <div class="assistantTopRow">
+        <button id="assistantSidebarToggle" type="button" class="assistantSidebarToggle" aria-expanded="false" aria-controls="assistantSidebar" aria-label="รายการบทสนทนา" title="รายการบทสนทนา">☰</button>
+        <strong>แชทสนทนา + prompt ภาพ</strong>
+        <button id="assistantClearTop" type="button" class="assistantClearTop" title="ล้างบทสนทนานี้" aria-label="ล้างบทสนทนานี้">🗑</button>
+      </div>
       <label for="assistantModel">โมเดลภาพ
         <select id="assistantModel"></select>
       </label>

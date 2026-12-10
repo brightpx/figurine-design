@@ -1800,10 +1800,29 @@ app.get("/api/assistant-chats/:id", (req, res) => {
   return res.json(session);
 });
 
+// Carry history on profile rename: move assistant sessions owned by `from` to `to`.
+// Registered before any /api/assistant-chats/:id route to keep it unambiguous.
+app.post("/api/assistant-chats/claim-owner", (req, res) => {
+  const body = req.body || {};
+  const moved = assistantChats.reassignOwner(body.from, body.to);
+  return res.json({
+    moved,
+    from: assistantChats.normalizeOwner(body.from),
+    to: assistantChats.normalizeOwner(body.to),
+  });
+});
+
 app.put("/api/assistant-chats/:id", (req, res) => {
   const id = req.params.id;
   if (!assistantChats.isValidId(id)) return res.status(400).json({ error: "invalid id" });
-  const session = assistantChats.save(id, req.body || {});
+  const body = req.body || {};
+  // Title-only rename: no messages required; messages/owner untouched (like /api/chats).
+  if (body.messages === undefined && typeof body.title === "string") {
+    const renamed = assistantChats.rename(id, body.title);
+    if (!renamed) return res.status(404).json({ error: "assistant chat not found" });
+    return res.json(renamed);
+  }
+  const session = assistantChats.save(id, body);
   if (!session) return res.status(404).json({ error: "assistant chat not found" });
   return res.json(session);
 });
