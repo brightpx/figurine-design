@@ -34,7 +34,7 @@ body { margin:0; font-family:system-ui,"Segoe UI",Tahoma,sans-serif; color:var(-
   background:linear-gradient(180deg, #fbfdff 0%, #f4f7fb 100%);
   border-radius:0 0 20px 20px; box-shadow:0 8px 24px rgba(31,54,88,.06); z-index:5;
 }
-.assistantBrand { font-size:1rem; letter-spacing:-.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.assistantBrand { font-size:1rem; letter-spacing:-.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:inherit; text-decoration:none; }
 .assistantAccent { color:#fff; background:linear-gradient(135deg, var(--accent), #7c5cff); padding:.1rem .35rem; border-radius:7px; }
 .assistantStudio { color:var(--muted); font-size:.8rem; font-weight:400; }
 .assistantModelPickerWrap { flex:1; min-width:0; display:flex; align-items:center; gap:.4rem; }

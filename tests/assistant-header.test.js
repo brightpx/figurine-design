@@ -126,6 +126,12 @@ async function headerTests() {
     assert.equal(t.els.assistantQueuePill.hidden, true, "pill hides when nothing runs");
     t.api.stopAllJobPollers();
   }
+  // 6. The brand is a link back to /chat.
+  {
+    const m = html.match(/<(a|strong|span|div)[^>]*id="assistantBrand"[^>]*>/) || [];
+    assert.equal(m[1], "a", "brand must be a link, got <" + (m[1] || "?") + ">");
+    assert.ok(/<a[^>]*id="assistantBrand"[^>]*href="\/chat"[^>]*>|<a[^>]*href="\/chat"[^>]*id="assistantBrand"[^>]*>/.test(html), "brand links to /chat");
+  }
 }
 
 headerTests().then(
