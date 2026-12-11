@@ -1654,8 +1654,17 @@ app.post("/api/comfy/mode", async (req, res) => {
     return res.status(500).json({ error: String(err && err.message ? err.message : err) });
   }
   const lowVram = comfy.setLowVram(want);
-  try { comfy.stop(); } catch { /* next ensure() boots fresh with the new mode */ }
-  return res.json({ lowVram, restarted: true });
+  // Tear down every ComfyUI on our port (own child plus stale listeners from
+  // previous server processes that keep the port AND their old launch flags);
+  // the next job boots fresh with the new flags. Safe while idle:
+  // queued-but-not-started jobs simply wait for ensure().
+  let restarted = false;
+  try {
+    restarted = !!(await comfy.stopAllComfy());
+  } catch {
+    restarted = false;
+  }
+  return res.json({ lowVram, restarted });
 });
 
 // รายการงานทั้งหมด เรียงตาม createdAt เก่าสุดก่อน (รูปแบบเดียวกับ GET

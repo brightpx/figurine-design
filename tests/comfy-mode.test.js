@@ -37,9 +37,13 @@ async function modeTests() {
   }
 
   // 2. Server gate: read current mode, refuse changes while a job runs.
+  // COMFY_URL points at a dead port so the test never touches real ComfyUI.
   const DATA_DIR = path.join(os.tmpdir(), "figurine-comfy-mode-" + process.pid);
+  const prevComfyUrl = process.env.COMFY_URL;
+  process.env.COMFY_URL = "http://127.0.0.1:9";
   delete require.cache[path.join(ROOT, "server.js")];
   delete require.cache[path.join(ROOT, "jobs.js")];
+  delete require.cache[path.join(ROOT, "comfy.js")];
   process.env.DATA_DIR = DATA_DIR;
   const server = require("../server");
   const jobs = require("../jobs");
@@ -66,8 +70,11 @@ async function modeTests() {
       body: JSON.stringify({ lowVram: true }),
     });
     assert.equal(applied.status, 200, "idle change applies, got " + applied.status);
-    assert.equal((await applied.json()).lowVram, true, "response reflects the new mode");
+    const appliedBody = await applied.json();
+    assert.equal(appliedBody.lowVram, true, "response reflects the new mode");
+    assert.equal(appliedBody.restarted, false, "nothing to restart in test env");
     assert.equal((await (await fetch(base + "/api/comfy/mode")).json()).lowVram, true, "mode persists");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(DATA_DIR, "comfy", "lowvram.json"), "utf8")).lowVram, true, "choice on disk, not memory");
     const back = await fetch(base + "/api/comfy/mode", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lowVram: false }),
@@ -77,7 +84,60 @@ async function modeTests() {
     await new Promise((resolve) => listener.close(resolve));
     if (typeof listener.stopRunner === "function") listener.stopRunner();
     delete process.env.DATA_DIR;
+    if (prevComfyUrl === undefined) delete process.env.COMFY_URL;
+    else process.env.COMFY_URL = prevComfyUrl;
     try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (_) {}
+  }
+
+  // 4. The choice survives restarts: persisted to disk, not memory-only.
+  // (A server restart today silently dropped the in-memory flag and the old
+  // ComfyUI kept running without --lowvram.)
+  {
+    const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), "comfy-lowvram-"));
+    const prevDataDir = process.env.DATA_DIR;
+    const comfyPath = path.join(ROOT, "comfy.js");
+    process.env.DATA_DIR = tmpData;
+    delete require.cache[comfyPath];
+    try {
+      const fresh = require("../comfy");
+      assert.equal(typeof fresh.isLowVram, "function", "isLowVram exposed");
+      assert.equal(typeof fresh.setLowVram, "function", "setLowVram exposed");
+      delete process.env.COMFY_LOWVRAM;
+      assert.equal(fresh.isLowVram(), false, "default off without env/file");
+      fresh.setLowVram(true);
+      const flagFile = path.join(tmpData, "comfy", "lowvram.json");
+      assert.ok(fs.existsSync(flagFile), "choice persisted to disk, not memory");
+      assert.equal(JSON.parse(fs.readFileSync(flagFile, "utf8")).lowVram, true);
+
+      // Fresh process (simulated restart): file beats the old default, and
+      // beats an env default the user has moved on from.
+      delete require.cache[comfyPath];
+      const rebooted = require("../comfy");
+      assert.equal(rebooted.isLowVram(), true, "persisted choice survives restart");
+      process.env.COMFY_LOWVRAM = "1";
+      rebooted.setLowVram(false);
+      delete require.cache[comfyPath];
+      const rebooted2 = require("../comfy");
+      assert.equal(rebooted2.isLowVram(), false, "explicit off beats a stale env=1");
+    } finally {
+      delete require.cache[comfyPath];
+      if (prevDataDir === undefined) delete process.env.DATA_DIR;
+      else process.env.DATA_DIR = prevDataDir;
+      try { fs.rmSync(tmpData, { recursive: true, force: true }); } catch (_) {}
+    }
+  }
+
+  // 5. Pure helper: find ComfyUI listener PIDs from netstat output.
+  assert.equal(typeof comfy.parseComfyPids, "function", "comfy exposes parseComfyPids");
+  {
+    const sample = [
+      "  TCP    127.0.0.1:49001         0.0.0.0:0              LISTENING       111",
+      "  TCP    127.0.0.1:49001         127.0.0.1:2222         ESTABLISHED     111",
+      "  TCP    127.0.0.1:3000          0.0.0.0:0              LISTENING       999",
+    ].join("\n");
+    assert.deepEqual(comfy.parseComfyPids(sample, 49001), [111], "only listeners on the ComfyUI port");
+    assert.deepEqual(comfy.parseComfyPids(sample, 3000), [999], "port-selectable");
+    assert.deepEqual(comfy.parseComfyPids("", 49001), [], "empty output safe");
   }
 
   // 3. Chat settings panel exposes the switch and wires it to the endpoint.

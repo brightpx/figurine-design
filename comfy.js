@@ -118,21 +118,45 @@ async function alive() {
   } catch { return false; }
 }
 
-// Runtime low-VRAM override: null follows the COMFY_LOWVRAM env flag (off
-// by default); setLowVram(true/false) lets the user pick at runtime and wins
-// over env until cleared back to null. Takes effect on the next ComfyUI
-// (re)start since launch args are fixed at spawn.
-let lowVramOverride = null;
+// Runtime low-VRAM switch (off by default; user-pickable). Persisted to disk
+// so a server restart never silently drops the choice back to the env
+// default (that already happened once: an in-memory flag vanished and the
+// old ComfyUI kept running without --lowvram). Precedence: explicit choice
+// on disk wins; otherwise the COMFY_LOWVRAM env flag; default off.
+// Takes effect on the next ComfyUI (re)start since launch args are fixed.
+function lowVramFlagPath() {
+  try {
+    return path.join(comfyDataDir(), "comfy", "lowvram.json");
+  } catch (_) {
+    return path.join(ROOT, "lowvram.json");
+  }
+}
+
+function readLowVramFlag() {
+  try {
+    const data = JSON.parse(fs.readFileSync(lowVramFlagPath(), "utf8"));
+    if (data && typeof data.lowVram === "boolean") return data.lowVram;
+  } catch (_) { /* absent or corrupt -> fall through to env */ }
+  return null;
+}
 
 function isLowVram() {
-  if (lowVramOverride !== null) return lowVramOverride;
+  const file = readLowVramFlag();
+  if (file !== null) return file;
   return process.env.COMFY_LOWVRAM === "1";
 }
 
 function setLowVram(value) {
-  if (value === null || value === undefined) lowVramOverride = null;
-  else lowVramOverride = !!value;
-  return isLowVram();
+  if (value === undefined || value === null) {
+    try { fs.rmSync(lowVramFlagPath(), { force: true }); } catch (_) { /* noop */ }
+    return isLowVram();
+  }
+  const on = !!value;
+  try {
+    fs.mkdirSync(path.dirname(lowVramFlagPath()), { recursive: true });
+    fs.writeFileSync(lowVramFlagPath(), JSON.stringify({ lowVram: on }) + "\n", "utf8");
+  } catch (_) { /* best effort; falls back to env default */ }
+  return on;
 }
 
 function comfyArgs(port) {
@@ -195,6 +219,80 @@ function stop() {
   if (child && !child.killed) child.kill();
   child = null;
   residentPresetSignature = null;   // process gone; VRAM no longer holds our models
+}
+
+// Pure helper (unit-tested): listener PIDs on a port from `netstat -ano`
+// output. Only LISTENING rows count — established client connections on the
+// same port must never be killed.
+function parseComfyPids(netstatText, port) {
+  let want = null;
+  try {
+    want = ":" + String(port !== undefined && port !== null ? port : new URL(BASE).port || 49001);
+  } catch (_) {
+    want = ":49001";
+  }
+  const out = [];
+  for (const line of String(netstatText || "").split(/\r?\n/)) {
+    const parts = line.trim().split(/\s+/);
+    if (parts.length < 5) continue;
+    if (String(parts[0]).toUpperCase() !== "TCP") continue;
+    if (!String(parts[1] || "").endsWith(want)) continue;
+    if (String(parts[3]).toUpperCase() !== "LISTENING") continue;
+    const pid = Number(parts[4]);
+    if (Number.isFinite(pid) && pid > 0 && !out.includes(pid)) out.push(pid);
+  }
+  return out;
+}
+
+// Kill every ComfyUI on our port: our own child handle plus stale listeners
+// from previous server processes (a stale one keeps the port AND its old
+// launch flags, which ensure() would otherwise adopt silently). `portOverride`
+// exists for tests so they never touch the real backend. Resolves true when
+// anything was torn down, so the next ensure() boots fresh.
+function stopAllComfy(portOverride) {
+  let tornDown = false;
+  try {
+    if (child && !child.killed) { try { child.kill(); } catch (_) { /* noop */ } tornDown = true; }
+  } catch (_) { /* noop */ }
+  child = null;
+  residentPresetSignature = null;
+  let want = null;
+  try {
+    want = portOverride !== undefined && portOverride !== null ? Number(portOverride) : new URL(BASE).port || 49001;
+  } catch (_) {
+    want = 49001;
+  }
+  const safety = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(tornDown), 15000);
+    if (timer && typeof timer.unref === "function") timer.unref();
+    let proc;
+    try {
+      proc = spawn("netstat", ["-ano"], { windowsHide: true });
+    } catch (_) {
+      resolve(tornDown);
+      return;
+    }
+    let out = "";
+    if (proc.stdout) proc.stdout.on("data", (d) => { out += String(d); });
+    proc.on("error", () => resolve(tornDown));
+    proc.on("close", () => {
+      let pids = [];
+      try { pids = parseComfyPids(out, want); } catch (_) { pids = []; }
+      pids = pids.filter((pid) => pid !== process.pid);
+      if (!pids.length) { resolve(tornDown); return; }
+      tornDown = true;
+      let pending = pids.length;
+      const done = () => { if (--pending <= 0) resolve(true); };
+      for (const pid of pids) {
+        try {
+          const killer = spawn("taskkill", ["/F", "/PID", String(pid)], { windowsHide: true });
+          killer.on("error", done);
+          killer.on("close", done);
+        } catch (_) { done(); }
+      }
+    });
+  });
+  return safety;
 }
 
 async function api(pathname, { method = "GET", body } = {}) {
@@ -806,6 +904,6 @@ async function generate(preset, opts, onLog = () => {}) {
 module.exports = {
   BASE, alive, ensure, stop, comfyArgs, isLowVram, setLowVram, buildWorkflow,
   generationTimeoutMs, extractHistoryError, applyProgressMessage, progress, systemStats,
-  interrupt, freeMemory, stopGeneration, generate, withComfyRetry, isConnectionFailure,
+  interrupt, freeMemory, stopGeneration, stopAllComfy, parseComfyPids, generate, withComfyRetry, isConnectionFailure,
   timeoutState, progressAdvanced, stallMsForBudget, HARD_CAP_MS,
 };
