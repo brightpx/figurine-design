@@ -1,8 +1,18 @@
 // tests/comfy-args.test.js — lowvram is opt-in; default normal VRAM avoids XPU crash
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const comfy = require("../comfy");
 
 assert.equal(typeof comfy.comfyArgs, "function", "comfy must expose its launch args builder");
+
+// Isolated DATA_DIR: the persisted low-VRAM choice lives on disk, so the
+// test must never read the real data dir (a user-enabled flag would flip
+// these default assertions).
+const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "comfy-args-"));
+const prevDataDir = process.env.DATA_DIR;
+process.env.DATA_DIR = tmpDataDir;
 
 const prev = process.env.COMFY_LOWVRAM;
 const prevCacheClassic = process.env.COMFY_CACHE_CLASSIC;
@@ -39,4 +49,7 @@ if (prev === undefined) delete process.env.COMFY_LOWVRAM;
 else process.env.COMFY_LOWVRAM = prev;
 if (prevCacheClassic === undefined) delete process.env.COMFY_CACHE_CLASSIC;
 else process.env.COMFY_CACHE_CLASSIC = prevCacheClassic;
+if (prevDataDir === undefined) delete process.env.DATA_DIR;
+else process.env.DATA_DIR = prevDataDir;
+try { fs.rmSync(tmpDataDir, { recursive: true, force: true }); } catch (_) { /* noop */ }
 console.log("figurine-comfy-args tests PASS");

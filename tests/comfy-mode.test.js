@@ -17,6 +17,11 @@ assert.equal(typeof comfy.isLowVram, "function", "comfy exposes isLowVram");
 assert.equal(typeof comfy.setLowVram, "function", "comfy exposes setLowVram");
 
 async function modeTests() {
+  // Isolated DATA_DIR: setLowVram(null) deletes the flag file — must never
+  // touch the real data dir.
+  const unitDir = fs.mkdtempSync(path.join(os.tmpdir(), "comfy-mode-unit-"));
+  const prevDataDir0 = process.env.DATA_DIR;
+  process.env.DATA_DIR = unitDir;
   const prevEnv = process.env.COMFY_LOWVRAM;
   delete process.env.COMFY_LOWVRAM;
   comfy.setLowVram(null);
@@ -31,7 +36,10 @@ async function modeTests() {
     assert.equal(comfy.isLowVram(), false, "explicit off beats the env flag");
     assert.ok(!comfy.comfyArgs(49001).includes("--lowvram"), "explicit off removes --lowvram");
   } finally {
-    comfy.setLowVram(null);
+    try { comfy.setLowVram(null); } catch (_) { /* noop */ }
+    if (prevDataDir0 === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = prevDataDir0;
+    try { fs.rmSync(unitDir, { recursive: true, force: true }); } catch (_) {}
     if (prevEnv === undefined) delete process.env.COMFY_LOWVRAM;
     else process.env.COMFY_LOWVRAM = prevEnv;
   }
