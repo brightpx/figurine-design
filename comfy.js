@@ -118,6 +118,23 @@ async function alive() {
   } catch { return false; }
 }
 
+// Runtime low-VRAM override: null follows the COMFY_LOWVRAM env flag (off
+// by default); setLowVram(true/false) lets the user pick at runtime and wins
+// over env until cleared back to null. Takes effect on the next ComfyUI
+// (re)start since launch args are fixed at spawn.
+let lowVramOverride = null;
+
+function isLowVram() {
+  if (lowVramOverride !== null) return lowVramOverride;
+  return process.env.COMFY_LOWVRAM === "1";
+}
+
+function setLowVram(value) {
+  if (value === null || value === undefined) lowVramOverride = null;
+  else lowVramOverride = !!value;
+  return isLowVram();
+}
+
 function comfyArgs(port) {
   const args = [
     "main.py", "--port", String(port || new URL(BASE).port || 49001),
@@ -125,7 +142,7 @@ function comfyArgs(port) {
   ];
   // --lowvram pushes large text encoders onto CPU in this XPU build and
   // triggers an access violation. Normal VRAM + ComfyUI offloading works.
-  if (process.env.COMFY_LOWVRAM === "1") args.push("--lowvram", "--reserve-vram", "6");
+  if (isLowVram()) args.push("--lowvram", "--reserve-vram", "6");
   // Cache mode: classic (old aggressive output cache) keeps loader outputs
   // (ModelPatcher refs incl. loaded weights' cache entries) referenced across
   // prompts when node ids + inputs repeat — consecutive same-preset jobs
@@ -787,7 +804,7 @@ async function generate(preset, opts, onLog = () => {}) {
 }
 
 module.exports = {
-  BASE, alive, ensure, stop, comfyArgs, buildWorkflow,
+  BASE, alive, ensure, stop, comfyArgs, isLowVram, setLowVram, buildWorkflow,
   generationTimeoutMs, extractHistoryError, applyProgressMessage, progress, systemStats,
   interrupt, freeMemory, stopGeneration, generate, withComfyRetry, isConnectionFailure,
   timeoutState, progressAdvanced, stallMsForBudget, HARD_CAP_MS,

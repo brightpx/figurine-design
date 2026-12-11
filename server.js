@@ -1638,6 +1638,26 @@ app.post("/api/comfy/stop", async (_req, res) => {
   }
 });
 
+// Low-VRAM mode (off by default; user-pickable at runtime). Applies on the
+// next ComfyUI (re)start since launch args are fixed at spawn: when idle the
+// switch stops ComfyUI so the next job boots with the new mode; while a job
+// runs the switch is refused (409) rather than killing active work.
+app.get("/api/comfy/mode", (_req, res) => res.json({ lowVram: comfy.isLowVram() }));
+
+app.post("/api/comfy/mode", async (req, res) => {
+  const want = !!(req.body && req.body.lowVram);
+  try {
+    if (Number(jobs.queueStats().running) > 0) {
+      return res.status(409).json({ error: "มีงานกำลังรันอยู่ เปลี่ยนโหมดตอนว่าง", lowVram: comfy.isLowVram() });
+    }
+  } catch (err) {
+    return res.status(500).json({ error: String(err && err.message ? err.message : err) });
+  }
+  const lowVram = comfy.setLowVram(want);
+  try { comfy.stop(); } catch { /* next ensure() boots fresh with the new mode */ }
+  return res.json({ lowVram, restarted: true });
+});
+
 // รายการงานทั้งหมด เรียงตาม createdAt เก่าสุดก่อน (รูปแบบเดียวกับ GET
 // /api/jobs/:id ต่อชิ้น: job object + queue hint จาก queueStats snapshot เดียว)
 // ?sessionId=<id> คืนเฉพาะงานที่ params.sessionId ตรง (chat แนบ sessionId

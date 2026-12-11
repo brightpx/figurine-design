@@ -2276,6 +2276,36 @@
     });
   }
 
+  // Low-VRAM mode switch (off by default; user-pickable at runtime).
+  // Reflects the server flag, posts changes, and reverts the checkbox with a
+  // notice when the server refuses (busy) or the request fails.
+  function bindLowVramToggle() {
+    const box = byId("chatLowVram");
+    if (!box) return;
+    requestJson("/api/comfy/mode").then(
+      (data) => { try { box.checked = !!(data && data.lowVram); } catch (_) { /* noop */ } },
+      () => {},
+    );
+    if (typeof box.addEventListener !== "function") return;
+    box.addEventListener("change", () => {
+      const want = !!box.checked;
+      requestJson("/api/comfy/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lowVram: want }),
+      }).then(
+        (data) => {
+          try { box.checked = !!(data && data.lowVram); } catch (_) { /* noop */ }
+          showNotice("สลับโหมดประหยัดแรมแล้ว (มีผลตอน ComfyUI สตาร์ทใหม่)");
+        },
+        (error) => {
+          try { box.checked = !want; } catch (_) { /* noop */ }
+          showNotice("เปลี่ยนโหมดไม่สำเร็จ: " + errorText(error));
+        },
+      );
+    });
+  }
+
   function refreshModelStrength() {
     const picker = byId("chatModelPicker");
     const presetId = picker ? String(picker.value || "") : "";
@@ -4441,6 +4471,7 @@
     const translate = byId("chatTranslate");
     if (translate) translate.addEventListener("click", () => translatePrompt(input));
     bindSettingsToggle();
+    bindLowVramToggle();
     const picker = byId("chatModelPicker");
     if (picker) picker.addEventListener("change", onModelPickerChange);
     bindModelPicker();
