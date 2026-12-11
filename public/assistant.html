@@ -26,12 +26,14 @@
     <header class="assistantHeader">
       <div class="assistantTopRow">
         <button id="assistantSidebarToggle" type="button" class="assistantSidebarToggle" aria-expanded="false" aria-controls="assistantSidebar" aria-label="รายการบทสนทนา" title="รายการบทสนทนา">☰</button>
-        <strong>แชทสนทนา + prompt ภาพ</strong>
+        <strong id="assistantBrand" class="assistantBrand"><span class="assistantAccent">AI</span> PLAYGROUND <span class="assistantStudio">studio</span></strong>
+        <label class="assistantModelPickerWrap" for="assistantModel">โมเดลภาพ
+          <select id="assistantModel"></select>
+        </label>
+        <span id="assistantQueuePill" class="assistantQueuePill" hidden></span>
+        <button id="assistantNewTop" type="button" class="assistantNewTop" aria-label="บทสนทนาใหม่" title="บทสนทนาใหม่">＋</button>
         <button id="assistantClearTop" type="button" class="assistantClearTop" title="ล้างบทสนทนานี้" aria-label="ล้างบทสนทนานี้">🗑</button>
       </div>
-      <label for="assistantModel">โมเดลภาพ
-        <select id="assistantModel"></select>
-      </label>
       <label for="assistantResolution">ความละเอียด
         <select id="assistantResolution">
           <option value="512">512</option>

@@ -369,6 +369,7 @@
     if (SETTLED_JOB_STATUSES[String(message.jobStatus || "")]) return;
     const record = { jobId, sessionId: session.id, timer: 0 };
     jobPollers.set(jobId, record);
+    updateAssistantQueuePill();
     void pollJobOnce(jobId).catch(() => {});   // immediate first check
     scheduleJobPoll(record);
   }
@@ -380,6 +381,29 @@
       }
     }
     jobPollers.clear();
+    updateAssistantQueuePill();
+  }
+
+  // Header queue pill like /chat: live count of in-flight generations.
+  // Counts session messages with an unsettled job (not poller records, so a
+  // settled message hides the pill even before its poller loop notices).
+  function updateAssistantQueuePill() {
+    const pill = byId("assistantQueuePill");
+    if (!pill) return;
+    let n = 0;
+    try {
+      const list = session && Array.isArray(session.messages) ? session.messages : [];
+      for (const m of list) {
+        if (m && m.jobId && !SETTLED_JOB_STATUSES[String(m.jobStatus || "")]) n++;
+      }
+    } catch (_) { n = 0; }
+    if (n <= 0) {
+      pill.hidden = true;
+      try { pill.textContent = ""; } catch (_) { /* noop */ }
+      return;
+    }
+    pill.hidden = false;
+    try { pill.textContent = "กำลังทำ " + n + " งาน"; } catch (_) { /* noop */ }
   }
 
   function resumeUnsettledJobs() {
@@ -744,6 +768,7 @@
     if (keepPending) revealPendingBubble();
     renderQuoteBar();
     syncGenButtons();   // re-rendered Gen buttons respect an in-flight start
+    updateAssistantQueuePill();
   }
 
   function renderSessions() { /* session list rendered by renderSessionList after server loads */ }
@@ -1330,6 +1355,7 @@
       return false;
     }
     render(session.messages);
+    updateAssistantQueuePill();
     resumeUnsettledJobs();   // restore keeps tracking unfinished generations
     rememberActiveAssistantSession(currentProfile(), session.id);
     await renderSessionList();
@@ -1351,6 +1377,7 @@
     session.imageContext = session.imageContext || [];
     session.draftPrompt = session.draftPrompt || "";
     render(session.messages);
+    updateAssistantQueuePill();
     closeSidebar();
     rememberActiveAssistantSession(currentProfile(), session.id);
     await renderSessionList();
@@ -2031,6 +2058,8 @@
     });
     const newSession = byId("assistantNew");
     if (newSession) newSession.addEventListener("click", () => { void createSession(); });
+    const newTop = byId("assistantNewTop");
+    if (newTop) newTop.addEventListener("click", () => { void createSession(); });
     const clear = byId("assistantClear");
     if (clear) clear.addEventListener("click", () => { void clearCurrentSession(); });
     const clearTop = byId("assistantClearTop");
