@@ -3986,6 +3986,93 @@ function boot(options) {
     assert.equal(box.els.chatBatchStrip.hidden, true, "hidden in session B");
   }
 
+  // ================= Orphaned batch units (send never created their job) ===
+  // (6) two units lost before any assistant bubble (reload/switch mid-fan-out):
+  // rebuild must NOT attribute unit 1's bubble to them; their chips stay with
+  // their own pre-generated ids even after unit 1 settles.
+  {
+    const u0 = Object.assign(batchUnitMsg(0, 3, "o0.png", { id: "ou0", assistantId: "pa0" }), {});
+    const a0 = { id: "pa0", role: "assistant", type: "image", status: "done", sourceMessageId: "ou0", jobId: "oj0", createdAt: Date.now() };
+    const u1 = Object.assign(batchUnitMsg(1, 3, "o1.png", { id: "ou1", assistantId: "pa1" }), {});
+    const u2 = Object.assign(batchUnitMsg(2, 3, "o2.png", { id: "ou2", assistantId: "pa2" }), {});
+    // submit order: all three user messages first, then unit 1's bubble
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [u0, u1, u2, a0] }],
+      presets: [{ id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false }],
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const chips = chipList(box.els.chatBatchStrip);
+    assert.equal(chips.length, 3, `orphan units keep their chips; got ${chips.length}`);
+    const ids = chips.map((c) => c.getAttribute("data-assistant-id"));
+    assert.ok(ids.includes("pa1") && ids.includes("pa2"), `orphans keep their own pre-generated ids; got ${ids}`);
+    assert.equal(box.els.chatBatchStrip.hidden, false, "strip stays visible while orphans unsettled");
+  }
+
+  // (7) orphan chip offers resend: with replacement bytes it creates the job
+  // and the missing assistant bubble; without bytes it says so, no POST.
+  {
+    const u0 = Object.assign(batchUnitMsg(0, 2, "r0.png", { id: "ru0", assistantId: "pra0" }), {});
+    const u1 = Object.assign(batchUnitMsg(1, 2, "r1.png", { id: "ru1", assistantId: "pra1" }), {});
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [u0, u1] }],
+      presets: [preset],
+      fetchExtra: (url) => {
+        if (url === "/api/presets") return ok({ presets: [preset] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-image") return ok({ id: "jr1", status: "queued" });
+        if (url.startsWith("/api/jobs/")) return ok({ id: "jr1", status: "queued", queue: {} });
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    assert.equal(typeof box.sandbox.window.ChatUI.resendBatchUnit, "function", "orphan resend is exposed");
+    // no bytes anywhere: notice names re-attaching, no POST
+    const postsBefore = box.calls.filter((c) => c.method === "POST" && c.url === "/api/generate-image").length;
+    const noticed = box.sandbox.window.ChatUI.resendBatchUnit("ru1");
+    await flush(8);
+    assert.equal(noticed, false, "no bytes -> resend refused");
+    assert.equal(box.calls.filter((c) => c.method === "POST" && c.url === "/api/generate-image").length, postsBefore, "no POST without bytes");
+    // with replacement bytes: job created + assistant bubble appears under the unit's own id
+    const fakeFile = { name: "r1.png", type: "image/png", size: 10 };
+    const sent = box.sandbox.window.ChatUI.resendBatchUnit("ru1", fakeFile);
+    await flush(20);
+    assert.equal(sent, true, "resend with bytes accepted");
+    const genCalls = box.calls.filter((c) => c.method === "POST" && c.url === "/api/generate-image");
+    assert.equal(genCalls.length, postsBefore + 1, `exactly one POST for the orphan; got ${genCalls.length - postsBefore}`);
+    const bubble = box.sandbox.window.ChatUI.getMessages().find((m) => m.id === "pra1");
+    assert.ok(bubble && bubble.jobId === "jr1", "missing assistant bubble created with the unit's pre-generated id");
+  }
+
+  // (8) tapping an orphan chip resends when bytes are gone nowhere: no POST,
+  // and the strip keeps the orphan instead of dropping it silently.
+  {
+    const u0 = Object.assign(batchUnitMsg(0, 2, "q0.png", { id: "qu0", assistantId: "pqa0" }), {});
+    const u1 = Object.assign(batchUnitMsg(1, 2, "q1.png", { id: "qu1", assistantId: "pqa1" }), {});
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [u0, u1] }],
+      presets: [preset],
+      fetchExtra: (url) => {
+        if (url === "/api/presets") return ok({ presets: [preset] });
+        if (url.includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-image") return ok({ id: "jrq", status: "queued" });
+        if (url.startsWith("/api/jobs/")) return ok({ id: "jrq", status: "queued", queue: {} });
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const chips = chipList(box.els.chatBatchStrip);
+    assert.equal(chips.length, 2, `both orphan chips shown; got ${chips.length}`);
+    const target = chips.find((c) => c.getAttribute("data-assistant-id") === "pqa1");
+    assert.ok(target, "orphan chip found");
+    const postsBefore = box.calls.filter((c) => c.method === "POST" && c.url === "/api/generate-image").length;
+    target.listeners.click({ preventDefault() {}, stopPropagation() {} });
+    await flush(10);
+    assert.equal(box.calls.filter((c) => c.method === "POST" && c.url === "/api/generate-image").length, postsBefore, "no bytes on this page -> no POST, user must re-attach");
+    assert.equal(chipList(box.els.chatBatchStrip).length, 2, "orphans stay visible after the tap");
+  }
+
 
   // ================= Retry failed in batch without waiting for queue drain ===
   function findClass(el, cls) { return el && el.querySelector ? el.querySelector("." + cls) : null; }

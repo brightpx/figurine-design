@@ -1527,8 +1527,13 @@
     strip.hidden = false;
     const chips = batchUnits.map((u, i) => {
       const m = getMessage(u.assistantId);
-      const state = batchChipState(m);
-      const label = batchChipLabel(state);
+      // A unit whose assistant bubble was never created (reload/switch killed
+      // the fan-out before its send ran) is lost, not queued: nothing tracks
+      // it. Tapping offers an immediate resend when the source bytes are
+      // still in this page; otherwise it explains how to recover.
+      const lost = !m;
+      const state = lost ? "lost" : batchChipState(m);
+      const label = lost ? "ส่งใหม่" : batchChipLabel(state);
       const chip = doc && typeof doc.createElement === "function" ? doc.createElement("button") : null;
       if (!chip) return null;
       chip.type = "button";
@@ -1559,6 +1564,7 @@
       chip.addEventListener("click", (event) => {
         if (event && typeof event.preventDefault === "function") event.preventDefault();
         if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        if (!getMessage(u.assistantId)) { void resendBatchUnit(u.sourceMessageId); return; }
         scrollToMessage(u.assistantId);
       });
       return chip;
@@ -1604,6 +1610,28 @@
 
   function clearBatchStrip() { batchUnits = []; renderBatchStrip(); }
 
+  // Resend a batch unit whose assistant bubble was never created (a reload or
+  // session switch killed the fan-out before its send ran). Needs the source
+  // bytes: still in memory on this page, or passed explicitly (re-attached).
+  // Returns true when a job submission starts, false with a notice otherwise.
+  // The unit's pre-generated assistant id is reused so strip linkage survives.
+  function resendBatchUnit(sourceMessageId, fileOverride) {
+    const msg = getMessage(sourceMessageId);
+    if (!msg || msg.role !== "user" || !msg.batch) return false;
+    const file = fileOverride || sourceFiles.get(sourceMessageId) || null;
+    if (!file) {
+      showNotice("รูปนี้หลุดคิวไปก่อนส่งสำเร็จ — แนบรูปต้นฉบับใหม่เพื่อส่งอีกครั้ง");
+      return false;
+    }
+    const sessionId = activeSessionId;
+    if (!sessionId) return false;
+    const handler = typeof api.send === "function" ? api.send : onSend;
+    if (typeof handler !== "function") return false;
+    const run = () => handler(msg, file, sessionId, null);
+    creationChain = creationChain.then(run, run).catch(() => {});
+    return true;
+  }
+
   async function retryAllFailedBatch() {
     const sessionId = activeSessionId;
     void sessionId;   // retryMessage re-captures + verifies session per unit
@@ -1638,17 +1666,30 @@
       const index = Number(m.batch.index);
       if (index === 0) { current = { total, units: [] }; groups.push(current); }
       if (!current) { current = { total, units: [] }; groups.push(current); }
-      // assistant pair: first assistant after this user message (submit path
-      // appends it immediately; match sourceMessageId when present).
-      let assistant = null;
-      for (let j = i + 1; j < list.length; j++) {
-        const x = list[j];
-        if (!x) continue;
-        if (x.role === "assistant" && (x.sourceMessageId === m.id || !x.sourceMessageId)) { assistant = x; break; }
-        if (x.role === "assistant" && !assistant) { assistant = x; break; }
-      }
-      if (!assistant) { // scan full list for matching sourceMessageId
-        assistant = list.find((x) => x && x.role === "assistant" && x.sourceMessageId === m.id) || null;
+      // assistant pair: STRICT match only — the bubble created for THIS unit
+      // (sourceMessageId, or the unit's pre-generated assistant id). Never
+      // adopt a nearby bubble by position: after a reload/switch mid-fan-out,
+      // later units have user messages but no assistant yet, and stealing an
+      // earlier unit's bubble makes their chips vanish once it settles.
+      let assistant = list.find((x) => x && x.role === "assistant" &&
+        (String(x.sourceMessageId || "") === String(m.id || "") ||
+          (m.assistantId && String(x.id || "") === String(m.assistantId)))) || null;
+      if (!assistant) {
+        // Legacy bubbles without sourceMessageId: adopt the first unclaimed
+        // one after this message. Never steal a bubble owned by another unit.
+        const claimed = new Set();
+        for (const x of list) {
+          if (x && x.role === "user" && x.batch && String(x.id || "") !== String(m.id || "") && x.assistantId) {
+            claimed.add(String(x.assistantId));
+          }
+        }
+        for (let j = i + 1; j < list.length; j++) {
+          const x = list[j];
+          if (!x || x.role !== "assistant" || x.sourceMessageId) continue;
+          if (claimed.has(String(x.id || ""))) continue;
+          assistant = x;
+          break;
+        }
       }
       const assistantId = String((assistant && assistant.id) || m.assistantId || "");
       if (!assistantId) continue;
@@ -4543,6 +4584,7 @@
     getAttachments() { return pendingFiles.slice(); },    // multi-image batch list
     getAttachmentCount() { return pendingFiles.length; },
     getPendingMask() { return pendingMask; },
+    resendBatchUnit,
     translateDirect,
   };
   if (root) root.ChatUI = api;
