@@ -1271,6 +1271,41 @@ app.get("/api/jobs/:id/image", (req, res) => {
   return res.sendFile(p);
 });
 
+// Staged source image for refresh-proof retry: the in-memory upload blob is
+// gone after a reload, but the staged file persists server-side. Batch:
+// ?index=N serves the unit's staged source from the job dir (containment
+// checked). Single edit: no index serves params.inputImage from the shared
+// ComfyUI input dir (basename + extension allowlist — never a path).
+app.get("/api/jobs/:id/source", (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+  const job = jobs.getJob(req.params.id);
+  if (!job) return res.status(404).json({ error: "job not found" });
+  const raw = req.query && req.query.index;
+  if (raw !== undefined) {
+    const n = (typeof raw === "string" && raw.trim() === "") ? NaN : Number(raw);
+    const units = Array.isArray(job.units) ? job.units : [];
+    if (!Number.isInteger(n) || n < 0 || n >= units.length) {
+      return res.status(404).json({ error: "source not ready" });
+    }
+    const stored = String((units[n] || {}).sourcePath || "");
+    const dir = path.resolve(jobs.jobDir(job.id));
+    const resolved = path.resolve(stored);
+    if (!stored || (resolved !== dir && !resolved.startsWith(dir + path.sep))) {
+      return res.status(404).json({ error: "source not ready" });
+    }
+    if (!fs.existsSync(resolved)) return res.status(404).json({ error: "source not ready" });
+    return res.sendFile(resolved);
+  }
+  if (job.kind !== "edit") return res.status(404).json({ error: "source not ready" });
+  const name = path.basename(String((job.params || {}).inputImage || ""));
+  if (!/^[A-Za-z0-9][\w\-. ]*\.(png|jpg|jpeg|webp|gif|heic|heif)$/i.test(name)) {
+    return res.status(404).json({ error: "source not ready" });
+  }
+  const p = path.join(DATA_DIR, "comfy", "input", name);
+  if (!fs.existsSync(p)) return res.status(404).json({ error: "source not ready" });
+  return res.sendFile(p);
+});
+
 // Same name+type then name-only lookup as the requirements UI, but resolved
 // against the catalog without list()'s side effects (list() can re-import a
 // missing file from the HF cache just before we delete it).

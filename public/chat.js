@@ -1404,6 +1404,29 @@
     return "swiped-image.png";
   }
 
+  // Refresh-proof retry: the in-memory upload blob is gone after a reload,
+  // but the staged source persists server-side (see GET /api/jobs/:id/source).
+  // Returns a File or null (caller falls back to the missing-file notice).
+  async function fetchJobSourceFile(jobId, fileName, unitIndex) {
+    try {
+      let url = "/api/jobs/" + encodeURIComponent(String(jobId || "")) + "/source";
+      if (unitIndex !== undefined && unitIndex !== null && Number.isInteger(Number(unitIndex))) {
+        url += "?index=" + Number(unitIndex);
+      }
+      const response = await fetch(url);
+      if (!response || response.ok === false) return null;
+      const buf = await response.arrayBuffer();
+      if (!buf || !buf.byteLength) return null;
+      let type = "image/png";
+      try {
+        const ct = response.headers && typeof response.headers.get === "function" ? response.headers.get("content-type") : "";
+        if (/^image\//i.test(String(ct || ""))) type = String(ct).split(";")[0].trim();
+      } catch (_) { /* keep default */ }
+      const name = String(fileName || "").trim() || "retry-image.png";
+      return new File([buf], name, { type });
+    } catch (_) { return null; }
+  }
+
   function canAttachBubbleImage(msg) {
     if (!bubbleImageUrl(msg)) return false;
     if (pendingFiles.length >= MAX_ATTACH_FILES) return false;
@@ -3507,6 +3530,19 @@
     } catch (_) { /* best effort — silent */ }
   }
 
+  // Would this preset consume an attached image? Edit/3D always; create
+  // presets only with a LoadImage in the workflow; unknown workflows
+  // (stub/legacy payloads) count as yes so a refresh-loss never silently
+  // drops bytes the user can see named on the bubble.
+  function presetWouldUseImage(presetId) {
+    if (outputType(String(presetId || "")) === "model3d") return true;
+    const p = localPreset(String(presetId || ""));
+    if (p && p.category === "edit-images") return true;
+    const wf = p && p.workflow;
+    if (!wf || typeof wf !== "object" || !Object.keys(wf).length) return true;
+    return workflowHasLoadImage(p);
+  }
+
   // Attached image + preset that cannot consume images: switch the message
   // to the most overlapping runnable edit preset (same files = same look,
   // no new downloads) with a Thai notice — never silently drop the file.
@@ -4147,17 +4183,6 @@
     const assistant = getMessage(messageId);
     const source = assistant && getMessage(assistant.sourceMessageId);
     if (!source || !assistant || assistant.status !== "failed") return;
-    // Post-refresh the in-memory source blob can be gone while the bubble
-    // still names its file: if that file would actually feed the generation
-    // (edit/3D/image-consuming preset, or an unknown workflow), never resend
-    // imageless (the server would silently run text-only). Ask for a
-    // re-attach and keep the bubble failed/retryable. Pure-text retries
-    // (no fileName) keep the legacy resend path.
-    const retryFile = sourceFiles.get(source.id) || null;
-    if (source.fileName && !retryFile && presetWouldUseImage(source.presetId)) {
-      showNotice("ไม่พบไฟล์รูปต้นฉบับ (หายหลังรีเฟรช) กรุณาแนบรูปใหม่แล้วส่งอีกครั้ง");
-      return;
-    }
     // Batch units retry in place: exactly one unit re-runs server-side and
     // only that bubble is patched (never a full resend).
     const batchIndex = Number(assistant.unitIndex);
@@ -4193,6 +4218,22 @@
     }
     // Re-check after the await; never retry into a different session.
     if (activeSessionId !== sessionId) return;
+    // Post-refresh the in-memory blob can be gone while the bubble still
+    // names its file: refetch the server-staged source first, so retry keeps
+    // the image. Only when that also fails is the resend refused with a
+    // notice (never a silent imageless run); the bubble stays failed.
+    let retryFile = sourceFiles.get(source.id) || null;
+    if (!retryFile && assistant.jobId && source.fileName) {
+      const batchUnit = source.batch || {};
+      const unitIndex = Number.isInteger(batchUnit.index) ? batchUnit.index : undefined;
+      retryFile = await fetchJobSourceFile(assistant.jobId, source.fileName, unitIndex);
+      if (activeSessionId !== sessionId) return;
+    }
+    if (source.fileName && !retryFile && presetWouldUseImage(source.presetId)) {
+      showNotice("ไม่พบไฟล์รูปต้นฉบับ (หายหลังรีเฟรช) กรุณาแนบรูปใหม่แล้วส่งอีกครั้ง");
+      updateMessage(assistant.id, { status: "failed" });
+      return;
+    }
     // Pass the session captured at retry time; send re-verifies it is still
     // active and that the source message is still a member of it.
     send(source, retryFile, sessionId, maskBlobs.get(source.id) || null);

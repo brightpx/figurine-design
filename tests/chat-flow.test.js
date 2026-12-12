@@ -441,6 +441,7 @@ function boot(options) {
     console,
     FormData,
     Blob,
+    File,
     // Mask painter decodes the attached image without a real browser Image.
     createImageBitmap: async () => ({ width: 100, height: 100, close() {} }),
   };
@@ -4319,12 +4320,55 @@ function boot(options) {
     const a1 = findBubble(box.els.chatMessages, "a1");
     let retryBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatRetry")) { retryBtn = c; } walk(c); } })(a1);
     assert.ok(retryBtn, "retry button renders on failed bubble");
-    const postsBefore = box.calls.filter((c) => c.method === "POST").length;
+    const postsBefore = box.calls.filter((c) => c.method === "POST" && c.url !== "/api/comfy/stop").length;
     retryBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(15);
-    assert.equal(box.calls.filter((c) => c.method === "POST").length, postsBefore, "no resend without the source bytes");
+    assert.equal(box.calls.filter((c) => c.method === "POST" && c.url !== "/api/comfy/stop").length, postsBefore, "no resend without the source bytes");
     assert.ok(String(box.note.textContent || "").includes("แนบรูป"), "notice asks to re-attach the image");
     const still = box.sandbox.window.ChatUI.getMessages().find((m) => m.id === "a1");
     assert.equal(still.status, "failed", "bubble stays failed and retryable");
+  }
+
+  // (1f) retry with a server-staged source: bytes refetched, send proceeds.
+  {
+    const createNoLoad = { id: "create-plain", name: "Plain Create", category: "create-images", mediaType: "image", unsupported: false,
+      workflow: { "8": { class_type: "KSampler", inputs: {} } } };
+    const editFallback = { id: "edit-fallback", name: "Edit Fallback", category: "edit-images", mediaType: "image", unsupported: false, workflow: {}, requiredModels: [] };
+    const msgs = [
+      { id: "u1", role: "user", type: "image", text: "เปลี่ยนชุดเป็นสีเขียว", presetId: "create-plain", fileName: "outfit.png" },
+      { id: "a1", role: "assistant", type: "image", status: "failed", sourceMessageId: "u1", jobId: "ja", error: "x" },
+    ];
+    const editPosts = [];
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }],
+      presets: [createNoLoad, editFallback],
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets: [createNoLoad, editFallback] });
+        if (url === "/api/jobs/queue") return ok({ queued: 0, running: 0, ids: [] });
+        if (String(url).includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/jobs/ja/source") {
+          return Promise.resolve({
+            ok: true, status: 200,
+            headers: { get: () => "image/png" },
+            arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+          });
+        }
+        if (url === "/api/generate-edit") {
+          editPosts.push(fetchOptions.body);
+          return ok({ id: "job-refetch", status: "queued" });
+        }
+        if (String(url).startsWith("/api/jobs/")) return ok({ id: "job-refetch", status: "running" });
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    // NOTE: no sourceFiles entry — bytes come from the server-staged source.
+    const a1 = findBubble(box.els.chatMessages, "a1");
+    let retryBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatRetry")) { retryBtn = c; } walk(c); } })(a1);
+    assert.ok(retryBtn, "retry button renders on failed bubble");
+    retryBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(15);
+    assert.equal(editPosts.length, 1, "retry refetches the staged source and resends");
+    assert.equal(box.calls.filter((c) => String(c.url).includes("/api/jobs/ja/source")).length, 1, "source fetched once from the server");
   }
 
   // (2) BULK: batch 2 failed + 1 queued → bulk renders (2); click retries exactly failed in order; queued untouched
@@ -4339,6 +4383,13 @@ function boot(options) {
       fetchExtra: (url, fetchOptions) => {
         if (url === "/api/presets") return ok({ presets: [preset] });
         if (url.includes("/requirements")) return ok({ missing: [] });
+        if (String(url).includes("/source")) {
+          return Promise.resolve({
+            ok: true, status: 200,
+            headers: { get: () => "image/png" },
+            arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+          });
+        }
         if (url === "/api/generate-image" || url === "/api/generate-edit") { const b = fetchOptions.body; void b; ordered.push(url); return ok({ id: "job-" + ordered.length, status: "queued" }); }
         return ok({});
       },
@@ -4380,6 +4431,13 @@ function boot(options) {
       fetchExtra: (url, fetchOptions) => {
         if (url === "/api/presets") return ok({ presets: [preset] });
         if (url.includes("/requirements")) return ok({ missing: [] });
+        if (String(url).includes("/source")) {
+          return Promise.resolve({
+            ok: true, status: 200,
+            headers: { get: () => "image/png" },
+            arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+          });
+        }
         if (url === "/api/generate-image") {
           // retryMessage re-sends SOURCE user message; generate-image for krea2-turbo with file... 
           ordered.push(JSON.parse(fetchOptions.body).prompt); return ok({ id: "job-" + ordered.length, status: "queued" });
@@ -4418,6 +4476,13 @@ function boot(options) {
       fetchExtra: (url) => {
         if (url === "/api/presets") return ok({ presets: [preset] });
         if (url.includes("/requirements")) return ok({ missing: [] });
+        if (String(url).includes("/source")) {
+          return Promise.resolve({
+            ok: true, status: 200,
+            headers: { get: () => "image/png" },
+            arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+          });
+        }
         if (url === "/api/generate-image" || url === "/api/generate-edit") { postCount++; const jobId = "sp-retry" + postCount; statuses[jobId] = "done"; return ok({ id: jobId, status: "queued" }); }
         if (url.startsWith("/api/jobs/")) { const id = decodeURIComponent(url.split("/").pop()); const st = statuses[id] || "done"; return ok({ id, status: st, ...(st === "done" ? { imageUrl: "/x" } : {}) }); }
         return ok({});

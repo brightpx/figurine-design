@@ -398,6 +398,26 @@ async function serverTests() {
     });
     assert.equal(imgGate.status, 400, "imageless create preset + images -> 400, got " + imgGate.status);
     assert.match((await imgGate.json()).error, /รับรูป/, "rejection names the image problem in Thai");
+    // Staged source refetch for refresh-proof retry (uses the admitted probe
+    // batch above: its sources are staged synchronously at creation).
+    const srcRes = await fetch(base + "/api/jobs/" + vramBody.id + "/source?index=0");
+    assert.equal(srcRes.status, 200, "staged unit source refetchable");
+    assert.equal(Buffer.from(await srcRes.arrayBuffer()).toString(), "src-bytes-0");
+    const badSrc = await fetch(base + "/api/jobs/" + vramBody.id + "/source?index=9");
+    assert.equal(badSrc.status, 404);
+    const jobs = require("../jobs");
+    fs.mkdirSync(path.join(DATA_DIR, "comfy", "input"), { recursive: true });
+    fs.writeFileSync(path.join(DATA_DIR, "comfy", "input", "probe-single.png"), Buffer.from("single-bytes"));
+    const sj = jobs.createJob({
+      fullBodyPath: "edited-image", heightCm: 10, engine: "mock", kind: "edit",
+      preset: "qwen-image-21-edit-bf16", params: { inputImage: "probe-single.png" },
+    });
+    const singleSrc = await fetch(base + "/api/jobs/" + sj.id + "/source");
+    assert.equal(singleSrc.status, 200, "single edit staged source refetchable");
+    assert.equal(Buffer.from(await singleSrc.arrayBuffer()).toString(), "single-bytes");
+    jobs.removeJob(sj.id);
+    const noJobSrc = await fetch(base + "/api/jobs/00000000-0000-4000-8000-000000000000/source?index=0");
+    assert.equal(noJobSrc.status, 404, "unknown job -> 404");
     await waitFor(base, vramBody.id, (j) => j.status === "done");
     // model3d presets are rejected with a Thai message, never queued.
     const m3d = await fetch(base + "/api/generate-batch", {
