@@ -863,10 +863,10 @@ async function main() {
   assert.ok(js.includes("chatSessionRenameInput"), "list refresh checks for open rename input");
   assert.ok(!/innerHTML\s*=\s*[^;]*(title|text|job)/i.test(js), "no innerHTML with user/job data");
 
-  // --- Task 6: smart picker defaults (fitsNow + VRAM cost) --------------------
-  // Fake catalog with sizes: the too-big row gains the ⚠️ suffix and stays
-  // selectable; the auto-selected default is the smallest fitting downloaded
-  // preset (a cheaper NOT-downloaded preset must not win).
+  // --- Task 6: smart picker defaults (fitsNow + VRAM cost; no visible suffix) --
+  // Fake catalog with sizes: NO row shows a VRAM suffix; the auto-selected
+  // default is the smallest fitting downloaded preset
+  // (a cheaper NOT-downloaded preset must not win).
   const fitPresets = [
     { id: "fit-small", name: "Fit Small", category: "create-images", mediaType: "image", unsupported: false, downloaded: true, vramGB: 4.1, fitsNow: true },
     { id: "fit-mid", name: "Fit Mid", category: "create-images", mediaType: "image", unsupported: false, downloaded: true, vramGB: 6.3, fitsNow: true },
@@ -900,9 +900,7 @@ async function main() {
   const bigOption = fitOptions.find((o) => o.value === "too-big");
   assert.ok(bigOption, "too-big preset stays in the picker");
   assert.equal(bigOption.disabled, false, "too-big row stays selectable (never disabled)");
-  assert.match(panelNameById(fitBox.els, "too-big") || "", /⚠️ แรมอาจไม่พอ/,
-    "too-big row shows the VRAM suffix");
-  for (const id of ["fit-small", "fit-mid", "not-downloaded"]) {
+  for (const id of ["fit-small", "fit-mid", "too-big", "not-downloaded"]) {
     const name = panelNameById(fitBox.els, id);
     assert.ok(name !== null, id + " row renders in the panel");
     assert.ok(!name.includes("⚠️"), id + " row has no VRAM suffix");

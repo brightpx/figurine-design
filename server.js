@@ -1741,6 +1741,10 @@ async function runBatchJob(job, preset = presetCatalog.get(job.preset), params =
     }
     const total = (job.units || []).length;
     for (let index = 0; index < total; index++) {
+      // Re-queued retries re-enter here with some units already done: keep
+      // finished units, never regenerate them.
+      const known = (((jobs.getJob(job.id) || {}).units) || [])[index];
+      if (known && known.status === "done") continue;
       jobs.setStatus(job.id, "running", `รูปที่ ${index + 1}/${total} กำลังสร้าง...`);
       try {
         await runBatchUnit(job, preset, params, index);
@@ -2136,13 +2140,19 @@ app.post("/api/jobs/:id/retry", async (req, res) => {
   if (job.status === "queued") {
     return res.status(409).json({ error: "งานอยู่ในคิว กรุณารอให้งานเสร็จก่อน" });
   }
-  // Busy-queue guard (mirrors POST /api/comfy/mode): the dispatcher owns any
-  // running job now — the retried job itself is settled (running/queued own
-  // status is refused above), so a running job here is always a different
-  // one. An inline retry would overlap two comfy.generate calls (shared
-  // progress/stop state plus XPU pressure the VRAM gate tried to prevent).
+  // Busy-queue: the dispatcher owns a running job now — the retried job
+  // itself is settled (running/queued own status is refused above), so a
+  // running job here is always a different one. Queue this retry instead of
+  // refusing it: only the target unit re-queues and the job re-enters the
+  // dispatcher, which skips done units — nothing regenerates, and an inline
+  // retry never overlaps the dispatcher's generate call.
   if (Number(jobs.queueStats().running) > 0) {
-    return res.status(409).json({ error: "มีงานอื่นกำลังรันอยู่ กรุณาลองใหม่หลังงานเสร็จ" });
+    recordEvent("generate-batch", `retry queued while busy: unit ${index}`, { presetId: job.preset });
+    const queued = ((jobs.getJob(job.id) || {}).units || []).slice();
+    queued[index] = { ...queued[index], index, status: "queued", error: "" };
+    jobs.setUnits(job.id, queued);
+    jobs.setStatus(job.id, "queued", `รอคิว: รูปที่ ${index + 1}/${queued.length} จะสร้างต่อเมื่อคิวว่าง`);
+    return res.json(withQueuedHint(jobs.getJob(job.id)));
   }
   const preset = job.preset ? presetCatalog.get(job.preset) : undefined;
   if (!preset || !preset.workflow || preset.unsupported) {

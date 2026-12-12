@@ -376,6 +376,7 @@ function bubbleById(host, id) {
 function boot(options) {
   const opts = options || {};
   const els = makeEls();
+  const note = fakeEl("p");
   const store = new Map();
   if (opts.profile !== undefined && opts.profile !== null) store.set("figurineProfile", opts.profile);
   if (opts.legacy) store.set("figurineChat", JSON.stringify(opts.legacy));
@@ -411,7 +412,7 @@ function boot(options) {
     document: {
       getElementById: (id) => els[id] || null,
       createElement: (tag) => (String(tag).toLowerCase() === "canvas" ? canvasEl() : fakeEl(tag)),
-      querySelector: () => null,
+      querySelector: (sel) => (String(sel) === ".chatNote" ? note : null),
       querySelectorAll: () => [],
       body: fakeEl("body"),
       documentElement: { style: {} },
@@ -444,7 +445,7 @@ function boot(options) {
     createImageBitmap: async () => ({ width: 100, height: 100, close() {} }),
   };
   vm.runInNewContext(js, sandbox);
-  return { els, store, timers, chatApi, calls, sandbox, windowListeners, docListeners };
+  return { els, store, timers, chatApi, calls, sandbox, windowListeners, docListeners, note };
 }
 
 (async () => {
@@ -4128,6 +4129,7 @@ function boot(options) {
     assert.equal(b.status, "running", "unit B still running; unaffected");
     // no comfy stop because active job in flight
     assert.equal(box.calls.filter((c) => c.url === "/api/comfy/stop").length - stopBefore, 0, "no global comfy stop when a job is active");
+    assert.ok(String(box.note.textContent || "").includes("งานอื่นกำลังรัน"), "busy retry must notify instead of clearing RAM");
     void retry; void newPosts;
   }
 
@@ -4158,6 +4160,8 @@ function boot(options) {
     retryBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(15);
     assert.equal(box.calls.filter((c) => c.url === "/api/comfy/stop").length - stopBefore, 0,
       "cross-session running job must not be stopped by this session's retry");
+    assert.ok(String(box.note.textContent || "").includes("งานอื่นกำลังรัน"),
+      "cross-session busy retry must notify instead of clearing RAM");
     assert.ok(box.calls.some((c) => c.method === "POST" &&
       (c.url === "/api/generate-image" || c.url === "/api/generate-edit" || c.url === "/api/jobs")),
       "the retry itself still sends");
@@ -4187,6 +4191,38 @@ function boot(options) {
     retryBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(15);
     assert.equal(box.calls.filter((c) => c.url === "/api/comfy/stop").length - stopBefore, 1,
       "idle queue must still clear a possibly-stuck prompt before retry");
+    assert.ok(!String(box.note.textContent || "").includes("งานอื่นกำลังรัน"),
+      "idle retry clears silently without the busy notice");
+  }
+
+  // (1d) batch-unit retry while another job runs: no stop, busy notice, retry POST still sent.
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const msgs = [
+      { id: "u1", role: "user", type: "image", text: "a", presetId: "krea2-turbo" },
+      { id: "a1", role: "assistant", type: "image", status: "failed", sourceMessageId: "u1", jobId: "j9", batchJob: "bj1", unitIndex: 0, error: "x" },
+    ];
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset],
+      fetchExtra: (url) => {
+        if (url === "/api/jobs/queue") return ok({ queued: 0, running: 1, ids: ["other-session-job"] });
+        if (String(url).includes("/api/jobs/j9/retry")) return ok({ id: "j9", status: "failed", units: [{ index: 0, status: "failed" }] });
+        if (String(url).includes("/requirements")) return ok({ missing: [] });
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const a1 = findBubble(box.els.chatMessages, "a1");
+    let retryBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatRetry")) { retryBtn = c; } walk(c); } })(a1);
+    assert.ok(retryBtn, "retry button renders on failed batch bubble");
+    const stopBefore = box.calls.filter((c) => c.url === "/api/comfy/stop").length;
+    retryBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(15);
+    assert.equal(box.calls.filter((c) => c.url === "/api/comfy/stop").length - stopBefore, 0,
+      "batch-unit retry must not stop another running job");
+    assert.ok(String(box.note.textContent || "").includes("งานอื่นกำลังรัน"),
+      "batch-unit busy retry must notify instead of clearing RAM");
+    assert.ok(box.calls.some((c) => c.method === "POST" && String(c.url).includes("/api/jobs/j9/retry")),
+      "batch-unit retry POST still sent");
   }
 
   // (2) BULK: batch 2 failed + 1 queued → bulk renders (2); click retries exactly failed in order; queued untouched

@@ -1995,8 +1995,38 @@
   // Shared generation core: typed gen commands and the Gen button funnel
   // here, so both produce the identical createJob payload shape. Failures
   // surface as a notice and resolve null; never throws into callers.
+  // Retry clearing: generating after a failed job is the assistant's retry.
+  // A stuck prompt can hold XPU memory, but a global interrupt would also
+  // kill another running job: when the queue is busy, notify and skip the
+  // clear (never murder it) and still create the job. Fresh generations
+  // (no failed job) never stop anything.
+  function latestJobFailed() {
+    const list = session && Array.isArray(session.messages) ? session.messages : [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const m = list[i];
+      if (m && m.jobId) return String(m.jobStatus || "") === "failed";
+    }
+    return false;
+  }
+
+  async function maybeClearStuckPrompt() {
+    if (!latestJobFailed()) return;
+    let running = 0;
+    try {
+      const stats = await requestJson("/api/jobs/queue");
+      running = Number(stats && stats.running) || 0;
+    } catch (_) { running = 0; }
+    if (running > 0) {
+      showNotice("มีงานอื่นกำลังรันอยู่ — ข้ามการเคลียร์แรมแล้วส่งคำขอต่อเลย");
+      return;
+    }
+    try {
+      await requestJson("/api/comfy/stop", { method: "POST" });
+    } catch (_) { /* stop is best-effort */ }
+  }
+
   function startGenerationJob(generatedPrompt, file, forceImage) {
-    return createJob(generatedPrompt, file, forceImage)
+    return maybeClearStuckPrompt().then(() => createJob(generatedPrompt, file, forceImage))
       .catch((error) => { showNotice("สร้างภาพไม่สำเร็จ: " + errorText(error)); return null; });
   }
 

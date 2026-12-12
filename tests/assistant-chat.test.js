@@ -1930,5 +1930,110 @@ async function serverTests() {
   listener.stopRunner();
 }
 
-replyToTests().then(attachBatchTests).then(jobTrackingTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(appSwitchTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+// ---------------- Retry clears a stuck prompt (or notifies when busy) ----------------
+// Gen-after-failure is the assistant's retry: latest job failed -> before
+// creating the next job, clear a possibly-stuck ComfyUI prompt when the
+// queue is idle; when another job runs, notify and skip the clear (never
+// murder it) but still create the job.
+async function retryClearTests() {
+  function bootRetry(queueRunning, seedMessages) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const notice = replyEl("p");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      messages: seedMessages || [], draftPrompt: "A red fox running.", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    const stopCalls = [];
+    const genCalls = [];
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      const opts = options || {};
+      if (u === "/api/presets") {
+        return { ok: true, json: async () => ({ presets: [
+          { id: "gen1", category: "create-images", workflow: {}, unsupported: false, mediaType: "image" },
+        ] }) };
+      }
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: session.id }] }) };
+      if (u === "/api/assistant-chats" || u === "/api/assistant-chats/s1") {
+        if (String(opts.method || "GET").toUpperCase() === "PUT") {
+          const body = JSON.parse(opts.body); Object.assign(session, body); return { ok: true, json: async () => session };
+        }
+        return { ok: true, json: async () => session };
+      }
+      if (u === "/api/jobs/queue") return { ok: true, json: async () => ({ queued: 0, running: queueRunning, ids: [] }) };
+      if (u === "/api/comfy/stop") { stopCalls.push(u); return { ok: true, json: async () => ({ interrupted: true, freed: true }) }; }
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "ok" }) };
+      if (u === "/api/generate-image") { genCalls.push(u); return { ok: true, json: async () => ({ id: "job7" }) }; }
+      if (u.startsWith("/api/jobs/job")) return { ok: true, json: async () => ({ id: "job7", status: "done" }) };
+      return { ok: true, json: async () => ({}) };
+    }
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise,
+      setTimeout() { return 0; }, clearTimeout() {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, prompt, form, session, stopCalls, genCalls, notice, api: moduleObj.exports };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
+  const failedSeed = [
+    { id: "m0", role: "user", text: "gen", source: "assistant" },
+    { id: "m1", role: "assistant", text: "", jobId: "job-old", jobStatus: "failed", jobError: "vram-short", source: "assistant" },
+  ];
+
+  // busy: notify, skip the stop, job still created.
+  {
+    const t = bootRetry(1, JSON.parse(JSON.stringify(failedSeed)));
+    await settle(6);
+    t.prompt.value = "gen";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.stopCalls.length, 0, "busy retry must not clear another running job");
+    assert.ok(String(t.notice.textContent || "").includes("งานอื่นกำลังรัน"), "busy retry must notify instead of clearing RAM");
+    assert.equal(t.genCalls.length, 1, "busy retry still creates the next job");
+  }
+
+  // idle: one best-effort stop, no busy notice, job created.
+  {
+    const t = bootRetry(0, JSON.parse(JSON.stringify(failedSeed)));
+    await settle(6);
+    t.prompt.value = "gen";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.stopCalls.length, 1, "idle retry clears a possibly-stuck prompt before resending");
+    assert.ok(!String(t.notice.textContent || "").includes("งานอื่นกำลังรัน"), "idle retry has no busy notice");
+    assert.equal(t.genCalls.length, 1, "idle retry creates the next job");
+  }
+
+  // fresh generation (no failed job): no stop at all.
+  {
+    const t = bootRetry(0, []);
+    await settle(6);
+    t.prompt.value = "gen";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.stopCalls.length, 0, "fresh generation never stops anything");
+    assert.equal(t.genCalls.length, 1, "fresh generation creates its job");
+  }
+}
+
+replyToTests().then(attachBatchTests).then(jobTrackingTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(appSwitchTests).then(retryClearTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });

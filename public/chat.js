@@ -2785,9 +2785,7 @@
 
     const nameEl = doc.createElement("span");
     nameEl.className = "chatModelName";
-    // Smart-picker fit hint: presets that do not fit current free VRAM gain a
-    // Thai suffix but stay selectable (never disabled, never hidden).
-    nameEl.textContent = displayName + (preset.fitsNow === false ? " ⚠️ แรมอาจไม่พอ" : ""); // Thai-safe: textContent, never HTML parsing
+    nameEl.textContent = displayName; // Thai-safe: textContent, never HTML parsing
     item.appendChild(nameEl);
 
     const strengthEl = doc.createElement("span");
@@ -3809,7 +3807,8 @@
     updateMessage(assistant.id, { status: "checking", error: "" });
     // A failed job can leave a stuck prompt holding XPU memory, but a global
     // interrupt would also kill another job that is still running: ask the
-    // global queue first like retryMessage does.
+    // global queue first like retryMessage does, and when something else runs,
+    // say so and skip the clear instead of murdering it.
     let globalRunning = 0;
     try {
       const stats = await requestJson("/api/jobs/queue");
@@ -3819,6 +3818,8 @@
       try {
         await requestJson("/api/comfy/stop", { method: "POST" });
       } catch (_) { /* stop is best-effort */ }
+    } else {
+      showNotice("มีงานอื่นกำลังรันอยู่ — ข้ามการเคลียร์แรมแล้วส่งคำขอต่อเลย");
     }
     if (activeSessionId !== sessionId) return;
     let job;
@@ -3846,12 +3847,9 @@
         const m = getMessage(id);
         if (m) applyBatchUnit(id, job, Number(m.unitIndex) || 0);
       }
-    } else if (siblings.some((id) => {
-      const m = getMessage(id);
-      if (!m || m.id === assistant.id) return false;
-      const s = String(m.status || "");
-      return s !== "done" && s !== "failed";
-    })) {
+    } else {
+      // Non-terminal (a busy retry just re-queued): keep polling so the
+      // queued unit resumes on screen without another tap.
       scheduleBatchPoll(assistant.jobId, siblings);
     }
   }
@@ -4007,10 +4005,13 @@
     }
     updateMessage(assistant.id, { status: "checking", error: "" });
     // A failed job can leave a stuck prompt holding XPU memory, but a global
-    // interrupt would also kill another job that is still running.
+    // interrupt would also kill another job that is still running: when
+    // something else runs, say so and skip the clear instead of murdering it.
     const hasActive = messages.some((m) => m && m.jobId &&
       (m.status === "running" || m.status === "queued"));
-    if (!hasActive) {
+    if (hasActive) {
+      showNotice("มีงานอื่นกำลังรันอยู่ — ข้ามการเคลียร์แรมแล้วส่งคำขอต่อเลย");
+    } else {
       // Cross-session guard: `messages` covers only the active session, but
       // the queue (and ComfyUI) is shared across sessions. A running job from
       // ANOTHER session must not be killed by this session's retry — ask the
@@ -4024,6 +4025,8 @@
         try {
           await requestJson("/api/comfy/stop", { method: "POST" });
         } catch (_) { /* stop is best-effort */ }
+      } else {
+        showNotice("มีงานอื่นกำลังรันอยู่ — ข้ามการเคลียร์แรมแล้วส่งคำขอต่อเลย");
       }
     }
     // Re-check after the await; never retry into a different session.

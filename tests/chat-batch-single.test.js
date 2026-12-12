@@ -486,9 +486,10 @@ async function serverTests() {
     comfyStub.releaseGate();
     comfyStub.gate = null;
     await waitFor(base, busyId, (j) => j.status === "done");
-    // Cross-job busy: retrying a settled-failed job while ANOTHER job runs is
-    // refused (409, Thai busy text) with no new ComfyUI prompt — the inline
-    // retry must never overlap the dispatcher's generate call.
+    // Cross-job busy: retrying a settled-failed job while ANOTHER job runs
+    // queues the retry instead of refusing it — no new ComfyUI prompt yet,
+    // and the dispatcher picks it up once the holder drains (done units are
+    // skipped, nothing regenerates).
     comfyStub.failAt = genCalls.length + 1;
     const otherRes = await fetch(base + "/api/generate-batch", {
       method: "POST",
@@ -506,17 +507,24 @@ async function serverTests() {
     });
     const holderId = (await holderRes.json()).id;
     await waitFor(base, holderId, (j) => j.status === "running");
+    const unit0Before = Buffer.from(await (await fetch(base + "/api/jobs/" + otherCreated.id + "/image?index=0")).arrayBuffer()).toString();
     const crossCalls = genCalls.length;
     const crossRetry = await fetch(base + "/api/jobs/" + otherCreated.id + "/retry", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ index: 1 }),
     });
-    assert.equal(crossRetry.status, 409, "retry while another job runs is refused");
-    assert.match((await crossRetry.json()).error, /กำลังรัน/, "busy message is Thai");
-    assert.equal(genCalls.length, crossCalls, "refused retry submits no ComfyUI prompt");
+    assert.equal(crossRetry.status, 200, "busy retry is queued, not refused");
+    const crossBody = await crossRetry.json();
+    assert.equal(crossBody.status, "queued", "retried job re-enters the queue");
+    assert.equal((crossBody.units || [])[1] && crossBody.units[1].status, "queued", "only the retried unit re-queues");
+    assert.equal(genCalls.length, crossCalls, "queued retry submits no ComfyUI prompt yet");
     comfyStub.releaseGate();
     comfyStub.gate = null;
     await waitFor(base, holderId, (j) => j.status === "done");
+    const drained = await waitFor(base, otherCreated.id, (j) => j.status === "done");
+    assert.equal(drained.units[1].status, "done", "queued retry runs after the holder drains");
+    const unit0After = Buffer.from(await (await fetch(base + "/api/jobs/" + otherCreated.id + "/image?index=0")).arrayBuffer()).toString();
+    assert.equal(unit0After, unit0Before, "done units are not regenerated");
     // Same-job retry proceeds once nothing else runs: settled-failed job's
     // own retry re-runs exactly that unit.
     const ownCalls = genCalls.length;
