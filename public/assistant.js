@@ -396,7 +396,7 @@
   function tunnelOrigin() {
     const loc = root && root.location ? root.location : null;
     const hostname = loc && typeof loc.hostname === "string" ? loc.hostname : "";
-    if (!hostname || hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") return null;
+    if (!hostname || hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1") return null;
     const origin = loc && typeof loc.origin === "string" ? loc.origin : "";
     if (/^https?:\/\//i.test(origin)) return origin;
     return "https://" + hostname;
@@ -2146,6 +2146,7 @@
             void persist().catch(() => {});
           } else {
             startTunnelHeartbeat();   // resume heartbeat when visible again
+            void pollTunnelHeartbeat().catch(() => {});   // immediate check, no 30s grey wait
           }
         } catch (_) { /* noop */ }
       });
@@ -2197,6 +2198,7 @@
     if (profile) profile.value = profileName;
     bind();
     startTunnelHeartbeat();
+    void pollTunnelHeartbeat().catch(() => {});   // immediate first check, no 30s grey wait
     await Promise.all([loadPresets(), loadSessions()]);
     render(session ? session.messages : []);
     try { await resumeServerAttach(); } catch (_) { /* resume is best-effort */ }

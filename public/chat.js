@@ -396,7 +396,7 @@
   function tunnelOrigin() {
     const loc = root && root.location ? root.location : null;
     const hostname = loc && typeof loc.hostname === "string" ? loc.hostname : "";
-    if (!hostname || hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") return null;
+    if (!hostname || hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1") return null;
     const origin = loc && typeof loc.origin === "string" ? loc.origin : "";
     if (/^https?:\/\//i.test(origin)) return origin;
     return "https://" + hostname;
@@ -471,22 +471,28 @@
   async function pollQueueOnce() {
     let ok = false;
     try {
-      const stats = await requestJson("/api/jobs/queue");
+      let stats = null;
+      try {
+        stats = await requestJson("/api/jobs/queue");
+      } catch (_) {
+        return; // transient fetch failure; leave pill unchanged
+      }
       if (!stats || typeof stats !== "object") return;
       const running = Number(stats.running) || 0;
       const queued = Number(stats.queued) || 0;
       updateQueuePill({ running, queued });
-      ok = true;
-      if (running + queued > 0) { await refreshQueueSummaries(); return; }
-      // Drain transition: queue idle but a local summary still shows activeJobs.
-      // One self-healing refresh clears stale badges; NOT a loop — if it's
-      // skipped (e.g. rename input open) the condition simply retries next tick.
-      if (sessionList.some((session) =>
+      if (running + queued > 0) {
+        await refreshQueueSummaries();
+      } else if (sessionList.some((session) =>
         session && Array.isArray(session.activeJobs) && session.activeJobs.length > 0)) {
+        // Drain transition: queue idle but a local summary still shows activeJobs.
+        // One self-healing refresh clears stale badges; NOT a loop — if it's
+        // skipped (e.g. rename input open) the condition simply retries next tick.
         await refreshQueueSummaries();
       }
-    } catch (_) {
-      // transient; leave pill unchanged
+      // Reachable only after every refresh above settled: a refresh failure
+      // propagates (never swallowed) and leaves the dot off `is-ok`.
+      ok = true;
     } finally {
       updateTunnelDot(ok);
     }
