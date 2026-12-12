@@ -187,6 +187,73 @@ async function serverGuardTests() {
     delete process.env.DATA_DIR;
     try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (_) {}
   }
+
+  // 4. VRAM pre-check: a heavy fully-downloaded preset vs stubbed tiny free
+  // VRAM -> 409 vram-short with cooler suggestions; ComfyUI-down allows
+  // the request through to the legacy path (never 409).
+  {
+    const VRAM_DIR = path.join(os.tmpdir(), "figurine-model-guard-vram-" + process.pid);
+    const comfyPath = path.join(ROOT, "comfy.js");
+    const GB = 1024 ** 3;
+    const realComfyEntry = require.cache[comfyPath];
+    delete require.cache[path.join(ROOT, "server.js")];
+    delete require.cache[path.join(ROOT, "jobs.js")];
+    require.cache[comfyPath] = {
+      id: comfyPath, filename: comfyPath, loaded: true,
+      exports: {
+        ensure: async () => true,
+        systemStats: async () => ({
+          devices: [{ name: "xpu:0", torch_vram_total: 32 * GB, torch_vram_free: 16 * GB }],
+        }),
+      },
+      children: [], paths: [],
+    };
+    process.env.DATA_DIR = VRAM_DIR;
+    const vramServer = require("../server");
+    const vramListener = vramServer.start(0);
+    await new Promise((resolve) => vramListener.once("listening", resolve));
+    const vramBase = `http://127.0.0.1:${vramListener.address().port}`;
+    try {
+      const res = await fetch(vramBase + "/api/generate-image", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ presetId: "qwen-image-21-edit-bf16", prompt: "a fox", resolution: "1024" }),
+      });
+      assert.equal(res.status, 409, "over-VRAM estimate -> 409, got " + res.status);
+      const body = await res.json();
+      assert.equal(body.error, "vram-short");
+      assert.ok(typeof body.needGB === "number" && body.needGB > 16, "needGB exceeds free, got " + body.needGB);
+      assert.equal(body.freeGB, 16);
+      assert.ok(Array.isArray(body.suggest) && body.suggest.length > 0, "cooler suggestions returned");
+      assert.ok(!body.suggest.includes("qwen-image-21-edit-bf16"), "suggest excludes self");
+      assert.ok(!body.suggest.includes("colorize"), "suggest excludes unsupported presets");
+
+      // Same preset on /api/generate-edit (multipart) hits the same gate.
+      const form = new FormData();
+      form.append("presetId", "qwen-image-21-edit-bf16");
+      form.append("fullBody", new Blob([Buffer.from("x")], { type: "image/png" }), "src.png");
+      const editRes = await fetch(vramBase + "/api/generate-edit", { method: "POST", body: form });
+      assert.equal(editRes.status, 409, "edit over-VRAM estimate -> 409, got " + editRes.status);
+      const editBody = await editRes.json();
+      assert.equal(editBody.error, "vram-short");
+      assert.ok(Array.isArray(editBody.suggest) && editBody.suggest.length > 0, "edit cooler suggestions returned");
+
+      // ComfyUI down (no stats): fail-open to the legacy path, never 409.
+      require.cache[comfyPath].exports.systemStats = async () => null;
+      const downRes = await fetch(vramBase + "/api/generate-image", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ presetId: "qwen-image-21-edit-bf16", prompt: "a fox", resolution: "1024" }),
+      });
+      assert.ok(downRes.status === 202 || downRes.status === 503,
+        "ComfyUI-down allows through (202/503), got " + downRes.status);
+    } finally {
+      await new Promise((resolve) => vramListener.close(resolve));
+      if (typeof vramListener.stopRunner === "function") vramListener.stopRunner();
+      delete process.env.DATA_DIR;
+      if (realComfyEntry) require.cache[comfyPath] = realComfyEntry;
+      else delete require.cache[comfyPath];
+      try { fs.rmSync(VRAM_DIR, { recursive: true, force: true }); } catch (_) {}
+    }
+  }
 }
 
 (async () => {

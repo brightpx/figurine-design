@@ -1014,6 +1014,15 @@ app.post("/api/generate-image", async (req, res) => {
     recordEvent("generate-image", `missing models: ${missing.map((m) => m.name).join(", ")}`, { presetId: id });
     return res.status(409).json({ error: "missing models", missing });
   }
+  // VRAM pre-check: refuse before ComfyUI would OOM mid-run, suggesting
+  // cheaper runnable presets. ComfyUI-down/unknown stats allow (never 409).
+  const needGB = estimateVramGB(preset);
+  const freeGB = await vramFreeGB();
+  if (freeGB !== null && needGB > freeGB) {
+    const suggest = suggestCoolerPresets(preset.id, freeGB);
+    recordEvent("generate-image", `vram short: need ${needGB}GB, free ${freeGB}GB`, { presetId: id });
+    return res.status(409).json({ error: "vram-short", needGB, freeGB, suggest });
+  }
   if (!(await comfy.ensure())) {
     recordEvent("generate-image", "ComfyUI backend could not start", { presetId: id });
     return res.status(503).json({ error: "ComfyUI จากโค้ด AI Playground ไม่สามารถสตาร์ทได้" });
@@ -1055,6 +1064,15 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
     recordEvent("generate-edit", `missing models: ${missing.map((m) => m.name).join(", ")}`, { presetId: id });
     cleanup(staged);
     return res.status(409).json({ error: "missing models", missing });
+  }
+  // VRAM pre-check (same order as /api/generate-image: missing -> vram -> ensure).
+  const needGB = estimateVramGB(preset);
+  const freeGB = await vramFreeGB();
+  if (freeGB !== null && needGB > freeGB) {
+    const suggest = suggestCoolerPresets(preset.id, freeGB);
+    recordEvent("generate-edit", `vram short: need ${needGB}GB, free ${freeGB}GB`, { presetId: id });
+    cleanup(staged);
+    return res.status(409).json({ error: "vram-short", needGB, freeGB, suggest });
   }
   if (!(await comfy.ensure())) {
     recordEvent("generate-edit", "ComfyUI backend could not start", { presetId: id });
@@ -1206,6 +1224,61 @@ function missingModels(preset, installedList) {
   }
   const totalGB = Math.round(missing.reduce((s, m) => s + (m.gb || 0), 0) * 10) / 10;
   return { presetId: preset.id, missing, totalGB };
+}
+
+// VRAM pre-check: a preset's VRAM cost is its required models' catalog sizes
+// plus headroom for activations + ComfyUI overhead. Same name+type then
+// name-only lookup as missingModels; openvino-image entries have no file.
+const VRAM_HEADROOM_GB = 4;
+const VRAM_BYTES_PER_GB = 1024 ** 3;
+
+function estimateVramGB(preset) {
+  const catalog = modelCatalog.all();
+  let sum = 0;
+  for (const reqModel of (preset && preset.requiredModels) || []) {
+    if (reqModel.type === "openvino-image") continue;
+    const m = catalog.find((x) => x.name === reqModel.model && x.type === reqModel.type) ||
+      catalog.find((x) => x.name === reqModel.model);
+    if (m && Number.isFinite(Number(m.gb))) sum += Number(m.gb);
+  }
+  return Math.round((sum + VRAM_HEADROOM_GB) * 10) / 10;
+}
+
+// Cooler alternatives for a vram-short preset: same category+mediaType,
+// fully downloaded, fits in freeGB, sorted cheapest first, excludes self.
+// Unsupported/workflow-less presets are never suggested (generate routes
+// 404 them, so they are not runnable alternatives).
+function suggestCoolerPresets(presetId, freeGB, limit = 3) {
+  const target = presetId ? presetCatalog.get(presetId) : undefined;
+  if (!target) return [];
+  const cap = Number(limit) > 0 ? Math.floor(Number(limit)) : 3;
+  const free = Number(freeGB);
+  if (!Number.isFinite(free)) return [];
+  return presetCatalog.all()
+    .filter((p) => p.id !== target.id &&
+      p.category === target.category &&
+      p.mediaType === target.mediaType &&
+      p.workflow && !p.unsupported &&
+      missingModels(p).missing.length === 0 &&
+      estimateVramGB(p) <= free)
+    .sort((a, b) => estimateVramGB(a) - estimateVramGB(b))
+    .slice(0, cap)
+    .map((p) => p.id);
+}
+
+// Free XPU VRAM in GB from ComfyUI system_stats. Null when ComfyUI is down
+// or the stats are unusable — callers fail OPEN (never gate on unknown).
+async function vramFreeGB() {
+  try {
+    const stats = await comfy.systemStats();
+    const d = stats && stats.devices && stats.devices[0];
+    if (!d) return null;
+    const bytes = Number(d.torch_vram_free ?? d.vram_free);
+    if (!Number.isFinite(bytes) || bytes < 0) return null;
+    return Math.round((bytes / VRAM_BYTES_PER_GB) * 10) / 10;
+  } catch {
+    return null;
+  }
 }
 
 app.get("/api/presets/:id/requirements", (req, res) => {
@@ -1983,4 +2056,5 @@ if (require.main === module) {
 
 module.exports = {
   app, start, startQueue, startRunner, imageParams, editParams, normalizeImage, runImageJob, ensureBlackMask,
+  VRAM_HEADROOM_GB, estimateVramGB, suggestCoolerPresets,
 };
