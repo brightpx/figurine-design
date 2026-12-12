@@ -2040,6 +2040,14 @@ function start(port = PORT) {
   resumeDownloads();
   try { jobLog.pruneJobLogs(); } catch { /* never block startup */ }
   try { jobs.recoverRunningJobs(); } catch { /* never block startup */ }
+  // Job output retention (JOB_RETENTION_DAYS, default 7): prune once at boot,
+  // then every 24h. Best-effort; never blocks startup or keeps the loop alive.
+  const pruneOldJobs = () => {
+    try { jobs.pruneOldJobs(); } catch { /* best effort */ }
+  };
+  pruneOldJobs();
+  const retentionTimer = setInterval(pruneOldJobs, 24 * 3600 * 1000);
+  if (retentionTimer && typeof retentionTimer.unref === "function") retentionTimer.unref();
   const stopRunner = startQueue({ jobs });
   const server = app.listen(port, "127.0.0.1", () => {
     // eslint-disable-next-line no-console

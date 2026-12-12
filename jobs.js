@@ -260,6 +260,42 @@ function removeJob(id) {
   return true;
 }
 
+// Job output retention: delete only `done`/`failed` job dirs older than the
+// cutoff. When more than `keepNewest` terminal jobs are older than the cutoff,
+// the newest `keepNewest` survive regardless of age (so a returning user still
+// has their latest outputs); smaller sets prune purely by age. Queued/running
+// jobs are never touched. Best-effort; returns what was removed.
+const PRUNE_KEEP_NEWEST_DEFAULT = 20;
+const JOB_RETENTION_DAYS_DEFAULT = 7;
+
+function pruneOldJobs({ olderThanMs, keepNewest = PRUNE_KEEP_NEWEST_DEFAULT } = {}) {
+  const cutoff = olderThanMs === undefined || olderThanMs === null
+    ? Number(process.env.JOB_RETENTION_DAYS || JOB_RETENTION_DAYS_DEFAULT) * 24 * 3600 * 1000
+    : Number(olderThanMs);
+  const keep = Number.isFinite(Number(keepNewest)) ? Math.max(0, Math.floor(Number(keepNewest))) : PRUNE_KEEP_NEWEST_DEFAULT;
+  const now = Date.now();
+  // Newest terminal first.
+  const terminal = listJobs()
+    .filter((j) => j && (j.status === "done" || j.status === "failed"))
+    .sort((a, b) => String(b.createdAt || b.updatedAt || "").localeCompare(String(a.createdAt || a.updatedAt || "")));
+  const old = terminal.filter((j) => {
+    const ts = Date.parse(j.updatedAt || j.createdAt || "");
+    return Number.isFinite(ts) && now - ts >= cutoff;
+  });
+  // No timestamp (unprovably old) or younger than the cutoff: keep.
+  const exempt = new Set(old.length > keep ? old.slice(0, keep).map((j) => j.id) : []);
+  const removed = [];
+  for (const job of old) {
+    if (!job || !isValidId(job.id) || exempt.has(job.id)) continue;
+    try {
+      fs.rmSync(path.join(dataDir(), job.id), { recursive: true, force: true });
+      cache.delete(job.id);
+      removed.push(job.id);
+    } catch { /* best effort */ }
+  }
+  return { removed };
+}
+
 module.exports = {
   createJob,
   getJob,
@@ -270,6 +306,7 @@ module.exports = {
   recoverRunningJobs,
   setFiles,
   removeJob,
+  pruneOldJobs,
   jobDir,
   jobStlPath,
   RUN_TIMEOUT_MS,

@@ -194,6 +194,7 @@ async function ensure() {
   residentPresetSignature = null;
   fs.mkdirSync(ROOT, { recursive: true });
   for (const d of ["output", "user", "temp", "input"]) fs.mkdirSync(path.join(ROOT, d), { recursive: true });
+  rotateComfyLog();   // keep one comfy.log.1 backup; best-effort before spawning
   const env = {
     ...process.env,
     PYTHONNOUSERSITE: "true",
@@ -718,6 +719,33 @@ function comfyLogSize() {
   catch { return 0; }
 }
 
+// Pure: rotate `comfy.log` once it exceeds `maxBytes` (default 20MiB via
+// COMFY_LOG_MAX_BYTES). Missing/unreadable log never rotates.
+function shouldRotateComfyLog(logPath, maxBytes) {
+  try {
+    const size = fs.statSync(String(logPath)).size;
+    const max = Number(maxBytes);
+    return Number.isFinite(max) && size > max;
+  } catch {
+    return false;
+  }
+}
+
+// Single-backup rotation: comfy.log -> comfy.log.1 (any older .1 is dropped).
+// Best-effort; never throws into ensure().
+function rotateComfyLog() {
+  try {
+    const logPath = path.join(ROOT, "comfy.log");
+    const maxBytes = Number(process.env.COMFY_LOG_MAX_BYTES || 20971520);
+    if (!shouldRotateComfyLog(logPath, maxBytes)) return false;
+    try { fs.rmSync(logPath + ".1", { force: true }); } catch { /* noop */ }
+    fs.renameSync(logPath, logPath + ".1");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // ComfyUI can die mid-generation (e.g. XPU access violation while unloading
 // quantized models). A dropped connection is the only failure worth an
 // automatic restart + resubmit; timeouts and execution errors are final.
@@ -932,4 +960,5 @@ module.exports = {
   generationTimeoutMs, extractHistoryError, applyProgressMessage, progress, systemStats,
   interrupt, freeMemory, stopGeneration, stopAllComfy, parseComfyPids, generate, withComfyRetry, isConnectionFailure,
   timeoutState, progressAdvanced, stallMsForBudget, HARD_CAP_MS, recordCrash, crashStats,
+  shouldRotateComfyLog,
 };
