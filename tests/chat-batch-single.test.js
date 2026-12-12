@@ -429,6 +429,10 @@ async function serverTests() {
     assert.equal(legacyImg.status, 404, "bare image path stays legacy (no image.png for batch jobs)");
     const badIndex = await fetch(base + "/api/jobs/" + created.id + "/image?index=9");
     assert.equal(badIndex.status, 404);
+    const emptyIndex = await fetch(base + "/api/jobs/" + created.id + "/image?index=");
+    assert.equal(emptyIndex.status, 404, "empty ?index= is not unit 0");
+    const blankIndex = await fetch(base + "/api/jobs/" + created.id + "/image?index=%20%20");
+    assert.equal(blankIndex.status, 404, "whitespace ?index= is not unit 0");
     // Per-unit retry re-runs exactly one unit and patches only that unit.
     const midBefore = Buffer.from(await (await fetch(base + "/api/jobs/" + created.id + "/image?index=1")).arrayBuffer()).toString();
     const retryCalls = genCalls.length;
@@ -482,6 +486,48 @@ async function serverTests() {
     comfyStub.releaseGate();
     comfyStub.gate = null;
     await waitFor(base, busyId, (j) => j.status === "done");
+    // Cross-job busy: retrying a settled-failed job while ANOTHER job runs is
+    // refused (409, Thai busy text) with no new ComfyUI prompt — the inline
+    // retry must never overlap the dispatcher's generate call.
+    comfyStub.failAt = genCalls.length + 1;
+    const otherRes = await fetch(base + "/api/generate-batch", {
+      method: "POST",
+      body: batchForm("qwen-image-21-edit-bf16", ["o0.png", "o1.png", "o2.png"], { sessionId: "sess-1" }),
+    });
+    assert.equal(otherRes.status, 201);
+    const otherCreated = await otherRes.json();
+    const otherFailed = await waitFor(base, otherCreated.id, (j) => j.status === "failed");
+    assert.deepEqual(otherFailed.units.map((u) => u.status), ["done", "failed", "queued"]);
+    comfyStub.failAt = -1;
+    comfyStub.gate = new Promise((resolve) => { comfyStub.releaseGate = resolve; });
+    const holderRes = await fetch(base + "/api/generate-batch", {
+      method: "POST",
+      body: batchForm("qwen-image-21-edit-bf16", ["h0.png", "h1.png", "h2.png"], { sessionId: "sess-1" }),
+    });
+    const holderId = (await holderRes.json()).id;
+    await waitFor(base, holderId, (j) => j.status === "running");
+    const crossCalls = genCalls.length;
+    const crossRetry = await fetch(base + "/api/jobs/" + otherCreated.id + "/retry", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ index: 1 }),
+    });
+    assert.equal(crossRetry.status, 409, "retry while another job runs is refused");
+    assert.match((await crossRetry.json()).error, /กำลังรัน/, "busy message is Thai");
+    assert.equal(genCalls.length, crossCalls, "refused retry submits no ComfyUI prompt");
+    comfyStub.releaseGate();
+    comfyStub.gate = null;
+    await waitFor(base, holderId, (j) => j.status === "done");
+    // Same-job retry proceeds once nothing else runs: settled-failed job's
+    // own retry re-runs exactly that unit.
+    const ownCalls = genCalls.length;
+    const ownRetry = await fetch(base + "/api/jobs/" + otherCreated.id + "/retry", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ index: 1 }),
+    });
+    assert.equal(ownRetry.status, 200, "own settled-failed retry proceeds when idle");
+    assert.equal(genCalls.length - ownCalls, 1, "own retry re-runs exactly one unit");
+    const ownAfter = await (await fetch(base + "/api/jobs/" + otherCreated.id)).json();
+    assert.equal(ownAfter.units[1].status, "done", "retried unit settles done");
   } finally {
     await new Promise((resolve) => listener.close(resolve));
     if (typeof listener.stopRunner === "function") listener.stopRunner();

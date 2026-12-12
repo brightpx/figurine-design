@@ -289,7 +289,7 @@ function pruneOldJobs({ olderThanMs, keepNewest = PRUNE_KEEP_NEWEST_DEFAULT } = 
     : Number(olderThanMs);
   const keep = Number.isFinite(Number(keepNewest)) ? Math.max(0, Math.floor(Number(keepNewest))) : PRUNE_KEEP_NEWEST_DEFAULT;
   const now = Date.now();
-  // Newest terminal first.
+  // Newest terminal first (newest = creation order via createdAt; updatedAt only ages the cutoff below).
   const terminal = listJobs()
     .filter((j) => j && (j.status === "done" || j.status === "failed"))
     .sort((a, b) => String(b.createdAt || b.updatedAt || "").localeCompare(String(a.createdAt || a.updatedAt || "")));

@@ -1264,7 +1264,10 @@ app.get("/api/jobs/:id/image", (req, res) => {
   // Batch per-unit fetch: ?index=N serves image-{N}.png. No index keeps the
   // exact legacy single behavior (image.png or 404).
   if (req.query && req.query.index !== undefined) {
-    const n = Number(req.query.index);
+    // Empty/whitespace-only index is not an index (?index= would Number() to
+    // unit 0); refuse it like any other unknown unit.
+    const raw = req.query.index;
+    const n = (typeof raw === "string" && raw.trim() === "") ? NaN : Number(raw);
     const units = Array.isArray(job.units) ? job.units : [];
     if (!Number.isInteger(n) || n < 0 || n >= units.length) {
       return res.status(404).json({ error: "image not ready" });
@@ -2114,8 +2117,9 @@ app.post("/api/jobs/:id/cancel", async (req, res) => {
 });
 
 // Batch per-unit retry: re-runs exactly one unit inline and patches that
-// unit only. Refused while the job is running (409, Thai busy text); the
-// serial dispatcher owns running jobs. Re-settles done only when every unit
+// unit only. Refused while the job is running (409, Thai busy text), and
+// refused while a *different* job runs (409, Thai busy text); the serial
+// dispatcher owns running jobs. Re-settles done only when every unit
 // is done, otherwise the job stays failed with the remaining units resumable.
 app.post("/api/jobs/:id/retry", async (req, res) => {
   if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
@@ -2131,6 +2135,14 @@ app.post("/api/jobs/:id/retry", async (req, res) => {
   }
   if (job.status === "queued") {
     return res.status(409).json({ error: "งานอยู่ในคิว กรุณารอให้งานเสร็จก่อน" });
+  }
+  // Busy-queue guard (mirrors POST /api/comfy/mode): the dispatcher owns any
+  // running job now — the retried job itself is settled (running/queued own
+  // status is refused above), so a running job here is always a different
+  // one. An inline retry would overlap two comfy.generate calls (shared
+  // progress/stop state plus XPU pressure the VRAM gate tried to prevent).
+  if (Number(jobs.queueStats().running) > 0) {
+    return res.status(409).json({ error: "มีงานอื่นกำลังรันอยู่ กรุณาลองใหม่หลังงานเสร็จ" });
   }
   const preset = job.preset ? presetCatalog.get(job.preset) : undefined;
   if (!preset || !preset.workflow || preset.unsupported) {
@@ -2392,11 +2404,11 @@ function start(port = PORT) {
   try { jobs.recoverRunningJobs(); } catch { /* never block startup */ }
   // Job output retention (JOB_RETENTION_DAYS, default 7): prune once at boot,
   // then every 24h. Best-effort; never blocks startup or keeps the loop alive.
-  const pruneOldJobs = () => {
+  const runRetentionPrune = () => {
     try { jobs.pruneOldJobs(); } catch { /* best effort */ }
   };
-  pruneOldJobs();
-  const retentionTimer = setInterval(pruneOldJobs, 24 * 3600 * 1000);
+  runRetentionPrune();
+  const retentionTimer = setInterval(runRetentionPrune, 24 * 3600 * 1000);
   if (retentionTimer && typeof retentionTimer.unref === "function") retentionTimer.unref();
   const stopRunner = startQueue({ jobs });
   const server = app.listen(port, "127.0.0.1", () => {

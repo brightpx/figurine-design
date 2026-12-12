@@ -913,6 +913,28 @@ async function main() {
   await flush(); await flush(); await flush(); await flush(); await flush(); await flush();
   assert.equal(recentBox.els.chatModelPicker.value, "too-big",
     "user recent pick is kept, smart default does not override it");
+  // Unpinned branches: fitsNow null (ComfyUI down / unknown stats) stays
+  // eligible for the default (fail open); missing/non-numeric vramGB
+  // disqualifies even a downloaded, fitting preset.
+  const unknownStatsPresets = [
+    { id: "no-cost", name: "No Cost", category: "create-images", mediaType: "image", unsupported: false, downloaded: true, fitsNow: true },
+    { id: "nan-cost", name: "NaN Cost", category: "create-images", mediaType: "image", unsupported: false, downloaded: true, vramGB: "lots", fitsNow: true },
+    { id: "unknown-pricey", name: "Unknown Pricey", category: "create-images", mediaType: "image", unsupported: false, downloaded: true, vramGB: 9.5, fitsNow: null },
+    { id: "unknown-cheap", name: "Unknown Cheap", category: "create-images", mediaType: "image", unsupported: false, downloaded: true, vramGB: 3.0, fitsNow: null },
+  ];
+  function unknownFetch(url) {
+    if (url === "/api/presets") return okJson({ presets: unknownStatsPresets });
+    if (url === "/api/jobs/queue") return okJson({ running: 0, queued: 0, ids: [] });
+    if (url === "/api/comfy/health") return okJson({});
+    if (String(url).startsWith("/api/jobs")) return okJson([]);
+    throw new Error("unexpected fetch " + url);
+  }
+  const unknownBox = chatSandbox({ presets: unknownStatsPresets, history: null, fetchImpl: unknownFetch });
+  await flush(); await flush(); await flush(); await flush(); await flush(); await flush();
+  assert.equal(unknownBox.els.chatModelPicker.value, "unknown-cheap",
+    "fitsNow null stays eligible: smallest unknown-stats preset wins the default");
+  assert.ok(!(panelNameById(unknownBox.els, "unknown-cheap") || "").includes("⚠️"),
+    "fitsNow null shows no VRAM warning suffix");
 
   console.log("figurine-chat-ui tests PASS");
 }
