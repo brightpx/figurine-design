@@ -325,6 +325,10 @@ async function serverTests() {
   for (const r of (presetCatalog.get("qwen-image-21-edit-bf16").requiredModels || [])) {
     installedNames.add(r.model);
   }
+  // sdxl doubles as the imageless create preset for the 400-image guard test.
+  for (const r of ((presetCatalog.get("sdxl") || {}).requiredModels || [])) {
+    installedNames.add(r.model);
+  }
   const stubList = () => realCatalog.all().map((e) => ({
     ...e,
     installed: installedNames.has(e.name),
@@ -387,6 +391,13 @@ async function serverTests() {
     assert.equal(vramBody.status, "queued", "heavy preset is admitted");
     // The admitted probe job runs to completion here so its generate calls
     // cannot leak into the serial-call counts asserted below.
+    // Image-less create presets reject attached images instead of dropping them.
+    const imgGate = await fetch(base + "/api/generate-batch", {
+      method: "POST",
+      body: batchForm("sdxl", ["x0.png"], { sessionId: "sess-1" }),
+    });
+    assert.equal(imgGate.status, 400, "imageless create preset + images -> 400, got " + imgGate.status);
+    assert.match((await imgGate.json()).error, /รับรูป/, "rejection names the image problem in Thai");
     await waitFor(base, vramBody.id, (j) => j.status === "done");
     // model3d presets are rejected with a Thai message, never queued.
     const m3d = await fetch(base + "/api/generate-batch", {

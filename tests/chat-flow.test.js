@@ -556,6 +556,49 @@ function boot(options) {
     await flush(2);
     assert.equal(prompt.style.height, "", "empty composer collapses");
   }
+
+  // Auto-switch: attached image + create preset without an image input ->
+  // routes to a runnable edit preset with a notice (never silently drops).
+  {
+    const createNoLoad = { id: "create-plain", name: "Plain Create", category: "create-images", mediaType: "image", unsupported: false,
+      workflow: { "8": { class_type: "KSampler", inputs: {} } } };
+    const editFallback = { id: "edit-fallback", name: "Edit Fallback", category: "edit-images", mediaType: "image", unsupported: false, workflow: {}, requiredModels: [] };
+    const editBodies = [];
+    const imagePosts = [];
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+      presets: [createNoLoad, editFallback],
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets: [createNoLoad, editFallback] });
+        if (String(url).includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/generate-edit") {
+          editBodies.push(fetchOptions.body);
+          return ok({ id: "job-switched", status: "queued" });
+        }
+        if (url === "/api/generate-image") {
+          imagePosts.push(fetchOptions.body);
+          return ok({ id: "job-plain", status: "queued" });
+        }
+        if (String(url).startsWith("/api/jobs/")) return ok({ id: "job-switched", status: "running" });
+        return ok({});
+      },
+    });
+    await flush(10);
+    box.els.chatModelPicker.value = "create-plain";
+    box.els.chatPrompt.value = "เปลี่ยนชุดเป็นสีเขียว";
+    const blob = new Blob(["img"], { type: "image/png" });
+    blob.name = "outfit.png";
+    box.els.chatAttach.files = [blob];
+    box.els.chatAttach.listeners.change();
+    await flush(4);
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(15);
+    assert.equal(editBodies.length, 1, "image + imageless preset must route to the edit endpoint");
+    assert.equal(imagePosts.length, 0, "the file must not be silently dropped on the create path");
+    assert.equal(editBodies[0].get("presetId"), "edit-fallback", "switched to the runnable edit preset");
+    assert.ok(String(box.note.textContent || "").includes("สลับเป็น"), "user is told about the preset switch");
+  }
   // Scenario A: legacy seed migrates on first load (POST then PUT, key removed).
   {
     const legacy = [

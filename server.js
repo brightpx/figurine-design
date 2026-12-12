@@ -1079,11 +1079,21 @@ app.post("/api/generate-batch", uploadBatch, async (req, res) => {
   }
   // Same missing-models gate as the single routes: never queue a batch whose
   // files are absent (ComfyUI would 400 value_not_in_list on the loader node).
+  // It stays ahead of the imageless-preset guard so absent files 409 first.
   const missing = missingModels(preset).missing;
   if (missing.length) {
     recordEvent("generate-batch", `missing models: ${missing.map((m) => m.name).join(", ")}`, { presetId: id });
     cleanup(files);
     return res.status(409).json({ error: "missing models", missing });
+  }
+  // Attached images with a preset that cannot consume them would be
+  // silently dropped downstream (runBatchUnit only stages a source when the
+  // workflow has a LoadImage). Refuse with a Thai message instead.
+  if (String(preset.mediaType || "").toLowerCase() !== "model3d" &&
+    preset.category !== "edit-images" && !hasLoadImage(preset)) {
+    recordEvent("generate-batch", `imageless preset with images: ${preset.id}`, { presetId: id });
+    cleanup(files);
+    return res.status(400).json({ error: "โมเดลนี้รับรูปแนบไม่ได้ กรุณาเลือกโมเดลแก้ภาพ" });
   }
   // VRAM pre-check removed (see /api/generate-image): admission is
   // unconditional once models resolve.

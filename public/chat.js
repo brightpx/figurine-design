@@ -3507,6 +3507,43 @@
     } catch (_) { /* best effort — silent */ }
   }
 
+  // Attached image + preset that cannot consume images: switch the message
+  // to the most overlapping runnable edit preset (same files = same look,
+  // no new downloads) with a Thai notice — never silently drop the file.
+  // Faceswap-style create presets (LoadImage) and 3D keep their own paths.
+  function pickEditFallbackPreset(current) {
+    const want = new Set((((current && current.requiredModels) || []).map((r) => r && r.model)).filter(Boolean));
+    let best = null;
+    let bestScore = -1;
+    for (const p of presetsById.values()) {
+      if (!p || p.unsupported || !p.workflow || p.category !== "edit-images") continue;
+      if (p.downloaded === false) continue;
+      const names = ((p && p.requiredModels) || []).map((r) => r && r.model).filter(Boolean);
+      const score = names.filter((n) => want.has(n)).length;
+      if (score > bestScore) { best = p; bestScore = score; }
+    }
+    return best;
+  }
+
+  function ensureImagePreset(message, file) {
+    if (!message || !file) return;
+    const current = localPreset(String(message.presetId || ""));
+    if (outputType(String(message.presetId || "")) === "model3d") return;
+    if (current && current.category === "edit-images") return;
+    // Unknown workflow (stub/legacy payloads): the server owns the real
+    // workflow and refuses there — never guess from here.
+    const wf = current && current.workflow;
+    if (!wf || typeof wf !== "object" || !Object.keys(wf).length) return;
+    if (workflowHasLoadImage(current)) return;
+    const fallback = pickEditFallbackPreset(current);
+    if (!fallback) throw new Error("โมเดลที่เลือกใช้รูปแนบไม่ได้ และตอนนี้ไม่มีโมเดลแก้ภาพที่พร้อมใช้เลย");
+    if (fallback.id !== message.presetId) {
+      const fromName = (current && (current.name || current.id)) || "ที่เลือก";
+      showNotice(`โมเดล ${fromName} รับรูปแนบไม่ได้ สลับเป็น ${fallback.name || fallback.id} ให้แล้ว`);
+      message.presetId = fallback.id;
+    }
+  }
+
   async function postGeneration(message, assistant, file, context, maskBlob) {
     // Capture the owning session; a switch mid-flight must discard this send.
     // User-adjustable inference steps: `message.steps`, captured at submit time,
@@ -3517,6 +3554,9 @@
     // Never create a server job persisted to no session (null === null must
     // not slip through the stale checks below).
     if (sessionId === null || sessionId === undefined || sessionId === "") return;
+    // An attached image with an imageless preset switches first (Thai notice
+    // inside; throws when no edit preset is runnable) — never silently drop.
+    ensureImagePreset(message, file);
     const preset = localPreset(message.presetId);
     const type = outputType(message.presetId);
     const edit = !!(preset && preset.category === "edit-images");
@@ -3680,7 +3720,21 @@
       activeSessionId === sessionId && msgs.every((m) => messages.some((x) => x && x.id === m.id));
     if (!stillBound()) return;
     const first = msgs[0];
-    const presetId = String(first.presetId || "").trim();
+    // Attached images + imageless preset: switch every unit to a runnable
+    // edit preset first (Thai notice inside; throws when none is runnable).
+    try {
+      ensureImagePreset(first, files[0] || null);
+    } catch (error) {
+      if (!stillBound()) return;
+      const earlyAssistants = msgs.map((m) => assistantFor(m, String(first.presetId || "").trim()));
+      for (const assistant of earlyAssistants) {
+        updateMessage(assistant.id, { status: "failed", error: errorText(error), modelRequirements: null });
+      }
+      return;
+    }
+    const switchedId = String(first.presetId || "").trim();
+    for (const m of msgs) m.presetId = switchedId;
+    const presetId = switchedId;
     const assistants = msgs.map((m) => assistantFor(m, presetId));
     if (!presetId) {
       if (!stillBound()) return;
