@@ -1973,11 +1973,12 @@
     return presets.find((p) => p && p.category === "create-images" && isPresetRunnable(p)) || current || null;
   }
 
-  async function createJob(prompt, file, forceImage) {
+  async function createJob(prompt, file, forceImage, replyToId) {
     const sessionId = session && session.id;
     const sourceMarker = { source: "assistant", sourceChannel: "assistant", assistant: true, sessionId };
     const resolution = selectedResolution();
     const imageFile = file || pendingFile;   // current image; session image-context retains prior captions
+    const replyExtra = replyToId ? { replyTo: String(replyToId) } : {};
     if (forceImage || file || imageFile) {
       const preset = pickEditPreset();
       if (!preset || !isPresetRunnable(preset)) throw new Error("ไม่พบโมเดลแก้ภาพที่พร้อมใช้ (ไฟล์โมเดลยังไม่ครบ)");
@@ -1988,7 +1989,7 @@
       const result = await requestJson("/api/generate-edit", { method: "POST", body: form });
       // The prompt itself already lives in the draft code box — the
       // start notice names nothing to avoid repeating it on every gen.
-      appendMessage("assistant", "เริ่มสร้างภาพแล้ว 🎨", { jobId: result.id || result.jobId || "", source: "assistant" });
+      appendMessage("assistant", "เริ่มสร้างภาพแล้ว 🎨", Object.assign({ jobId: result.id || result.jobId || "", source: "assistant" }, replyExtra));
       const createdId = String((result && (result.id || result.jobId)) || "");
       if (createdId) { const created = findJobMessage(createdId); if (created) trackJob(created); }
       return result;
@@ -2009,7 +2010,7 @@
     });
     // The prompt itself already lives in the draft code box — the
     // start notice names nothing to avoid repeating it on every gen.
-    appendMessage("assistant", "เริ่มสร้างภาพแล้ว 🎨", { jobId: result.id || result.jobId || "", source: "assistant" });
+    appendMessage("assistant", "เริ่มสร้างภาพแล้ว 🎨", Object.assign({ jobId: result.id || result.jobId || "", source: "assistant" }, replyExtra));
     const createdId = String((result && (result.id || result.jobId)) || "");
     if (createdId) { const created = findJobMessage(createdId); if (created) trackJob(created); }
     return result;
@@ -2069,8 +2070,27 @@
     }
   }
 
-  function startGenerationJob(generatedPrompt, file, forceImage) {
-    return maybeClearStuckPrompt().then(() => createJob(generatedPrompt, file, forceImage))
+  // The reply behind the latest failed generation job, so a re-press
+  // (Gen button or typed gen) reuses the same reference image without
+  // needing a live quote. Only the latest terminal job decides: a success
+  // or a newer reply-less failure clears the reuse.
+  function failedJobReplyTarget() {
+    const list = session && Array.isArray(session.messages) ? session.messages : [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const m = list[i];
+      if (!m || !m.jobId) continue;
+      const st = String(m.jobStatus || "");
+      if (st !== "failed" && st !== "done") continue;
+      if (st === "failed" && m.replyTo) {
+        return list.find((x) => x && String(x.id || "") === String(m.replyTo)) || null;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  function startGenerationJob(generatedPrompt, file, forceImage, replyToId) {
+    return maybeClearStuckPrompt().then(() => createJob(generatedPrompt, file, forceImage, replyToId))
       .catch((error) => { showNotice("สร้างภาพไม่สำเร็จ: " + errorText(error)); return null; });
   }
 
@@ -2102,13 +2122,18 @@
     try {
       // A Gen press while quoting a generated image edits THAT image when
       // nothing was freshly attached (an explicit attachment always wins).
+      // With no live quote, the latest failed job's own reply reference is
+      // reused so a re-press retries with the same image.
       let genFile = file || null;
+      let genReplyTarget = null;
       if (!genFile && replyTargetId && session) {
         const list = session.messages || [];
-        const target = list.find((m) => m && String(m.id || "") === String(replyTargetId)) || null;
-        if (target) genFile = await resolveReplyImageFile(target);
+        genReplyTarget = list.find((m) => m && String(m.id || "") === String(replyTargetId)) || null;
       }
-      await startGenerationJob(draft, genFile, !!genFile);
+      if (!genFile && !genReplyTarget) genReplyTarget = failedJobReplyTarget();
+      const genReplyId = genReplyTarget ? String(genReplyTarget.id || "") : "";
+      if (!genFile && genReplyTarget) genFile = await resolveReplyImageFile(genReplyTarget);
+      await startGenerationJob(draft, genFile, !!genFile, genReplyId);
     } finally {
       hidePendingBubble("chat");
     }
@@ -2165,10 +2190,15 @@
     if (attach) attach.value = "";
 
     // A reply to a generated image supplies the edit source when nothing was
-    // freshly attached (an explicit attachment always wins). Resolved here so
-    // the user bubble already reflects the image going in.
+    // freshly attached (an explicit attachment always wins). With no live
+    // quote, the latest failed job's own reply reference is reused so a
+    // re-press retries with the same image. Resolved here so the user bubble
+    // already reflects the image going in.
+    let replyImageTarget = replyTarget;
+    if (!file && !replyImageTarget) replyImageTarget = failedJobReplyTarget();
+    const replyImageId = replyImageTarget ? String(replyImageTarget.id || "") : "";
     let replyImageFile = null;
-    if (!file && replyTarget) replyImageFile = await resolveReplyImageFile(replyTarget);
+    if (!file && replyImageTarget) replyImageFile = await resolveReplyImageFile(replyImageTarget);
     const sendHasImage = hasImage || !!replyImageFile;
 
     appendMessage(
@@ -2217,16 +2247,16 @@
       if (plan.mode === "image-edit-generate") {
         let sentEnglish = await translateToEnglish(text);
         generatedPrompt = combineSentWithDraft(sentEnglish, draftBefore);
-        jobPromise = startGenerationJob(generatedPrompt, file, true);
+        jobPromise = startGenerationJob(generatedPrompt, file, true, replyTo);
       } else if (plan.mode === "generate-draft") {
         generatedPrompt = draftBefore;
-        jobPromise = startGenerationJob(generatedPrompt, file || replyImageFile, false);
+        jobPromise = startGenerationJob(generatedPrompt, file || replyImageFile, false, replyImageId || replyTo);
       } else if (replyImageFile && matchEditCommand(text)) {
         // Reply-to-image edit intent without a gen command: same edit
         // pipeline as image-edit-generate (translate + draft combine).
         let sentEnglish = await translateToEnglish(text);
         generatedPrompt = combineSentWithDraft(sentEnglish, draftBefore);
-        jobPromise = startGenerationJob(generatedPrompt, replyImageFile, true);
+        jobPromise = startGenerationJob(generatedPrompt, replyImageFile, true, replyImageId || replyTo);
       }
       // `image-describe`, `chat`, `gen-no-draft`, image+text LLM observation:
       // chat-reply always runs; image+text generation above does NOT wait for LLM.

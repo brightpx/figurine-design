@@ -4147,6 +4147,17 @@
     const assistant = getMessage(messageId);
     const source = assistant && getMessage(assistant.sourceMessageId);
     if (!source || !assistant || assistant.status !== "failed") return;
+    // Post-refresh the in-memory source blob can be gone while the bubble
+    // still names its file: if that file would actually feed the generation
+    // (edit/3D/image-consuming preset, or an unknown workflow), never resend
+    // imageless (the server would silently run text-only). Ask for a
+    // re-attach and keep the bubble failed/retryable. Pure-text retries
+    // (no fileName) keep the legacy resend path.
+    const retryFile = sourceFiles.get(source.id) || null;
+    if (source.fileName && !retryFile && presetWouldUseImage(source.presetId)) {
+      showNotice("ไม่พบไฟล์รูปต้นฉบับ (หายหลังรีเฟรช) กรุณาแนบรูปใหม่แล้วส่งอีกครั้ง");
+      return;
+    }
     // Batch units retry in place: exactly one unit re-runs server-side and
     // only that bubble is patched (never a full resend).
     const batchIndex = Number(assistant.unitIndex);
@@ -4184,7 +4195,7 @@
     if (activeSessionId !== sessionId) return;
     // Pass the session captured at retry time; send re-verifies it is still
     // active and that the source message is still a member of it.
-    send(source, sourceFiles.get(source.id) || null, sessionId, maskBlobs.get(source.id) || null);
+    send(source, retryFile, sessionId, maskBlobs.get(source.id) || null);
   }
 
   async function cancelJob(messageId, jobId) {

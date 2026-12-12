@@ -4298,6 +4298,35 @@ function boot(options) {
       "batch-unit retry POST still sent");
   }
 
+  // (1e) retry after a refresh (in-memory source blob gone): refuse with a
+  // notice, never resend imageless — the server would silently run text-only.
+  {
+    const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
+    const msgs = [
+      { id: "u1", role: "user", type: "image", text: "เปลี่ยนชุดเป็นสีเขียว", presetId: "krea2-turbo", fileName: "outfit.png" },
+      { id: "a1", role: "assistant", type: "image", status: "failed", sourceMessageId: "u1", jobId: "ja", error: "x" },
+    ];
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset],
+      fetchExtra: (url) => {
+        if (url === "/api/jobs/queue") return ok({ queued: 0, running: 0, ids: [] });
+        if (String(url).includes("/requirements")) return ok({ missing: [] });
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    // NOTE: no sourceFiles entry — simulates a refresh wiping in-memory blobs.
+    const a1 = findBubble(box.els.chatMessages, "a1");
+    let retryBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatRetry")) { retryBtn = c; } walk(c); } })(a1);
+    assert.ok(retryBtn, "retry button renders on failed bubble");
+    const postsBefore = box.calls.filter((c) => c.method === "POST").length;
+    retryBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(15);
+    assert.equal(box.calls.filter((c) => c.method === "POST").length, postsBefore, "no resend without the source bytes");
+    assert.ok(String(box.note.textContent || "").includes("แนบรูป"), "notice asks to re-attach the image");
+    const still = box.sandbox.window.ChatUI.getMessages().find((m) => m.id === "a1");
+    assert.equal(still.status, "failed", "bubble stays failed and retryable");
+  }
+
   // (2) BULK: batch 2 failed + 1 queued → bulk renders (2); click retries exactly failed in order; queued untouched
   {
     const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };

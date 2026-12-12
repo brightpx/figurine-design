@@ -2060,6 +2060,7 @@ async function replyImageTests() {
     };
     const editCalls = [];
     const imageCalls = [];
+    let jobPolls = 0;
     async function fakeFetch(url, options) {
       const u = String(url);
       const opts = options || {};
@@ -2085,7 +2086,13 @@ async function replyImageTests() {
       if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "ok" }) };
       if (u === "/api/generate-edit") { editCalls.push(opts.body); return { ok: true, json: async () => ({ id: "job8" }) }; }
       if (u === "/api/generate-image") { imageCalls.push(opts.body); return { ok: true, json: async () => ({ id: "job8" }) }; }
-      if (u.startsWith("/api/jobs/job")) return { ok: true, json: async () => ({ id: "job8", status: "done" }) };
+      if (u.startsWith("/api/jobs/job")) {
+        jobPolls++;
+        const failed = jobPolls <= 2;   // trackJob's immediate poll + the explicit test poll
+        return { ok: true, json: async () => failed
+          ? { id: "job8", status: "failed", error: "boom" }
+          : { id: "job8", status: "done" } };
+      }
       return { ok: true, json: async () => ({}) };
     }
     const moduleObj = { exports: {} };
@@ -2145,6 +2152,48 @@ async function replyImageTests() {
     assert.equal(t.imageCalls.length, 0, "no sourceless text-to-image run");
   }
 
+  // 6. Reply -> Gen -> fail -> Gen again with no live reply: the failed
+  // job's own reply reference is reused, so the retry still edits.
+  {
+    const t = bootReply(imgSeed(), true);
+    await settle(6);
+    t.api.setReplyTarget("m-img");
+    t.prompt.value = "gen";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.editCalls.length, 1, "first Gen edits the replied image");
+    await t.api.pollJobOnce("job8");
+    t.prompt.value = "gen";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.editCalls.length, 2, "second Gen reuses the failed job's reply image");
+  }
+
+  // 7. Same stickiness through the Gen button (the visible retry affordance).
+  {
+    const t = bootReply([
+      { id: "u1", role: "user", text: "วาดให้หน่อย", source: "assistant" },
+      { id: "m-img", role: "assistant", text: "", jobId: "job-old", jobStatus: "done", source: "assistant" },
+      { id: "d1", role: "assistant", text: "ได้เลย", hasDraft: true, draftSnapshot: "A red fox running.", source: "assistant" },
+    ], true);
+    await settle(6);
+    t.api.setReplyTarget("m-img");
+    const buttons = findReply(t.host, (n) => n.className === "assistantGenButton");
+    assert.ok(buttons.length >= 1, "Gen button rendered on the draft bubble");
+    buttons[0].click();
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.editCalls.length, 1, "Gen button with a live image reply edits");
+    await t.api.pollJobOnce("job8");
+    const buttons2 = findReply(t.host, (n) => n.className === "assistantGenButton");
+    assert.ok(buttons2.length >= 1, "Gen button still rendered after the failure");
+    buttons2[0].click();
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.editCalls.length, 2, "Gen button reuses the failed job's reply image");
+  }
   // 5. Reply + plain question: no job, chat answer only.
   {
     const t = bootReply(imgSeed(), true);
