@@ -1219,9 +1219,23 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
   // must survive — mask-less presets would otherwise repaint everything at
   // the workflow denoise 1, destroying the background. Only when the caller
   // gave no finite denoise (editParams already dropped non-finite + clamped
-  // 0.1-1); an explicit mask upload keeps the workflow default.
+  // 0.1-1), and never for few-step distilled presets (Kontext/Klein/
+  // Lightning/Rapid run their design point at denoise 1). An explicit mask
+  // upload keeps the workflow default.
   if (!maskFile && (params.denoise === undefined || params.denoise === null || !Number.isFinite(Number(params.denoise)))) {
-    params.denoise = 0.6;
+    const samplerSteps = workflowSamplerSteps(preset);
+    if (samplerSteps === null || samplerSteps > 8) params.denoise = 0.6;
+  }
+  // Qwen-Image-2.1 reference edits break exactly at a 1024x1024 reference
+  // (64x64 latent) on this XPU box (verified across denoise/steps/cache
+  // variants); steer just that case to the verified-clean 768 budget.
+  if (hasQwen21Node(preset)) {
+    const dims = readImageDims(sourcePath);
+    const safeRes = qwenSafeResolution(dims, params.resolution);
+    if (safeRes === 768 && String(params.resolution ?? 1024) !== "768") {
+      params.resolution = safeRes;
+      recordEvent("generate-edit", "qwen 1024x1024 reference steered to 768", { presetId: id });
+    }
   }
   cleanup(staged);
   let job;
@@ -1515,6 +1529,85 @@ function clampDenoise(value) {
 // Server mirror of the chat client's workflowHasLoadImage: a preset consumes
 // a per-unit source image when its workflow has a LoadImage node (the
 // generate-edit route uses the same rule for its inpaint mask default).
+// Pixel dimensions of a staged PNG/JPEG (no deps: IHDR + JPEG SOF scan).
+// Null when unknown — callers fail open (never touch the request).
+function readImageDims(filePath) {
+  try {
+    const b = fs.readFileSync(filePath);
+    if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) {
+      return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+    }
+    if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) {
+      let i = 2;
+      while (i + 8 < b.length) {
+        if (b[i] !== 0xff) break;
+        const m = b[i + 1];
+        const sof = (m >= 0xc0 && m <= 0xc3) || (m >= 0xc5 && m <= 0xc7) || (m >= 0xc9 && m <= 0xcb) || (m >= 0xcd && m <= 0xcf);
+        const len = b.readUInt16BE(i + 2);
+        if (!Number.isFinite(len) || len < 2) break;
+        if (sof) return { h: b.readUInt16BE(i + 5), w: b.readUInt16BE(i + 7) };
+        i += 2 + len;
+      }
+    }
+  } catch { /* unknown dims */ }
+  return null;
+}
+
+// Qwen-Image-2.1 reference size for a (w,h) source at a pixel budget — the
+// same math as comfy_extras/nodes_qwen.py (ratio-preserving, 32px grid).
+// Exported for tests; the generate routes use qwenSafeResolution below.
+function qwenReferenceDims(sourceW, sourceH, budget) {
+  const ratio = Number(sourceW) / Number(sourceH);
+  if (!Number.isFinite(ratio) || ratio <= 0 || !Number.isFinite(Number(budget)) || Number(budget) <= 0) return null;
+  return {
+    w: Math.max(32, Math.round(Math.sqrt(Number(budget) * Number(budget) * ratio) / 32) * 32),
+    h: Math.max(32, Math.round(Math.sqrt(Number(budget) * Number(budget) / ratio) / 32) * 32),
+  };
+}
+
+function qwenBudgetForResolution(resolution) {
+  const parts = String(resolution ?? "").split("x").map((s) => Number(String(s).trim()));
+  const allowed = new Set([512, 768, 1024, 1536]);
+  if (parts.length === 2 && allowed.has(parts[0]) && allowed.has(parts[1])) {
+    return Math.round(Math.sqrt(parts[0] * parts[1]) / 32) * 32;
+  }
+  if (parts.length === 1 && allowed.has(parts[0])) return parts[0];
+  return 1024;
+}
+
+function hasQwen21Node(preset) {
+  const workflow = preset && preset.workflow && typeof preset.workflow === "object" ? preset.workflow : {};
+  return Object.values(workflow).some((n) => n && n.class_type === "TextEncodeQwenImage21");
+}
+
+// Qwen-Image-2.1 reference edits break exactly at a 1024x1024 reference
+// (64x64 latent) on this XPU box — verified across denoise/steps/cache
+// variants, while every other size is clean (and the VAE roundtrips fine).
+// Steer just that degenerate case to the verified-clean 768 budget; the
+// resolution param is only a pixel budget for the Qwen node.
+function qwenSafeResolution(sourceDims, resolution) {
+  if (!sourceDims || !Number.isFinite(Number(sourceDims.w)) || !Number.isFinite(Number(sourceDims.h))) return resolution;
+  const budget = qwenBudgetForResolution(resolution === undefined || resolution === null || resolution === "" ? 1024 : resolution);
+  const d = qwenReferenceDims(Number(sourceDims.w), Number(sourceDims.h), budget);
+  if (d && d.w === 1024 && d.h === 1024) return 768;
+  return resolution;
+}
+
+// Main-scheduler step count of a workflow (null when unknown). Few-step
+// distilled presets (Kontext/Klein/Lightning/Rapid, <= 8) run their design
+// point at denoise 1 and must NOT get the source-anchored img2img default.
+function workflowSamplerSteps(preset) {
+  const wf = (preset && preset.workflow && typeof preset.workflow === "object") ? preset.workflow : {};
+  for (const n of Object.values(wf)) {
+    if (!n || !n.inputs) continue;
+    if ((n.class_type === "KSampler" || n.class_type === "BasicScheduler" || n.class_type === "Flux2Scheduler") &&
+      Number.isFinite(Number(n.inputs.steps))) {
+      return Number(n.inputs.steps);
+    }
+  }
+  return null;
+}
+
 function hasLoadImage(preset) {
   const workflow = preset && preset.workflow && typeof preset.workflow === "object" ? preset.workflow : {};
   return Object.values(workflow).some((node) => node && node.class_type === "LoadImage");
@@ -1695,12 +1788,24 @@ async function runBatchUnit(job, preset, baseParams, index) {
     }
     // Mask-less edit presets (batch carries no mask upload): same
     // source-anchored default as /api/generate-edit, otherwise the whole
-    // frame repaints at denoise 1. Image presets are untouched (txt2img
+    // frame repaints at denoise 1. Skipped for few-step distilled presets
+    // (design point is denoise 1). Image presets are untouched (txt2img
     // needs the workflow default).
     if (preset.category === "edit-images" && !unitParams.maskImage &&
       (unitParams.denoise === undefined || unitParams.denoise === null ||
         !Number.isFinite(Number(unitParams.denoise)))) {
-      unitParams.denoise = 0.6;
+      const samplerSteps = workflowSamplerSteps(preset);
+      if (samplerSteps === null || samplerSteps > 8) unitParams.denoise = 0.6;
+    }
+    // Qwen-Image-2.1 64x64-latent steering (see /api/generate-edit): the
+    // staged unit source decides the reference size.
+    if (preset.category === "edit-images" && hasQwen21Node(preset)) {
+      const anchor = unit.sourcePath && fs.existsSync(unit.sourcePath) ? unit.sourcePath : null;
+      const safeRes = qwenSafeResolution(anchor ? readImageDims(anchor) : null, unitParams.resolution);
+      if (safeRes === 768 && String(unitParams.resolution ?? 1024) !== "768") {
+        unitParams.resolution = safeRes;
+        try { jobLog.logJob(job.id, `unit ${index}: qwen 1024x1024 reference steered to 768`); } catch (_) { /* best effort */ }
+      }
     }
     // Same merge as the single routes (spread raw params, then overlay the
     // normalized ones) so resolution/sessionId survive into the workflow.
@@ -2442,5 +2547,5 @@ if (require.main === module) {
 
 module.exports = {
   app, start, startQueue, startRunner, imageParams, editParams, normalizeImage, runImageJob, runBatchJob, ensureBlackMask,
-  VRAM_HEADROOM_GB, estimateVramGB,
+  VRAM_HEADROOM_GB, estimateVramGB, qwenSafeResolution, readImageDims,
 };
