@@ -465,6 +465,36 @@
       if (stats && typeof stats === "object") ok = true;
     } catch (_) { /* transient */ }
     updateTunnelDot(ok);
+    await pollComfyHealth();   // crash banner; never throws, never flips the dot
+  }
+
+  // ---- ComfyUI crash watchdog banner ------------------------------------
+  // #comfyHealth shows while GET /api/comfy/health reports degraded
+  // (3+ crashes in the last hour): `ComfyUI ล้มบ่อย (N ครั้ง/ชม.)
+  // งานใหม่อาจช้าหรือล้ม`. Independent of #tunnelDot — neither touches the
+  // other. All best-effort: a failed fetch never throws, the banner simply
+  // keeps its last state.
+  function updateComfyHealth(health) {
+    const el = byId("comfyHealth");
+    if (!el) return;
+    const n = Number(health && health.crashesLastHour) || 0;
+    const bad = !!(health && health.degraded) || n >= 3;
+    try {
+      if (bad) {
+        el.textContent = "ComfyUI ล้มบ่อย (" + n + " ครั้ง/ชม.) งานใหม่อาจช้าหรือล้ม";
+        el.hidden = false;
+      } else {
+        el.textContent = "";
+        el.hidden = true;
+      }
+    } catch (_) { /* noop */ }
+  }
+
+  async function pollComfyHealth() {
+    try {
+      const health = await requestJson("/api/comfy/health");
+      if (health && typeof health === "object") updateComfyHealth(health);
+    } catch (_) { /* transient; banner keeps its last state */ }
   }
 
   function stopTunnelHeartbeat() {
@@ -1082,6 +1112,7 @@
     applyAssistantProfile, rememberActiveAssistantSession, readStoredActiveAssistantSession,
     cancelAssistantJob, refreshAssistantProgress,
     renderTunnelBar, updateTunnelDot, pollTunnelHeartbeat,
+    updateComfyHealth, pollComfyHealth,
   };
   if (root) root.AssistantChat = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

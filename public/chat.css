@@ -134,6 +134,14 @@ body {
 .tunnelDot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #cbd5e1; }
 .tunnelDot.is-ok { background: #16a34a; }
 .tunnelDot.is-dead { background: #b3261e; }
+/* ComfyUI crash watchdog banner: hidden unless the backend reports degraded
+   (3+ crashes in the last hour). Amber warning; independent of .tunnelBar. */
+.comfyHealth {
+  margin: 0.45rem 0.9rem 0; padding: 0.45rem 0.65rem;
+  border: 1px solid #fdba74; border-radius: 10px; background: #fff7ed;
+  color: #9a3412; font-size: 0.75rem; font-weight: 600; line-height: 1.4;
+}
+.comfyHealth[hidden] { display: none; }
 .chatSidebarToggle {
   display: none; width: 44px; height: 44px; min-width: 44px; padding: 0;
   border: 1px solid var(--line); border-radius: 14px;

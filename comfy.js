@@ -729,6 +729,31 @@ function isConnectionFailure(err) {
     /ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|socket hang up|UND_ERR_SOCKET/i.test(code + " " + msg);
 }
 
+// ---- Crash watchdog ----------------------------------------------------------
+// Sliding 1h window of ComfyUI crash timestamps (connection failures that
+// reached the withComfyRetry resubmit path). Module state; pruned on read.
+// GET /api/comfy/health exposes crashStats() and the chat/assistant pages
+// show #comfyHealth while degraded (count >= 3).
+const CRASH_WINDOW_MS = 3600000;
+let crashTimestamps = [];
+
+function pruneCrashes(now) {
+  const cutoff = now - CRASH_WINDOW_MS;
+  crashTimestamps = crashTimestamps.filter((t) => Number.isFinite(t) && t > cutoff);
+}
+
+function recordCrash() {
+  const now = Date.now();
+  pruneCrashes(now);
+  crashTimestamps.push(now);
+}
+
+function crashStats() {
+  const now = Date.now();
+  pruneCrashes(now);
+  return { count: crashTimestamps.length, windowStart: now - CRASH_WINDOW_MS };
+}
+
 async function withComfyRetry(fn, onRetry, isCancelled) {
   try {
     return await fn();
@@ -738,6 +763,7 @@ async function withComfyRetry(fn, onRetry, isCancelled) {
     // (connection failure) — the predicate wins over the retry heuristic.
     if (typeof isCancelled === "function" && isCancelled()) throw err;
     if (!isConnectionFailure(err)) throw err;
+    recordCrash();   // every retried connection failure is one observed crash
     if (onRetry) await onRetry();
     return fn();
   }
@@ -905,5 +931,5 @@ module.exports = {
   BASE, alive, ensure, stop, comfyArgs, isLowVram, setLowVram, buildWorkflow,
   generationTimeoutMs, extractHistoryError, applyProgressMessage, progress, systemStats,
   interrupt, freeMemory, stopGeneration, stopAllComfy, parseComfyPids, generate, withComfyRetry, isConnectionFailure,
-  timeoutState, progressAdvanced, stallMsForBudget, HARD_CAP_MS,
+  timeoutState, progressAdvanced, stallMsForBudget, HARD_CAP_MS, recordCrash, crashStats,
 };

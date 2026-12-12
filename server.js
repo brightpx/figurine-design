@@ -1644,6 +1644,31 @@ app.post("/api/comfy/stop", async (_req, res) => {
 // runs the switch is refused (409) rather than killing active work.
 app.get("/api/comfy/mode", (_req, res) => res.json({ lowVram: comfy.isLowVram() }));
 
+// Crash watchdog: sliding 1h crash count from comfy.crashStats(); degraded
+// when 3+ crashes landed in the window. `up` is best-effort and never
+// throws (a dead backend reports up:false, not 500).
+app.get("/api/comfy/health", async (_req, res) => {
+  let up = false;
+  try {
+    up = await comfy.alive();
+  } catch {
+    up = false;
+  }
+  let lowVram = false;
+  try {
+    lowVram = comfy.isLowVram();
+  } catch {
+    lowVram = false;
+  }
+  let crashesLastHour = 0;
+  try {
+    crashesLastHour = Number(comfy.crashStats().count) || 0;
+  } catch {
+    crashesLastHour = 0;
+  }
+  return res.json({ up, lowVram, degraded: crashesLastHour >= 3, crashesLastHour });
+});
+
 app.post("/api/comfy/mode", async (req, res) => {
   const want = !!(req.body && req.body.lowVram);
   try {
