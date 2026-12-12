@@ -367,9 +367,10 @@ async function serverTests() {
   await new Promise((resolve) => listener.once("listening", resolve));
   const base = `http://127.0.0.1:${listener.address().port}`;
   try {
-    // Gate order on the batch route: missing-models 409 first, then VRAM 409.
+    // Gate order on the batch route: missing-models 409 first, then VRAM 409
+    // (peak over total: the 13.25GB peak exceeds the stubbed 12GB card).
     comfyStub.systemStats = async () => ({
-      devices: [{ name: "xpu:0", torch_vram_total: 128 * GB, torch_vram_free: 1 * GB }],
+      devices: [{ name: "xpu:0", torch_vram_total: 12 * GB, torch_vram_free: 1 * GB }],
     });
     const missGate = await fetch(base + "/api/generate-batch", {
       method: "POST",

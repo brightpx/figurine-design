@@ -238,15 +238,28 @@ async function serverGuardTests() {
     await new Promise((resolve) => vramListener.once("listening", resolve));
     const vramBase = `http://127.0.0.1:${vramListener.address().port}`;
     try {
+      // Peak-vs-total gate: the 13.25GB peak fits the stubbed 32GB card,
+      // so it queues — only truly over-total presets are refused.
       const res = await fetch(vramBase + "/api/generate-image", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ presetId: "qwen-image-21-edit-bf16", prompt: "a fox", resolution: "1024" }),
       });
-      assert.equal(res.status, 409, "over-VRAM estimate -> 409, got " + res.status);
-      const body = await res.json();
+      assert.equal(res.status, 202, "peak fits total VRAM -> queued, got " + res.status);
+      assert.equal((await res.json()).status, "queued");
+      // Same preset on a 12GB card: 13.25GB peak exceeds total -> 409 with
+      // cooler suggestions sorted cheapest-first.
+      require.cache[comfyPath].exports.systemStats = async () => ({
+        devices: [{ name: "xpu:0", torch_vram_total: 12 * GB, torch_vram_free: 4 * GB }],
+      });
+      const overRes = await fetch(vramBase + "/api/generate-image", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ presetId: "qwen-image-21-edit-bf16", prompt: "a fox", resolution: "1024" }),
+      });
+      assert.equal(overRes.status, 409, "peak over total VRAM -> 409, got " + overRes.status);
+      const body = await overRes.json();
       assert.equal(body.error, "vram-short");
-      assert.ok(typeof body.needGB === "number" && body.needGB > 16, "needGB exceeds free, got " + body.needGB);
-      assert.equal(body.freeGB, 16);
+      assert.ok(typeof body.needGB === "number" && body.needGB > 12, "needGB exceeds total, got " + body.needGB);
+      assert.equal(body.totalGB, 12);
       assert.ok(Array.isArray(body.suggest) && body.suggest.length > 0, "cooler suggestions returned");
       assert.deepEqual(body.suggest, ["flux2-klein-4b-edit", "flux2-klein-edit"],
         "coolers sorted cheapest-first, got " + JSON.stringify(body.suggest));
