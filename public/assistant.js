@@ -2025,6 +2025,27 @@
     } catch (_) { /* stop is best-effort */ }
   }
 
+  // Reply-to-image as generation source: a reply to a generated image
+  // carries that image into the edit route (otherwise an edit-intent reply
+  // would fire a sourceless text-to-image run). Targets without retrievable
+  // bytes (plain text, user uploads) resolve null, silently.
+  async function resolveReplyImageFile(target) {
+    try {
+      const jobId = target && target.jobId ? String(target.jobId) : "";
+      const url = (target && target.imageUrl)
+        || (jobId ? "/api/jobs/" + encodeURIComponent(jobId) + "/image" : null);
+      if (!url) return null;
+      const response = await fetch(String(url));
+      if (!response || response.ok === false) throw new Error("fetch failed");
+      const buf = await response.arrayBuffer();
+      if (!buf || !buf.byteLength) throw new Error("empty image");
+      return new File([buf], "reply-image.png", { type: "image/png" });
+    } catch (_) {
+      showNotice("ดึงรูปที่อ้างอิงไม่สำเร็จ ส่งต่อแบบไม่มีรูปอ้างอิง");
+      return null;
+    }
+  }
+
   function startGenerationJob(generatedPrompt, file, forceImage) {
     return maybeClearStuckPrompt().then(() => createJob(generatedPrompt, file, forceImage))
       .catch((error) => { showNotice("สร้างภาพไม่สำเร็จ: " + errorText(error)); return null; });
@@ -2056,7 +2077,15 @@
     attachFresh = false;   // the picked file is consumed by this explicit generation
     showPendingBubble("กำลังประมวลผล...", "chat");
     try {
-      await startGenerationJob(draft, file || null, !!file);
+      // A Gen press while quoting a generated image edits THAT image when
+      // nothing was freshly attached (an explicit attachment always wins).
+      let genFile = file || null;
+      if (!genFile && replyTargetId && session) {
+        const list = session.messages || [];
+        const target = list.find((m) => m && String(m.id || "") === String(replyTargetId)) || null;
+        if (target) genFile = await resolveReplyImageFile(target);
+      }
+      await startGenerationJob(draft, genFile, !!genFile);
     } finally {
       hidePendingBubble("chat");
     }
@@ -2112,11 +2141,18 @@
     hideCaptionLoading();
     if (attach) attach.value = "";
 
+    // A reply to a generated image supplies the edit source when nothing was
+    // freshly attached (an explicit attachment always wins). Resolved here so
+    // the user bubble already reflects the image going in.
+    let replyImageFile = null;
+    if (!file && replyTarget) replyImageFile = await resolveReplyImageFile(replyTarget);
+    const sendHasImage = hasImage || !!replyImageFile;
+
     appendMessage(
       "user",
       text,
       Object.assign(
-        hasImage ? { type: "image", fileName: file.name || "" } : { type: "text" },
+        sendHasImage ? { type: "image", fileName: ((file || replyImageFile) || {}).name || "" } : { type: "text" },
         replyTo ? { replyTo } : {},
       ),
     );
@@ -2127,9 +2163,9 @@
       showPendingBubble("กำลังประมวลผล...", "chat");
       try {
       let imageContextForTurn = [];
-      if (hasImage) {
+      if (file || replyImageFile) {
         try {
-          const caption = await captionFile(file);   // per-file cache; send-time describe path
+          const caption = await captionFile(file || replyImageFile);   // per-file cache; send-time describe path
           const line = imageContextLine(caption);
           imageContextForTurn = [line];
           if (!session.imageContext) session.imageContext = [];
@@ -2161,7 +2197,7 @@
         jobPromise = startGenerationJob(generatedPrompt, file, true);
       } else if (plan.mode === "generate-draft") {
         generatedPrompt = draftBefore;
-        jobPromise = startGenerationJob(generatedPrompt, null, false);
+        jobPromise = startGenerationJob(generatedPrompt, file || replyImageFile, false);
       }
       // `image-describe`, `chat`, `gen-no-draft`, image+text LLM observation:
       // chat-reply always runs; image+text generation above does NOT wait for LLM.

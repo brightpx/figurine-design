@@ -526,6 +526,36 @@ function boot(options) {
   assert.equal(genCalls.length, 2, "both queued sends must eventually POST");
   assert.equal(genCalls[0], "first", "first bubble's job must be created first");
   assert.ok(genCalls[1].includes("second"), "second bubble's job must be created second");
+  // Composer autogrow: multiline text expands the box to content height;
+  // clearing or submitting collapses it back.
+  {
+    const box = boot({
+      profile: "",
+      sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+      presets: [{ id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false }],
+    });
+    await flush(10);
+    const prompt = box.els.chatPrompt;
+    prompt.value = "line1\nline2\nline3";
+    prompt.scrollHeight = 120;
+    if (prompt.listeners.input) prompt.listeners.input({});
+    await flush(2);
+    assert.equal(prompt.style.height, "120px", "multiline composer expands to content height");
+    box.els.chatModelPicker.value = "krea2-turbo";
+    box.els.chatComposer.listeners.submit({ preventDefault() {} });
+    await flush(8);
+    assert.equal(prompt.style.height, "", "submitting collapses the composer");
+    prompt.value = "line1\nline2";
+    prompt.scrollHeight = 96;
+    if (prompt.listeners.input) prompt.listeners.input({});
+    await flush(2);
+    assert.equal(prompt.style.height, "96px", "typing again re-expands the composer");
+    prompt.value = "";
+    delete prompt.scrollHeight;
+    if (prompt.listeners.input) prompt.listeners.input({});
+    await flush(2);
+    assert.equal(prompt.style.height, "", "empty composer collapses");
+  }
   // Scenario A: legacy seed migrates on first load (POST then PUT, key removed).
   {
     const legacy = [

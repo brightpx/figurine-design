@@ -2035,5 +2035,116 @@ async function retryClearTests() {
   }
 }
 
-replyToTests().then(attachBatchTests).then(jobTrackingTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(appSwitchTests).then(retryClearTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+// ---------------- Reply-to-image becomes the generation source ----------------
+// Replying to a generated image and generating must feed THAT image to the
+// edit route — never a sourceless text-to-image run. Text replies and
+// unresolvable images keep the legacy behavior (with a notice).
+async function replyImageTests() {
+  function bootReply(seedMessages, imageOk) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const notice = replyEl("p");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"), assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      messages: seedMessages, draftPrompt: "A red fox running.", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    const editCalls = [];
+    const imageCalls = [];
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      const opts = options || {};
+      if (u === "/api/presets") {
+        return { ok: true, json: async () => ({ presets: [
+          { id: "edit1", category: "edit-images", workflow: {}, unsupported: false, mediaType: "image" },
+          { id: "gen1", category: "create-images", workflow: {}, unsupported: false, mediaType: "image" },
+        ] }) };
+      }
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: session.id }] }) };
+      if (u === "/api/assistant-chats" || u === "/api/assistant-chats/s1") {
+        if (String(opts.method || "GET").toUpperCase() === "PUT") {
+          const body = JSON.parse(opts.body); Object.assign(session, body); return { ok: true, json: async () => session };
+        }
+        return { ok: true, json: async () => session };
+      }
+      if (u === "/api/jobs/queue") return { ok: true, json: async () => ({ queued: 0, running: 0, ids: [] }) };
+      if (u === "/api/comfy/stop") return { ok: true, json: async () => ({ interrupted: true, freed: true }) };
+      if (u === "/api/jobs/job-old/image") {
+        if (!imageOk) return { ok: false, status: 404, json: async () => ({}) };
+        return { ok: true, headers: { get: () => "image/png" }, arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer };
+      }
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "ok" }) };
+      if (u === "/api/generate-edit") { editCalls.push(opts.body); return { ok: true, json: async () => ({ id: "job8" }) }; }
+      if (u === "/api/generate-image") { imageCalls.push(opts.body); return { ok: true, json: async () => ({ id: "job8" }) }; }
+      if (u.startsWith("/api/jobs/job")) return { ok: true, json: async () => ({ id: "job8", status: "done" }) };
+      return { ok: true, json: async () => ({}) };
+    }
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob, File,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise,
+      setTimeout() { return 0; }, clearTimeout() {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, prompt, form, notice, editCalls, imageCalls, api: moduleObj.exports };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
+  const imgSeed = () => [
+    { id: "u1", role: "user", text: "gen", source: "assistant" },
+    { id: "m-img", role: "assistant", text: "", jobId: "job-old", jobStatus: "done", source: "assistant" },
+  ];
+
+  // 1. Reply to a generated image: the edit route gets that image.
+  {
+    const t = bootReply(imgSeed(), true);
+    await settle(6);
+    t.api.setReplyTarget("m-img");
+    t.prompt.value = "gen";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.editCalls.length, 1, "reply-to-image routes to the edit route");
+    assert.equal(t.imageCalls.length, 0, "no sourceless text-to-image run");
+  }
+
+  // 2. Reply to a text message: legacy text-to-image path unchanged.
+  {
+    const t = bootReply([{ id: "u1", role: "user", text: "hello", source: "assistant" }], true);
+    await settle(6);
+    t.api.setReplyTarget("u1");
+    t.prompt.value = "gen";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.imageCalls.length, 1, "text reply keeps the create route");
+    assert.equal(t.editCalls.length, 0, "no edit without an image");
+  }
+
+  // 3. Reply to a pruned (unfetchable) image: falls back with a notice.
+  {
+    const t = bootReply(imgSeed(), false);
+    await settle(6);
+    t.api.setReplyTarget("m-img");
+    t.prompt.value = "gen";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.imageCalls.length, 1, "unresolvable reply image falls back to create");
+    assert.ok(String(t.notice.textContent || "").includes("อ้างอิง"), "notice explains the missing reference image");
+  }
+}
+
+replyToTests().then(attachBatchTests).then(jobTrackingTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(appSwitchTests).then(retryClearTests).then(replyImageTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });

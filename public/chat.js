@@ -1320,13 +1320,16 @@
     return cancel;
   }
 
-  // ---- Swipe-left to quote (mobile) --------------------------------------
+  // Swipe-left to quote (mobile) --------------------------------------
   // A left swipe on a bubble inserts its text into the composer, so the next
   // message continues from it. Chat has no reply-target system: quoting here
-  // means reusing the text. The trailing click a swipe produces is swallowed
-  // so copy/lightbox actions under the finger don't fire from the gesture.
+  // means reusing the text — plus, for image bubbles, attaching the image
+  // itself so the next send continues from it (edit flow). The trailing
+  // click a swipe produces is swallowed so copy/lightbox actions under the
+  // finger don't fire from the gesture.
   const SWIPE_MIN_DX = 60;   // px left, at least this far
   const SWIPE_MAX_DY = 60;   // and this vertical at most
+  const SWIPE_DRAG_MAX_PX = 80;   // visual follow cap while the finger drags
   let swipeSuppressUntil = 0;
 
   function swipePoint(touch) {
@@ -1361,10 +1364,81 @@
       const cur = String(box.value || "");
       box.value = cur ? cur + "\n" + text : text;
     } catch (_) { return false; }
+    fitComposerToContent();
     if (typeof box.focus === "function") {
       try { box.focus(); } catch (_) { /* noop */ }
     }
     return true;
+  }
+
+  // Autogrow composer: the textarea expands with multiline text (CSS
+  // max-height + overflow takes over past 8rem). Empty collapses fully.
+  function fitComposerToContent() {
+    const box = byId("chatPrompt");
+    if (!box || !box.style) return;
+    try {
+      if (!String(box.value || "")) { box.style.height = ""; return; }
+      box.style.height = "auto";
+      const h = Number(box.scrollHeight);
+      if (Number.isFinite(h) && h > 0) box.style.height = h + "px";
+    } catch (_) { /* fake-DOM best effort */ }
+  }
+
+  // Swipe-left on an image bubble attaches that image to the composer, so
+  // the next send continues from it (edit flow). Text (when present) is
+  // still quoted into the composer by quoteBubbleTextToComposer.
+  function bubbleImageUrl(msg) {
+    if (!msg || isModelMessage(msg)) return null;   // 3D link bubble: nothing to attach
+    try {
+      return safeImageUrl(msg.imageUrl) || null;
+    } catch (_) { return null; }
+  }
+
+  function bubbleImageFileName(msg, url) {
+    const raw = String((msg && msg.fileName) || "");
+    if (raw.trim()) return raw.trim();
+    try {
+      const tail = String(url || "").split("?")[0].split("/").filter(Boolean).pop() || "";
+      if (/^[\w\-. ]+\.(png|jpg|jpeg|webp|gif|heic|heif)$/i.test(tail)) return tail;
+    } catch (_) { /* fall through */ }
+    return "swiped-image.png";
+  }
+
+  function canAttachBubbleImage(msg) {
+    if (!bubbleImageUrl(msg)) return false;
+    if (pendingFiles.length >= MAX_ATTACH_FILES) return false;
+    const name = bubbleImageFileName(msg, bubbleImageUrl(msg));
+    return !pendingFiles.some((f) => f && f.name === name);
+  }
+
+  async function attachBubbleImageToComposer(msg) {
+    const url = bubbleImageUrl(msg);
+    if (!url) return false;
+    const name = bubbleImageFileName(msg, url);
+    if (pendingFiles.some((f) => f && f.name === name)) return true;   // already attached
+    if (pendingFiles.length >= MAX_ATTACH_FILES) {
+      showNotice(`แนบได้สูงสุด ${MAX_ATTACH_FILES} ภาพต่อชุด`);
+      return false;
+    }
+    try {
+      const response = await fetch(url);
+      if (!response || response.ok === false) return false;
+      const buf = await response.arrayBuffer();
+      if (!buf || !buf.byteLength) return false;
+      let type = "image/png";
+      try {
+        const ct = response.headers && typeof response.headers.get === "function" ? response.headers.get("content-type") : "";
+        if (/^image\//i.test(String(ct || ""))) type = String(ct).split(";")[0].trim();
+      } catch (_) { /* keep default */ }
+      const file = new File([buf], name, { type });
+      pendingFiles.push(file);
+      pendingFiles = pendingFiles.slice(0, MAX_ATTACH_FILES);
+      renderAttachStrip(pendingFiles);
+      refreshAttach(byId("chatAttach"));
+      const box = byId("chatPrompt");
+      if (box && typeof box.focus === "function") { try { box.focus(); } catch (_) { /* noop */ } }
+      return true;
+    } catch (_) { return false; }
   }
 
   function createBubble(msg) {
@@ -1375,11 +1449,34 @@
     el.setAttribute("data-role", role);
     if (typeof el.addEventListener === "function") {
       let swipeStart = null;
+      const resetSwipeVisual = () => {
+        try {
+          el.style.transition = "transform 0.15s ease-out";
+          el.style.transform = "";
+        } catch (_) { /* fake-DOM best effort */ }
+      };
       el.addEventListener("touchstart", (event) => { swipeStart = swipeAnchor(event); });
+      el.addEventListener("touchmove", (event) => {
+        if (!swipeStart) return;
+        const touches = event && event.touches;
+        if (!touches || touches.length !== 1) return;
+        // Follow the finger left only, clamped so the bubble never flies off.
+        const dx = Math.min(0, Math.max(-SWIPE_DRAG_MAX_PX, swipePoint(touches[0]).x - swipeStart.x));
+        try {
+          el.style.transition = "none";
+          el.style.transform = dx ? `translateX(${dx}px)` : "";
+        } catch (_) { /* fake-DOM best effort */ }
+      });
+      el.addEventListener("touchcancel", () => { swipeStart = null; resetSwipeVisual(); });
       el.addEventListener("touchend", (event) => {
         const start = swipeStart;
         swipeStart = null;
-        if (isSwipeLeft(start, swipeEnd(event)) && quoteBubbleTextToComposer(msg)) {
+        resetSwipeVisual();
+        if (!isSwipeLeft(start, swipeEnd(event))) return;
+        const quoted = quoteBubbleTextToComposer(msg);
+        const willAttach = canAttachBubbleImage(msg);
+        if (willAttach) void attachBubbleImageToComposer(msg);
+        if (quoted || willAttach) {
           swipeSuppressUntil = Date.now() + 600;
         }
       });
@@ -4914,6 +5011,7 @@
 
       // Composer clears attachments after fan-out.
       input.value = "";
+      fitComposerToContent();
       pendingFiles = [];
       pendingMask = null;
       const attach = byId("chatAttach");
@@ -5064,6 +5162,7 @@
       if (typeof composer.requestSubmit === "function") composer.requestSubmit();
       else submitComposer();
     });
+    input.addEventListener("input", fitComposerToContent);
 
     composer.addEventListener("submit", (event) => {
       event.preventDefault();

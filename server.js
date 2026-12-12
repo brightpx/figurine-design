@@ -1204,11 +1204,9 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
   }
   // Inpaint mask: staged separately; never overwrites the source. With no
   // mask upload on a mask-consuming preset, default to a full-BLACK mask at
-  // source dims = repaint nothing, and default denoise to 0.6 (unless the
-  // caller already gave a finite denoise, clamped above in editParams) so the
-  // source latent is preserved — source-anchored img2img, not a full repaint.
-  // An explicit mask upload keeps whatever denoise the caller gave (workflow
-  // denoise 1 otherwise); white mask regions still repaint at full strength.
+  // source dims = repaint nothing. An explicit mask upload keeps whatever
+  // denoise the caller gave (workflow denoise 1 otherwise); white mask
+  // regions still repaint at full strength.
   let maskName = null;
   const hasMaskNode = Object.values(preset.workflow).some((n) =>
     n.class_type === "LoadImage" && /mask/i.test(String((n._meta && n._meta.title) || "")));
@@ -1229,11 +1227,14 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
       try { fs.rmSync(maskPath, { force: true }); } catch { /* ignore */ }
       cleanup(staged); return res.status(500).json({ error: "cannot generate default mask" });
     }
-    // Safe chat default: only apply when the caller didn't already provide a
-    // finite denoise (editParams already dropped non-finite + clamped 0.1-1).
-    if (params.denoise === undefined || params.denoise === null || !Number.isFinite(Number(params.denoise))) {
-      params.denoise = 0.6;
-    }
+  }
+  // Source-anchored default: with no explicit mask upload the whole frame
+  // must survive — mask-less presets would otherwise repaint everything at
+  // the workflow denoise 1, destroying the background. Only when the caller
+  // gave no finite denoise (editParams already dropped non-finite + clamped
+  // 0.1-1); an explicit mask upload keeps the workflow default.
+  if (!maskFile && (params.denoise === undefined || params.denoise === null || !Number.isFinite(Number(params.denoise)))) {
+    params.denoise = 0.6;
   }
   cleanup(staged);
   let job;
@@ -1725,6 +1726,15 @@ async function runBatchUnit(job, preset, baseParams, index) {
         !Number.isFinite(Number(unitParams.denoise))) {
         unitParams.denoise = 0.6;
       }
+    }
+    // Mask-less edit presets (batch carries no mask upload): same
+    // source-anchored default as /api/generate-edit, otherwise the whole
+    // frame repaints at denoise 1. Image presets are untouched (txt2img
+    // needs the workflow default).
+    if (preset.category === "edit-images" && !unitParams.maskImage &&
+      (unitParams.denoise === undefined || unitParams.denoise === null ||
+        !Number.isFinite(Number(unitParams.denoise)))) {
+      unitParams.denoise = 0.6;
     }
     // Same merge as the single routes (spread raw params, then overlay the
     // normalized ones) so resolution/sessionId survive into the workflow.

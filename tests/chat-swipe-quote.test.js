@@ -45,7 +45,7 @@ function fakeEl(tag) {
     focus() { this.focused = true; },
     click() { if (this.listeners && this.listeners.click) this.listeners.click({ preventDefault() {}, stopPropagation() {} }); },
     value: "", textContent: "", label: "", title: "", disabled: false, hidden: false,
-    files: [], parentElement: null, scrollTop: 0, scrollHeight: 100,
+    files: [], parentElement: null, scrollTop: 0, scrollHeight: 100, style: {},
   };
   Object.defineProperty(el, "firstChild", { get() { return this.children[0] || null; } });
   return el;
@@ -82,12 +82,20 @@ function bootChat() {
     if (u === "/api/chats/s1") return { ok: true, json: async () => ({ id: "s1", title: "แชทใหม่", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [] }) };
     if (u === "/api/presets") return { ok: true, json: async () => ({ presets: [] }) };
     if (u === "/api/jobs/queue") return { ok: true, json: async () => ({ running: 0, queued: 0, ids: [] }) };
+    if (u.includes("/image") || /\.(png|jpg|jpeg|webp)$/i.test(u)) {
+      return {
+        ok: true,
+        headers: { get: () => "image/png" },
+        arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+      };
+    }
     return { ok: true, json: async () => ({}) };
   }
   const sandbox = {
     window: {}, document: { getElementById: (id) => els[id] || null, createElement: (t) => fakeEl(t), querySelector: () => null, querySelectorAll: () => [], visibilityState: "hidden" },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     fetch: fakeFetch, Promise, setTimeout, clearTimeout, console,
+    Blob, File, FormData,
   };
   sandbox.window = sandbox;
   vm.runInNewContext(js, sandbox);
@@ -125,7 +133,7 @@ async function swipeTests() {
     assert.equal(String(t.els.chatPrompt.value), "", "short drag must not insert");
   }
 
-  // 3. Swiping a textless bubble inserts nothing (and never throws).
+  // 3. Swiping a textless, imageless bubble inserts nothing (and never throws).
   {
     const t = bootChat();
     await settle(30);
@@ -137,6 +145,56 @@ async function swipeTests() {
     bubble.listeners.touchend({ changedTouches: [{ clientX: 60, clientY: 60 }] });
     await settle(10);
     assert.equal(String(t.els.chatPrompt.value), "", "no text to quote, composer untouched");
+    assert.equal(t.els.chatAttachStrip.children.length, 0, "no image to attach");
+  }
+
+  // 4. Swiping an image-only bubble attaches its image to the composer.
+  {
+    const t = bootChat();
+    await settle(30);
+    t.ui.render([{ id: "m3", role: "assistant", type: "image", text: "", imageUrl: "/api/jobs/j1/image" }]);
+    await settle(10);
+    const bubble = findBubble(t.els.chatMessages, "m3");
+    assert.ok(bubble, "image bubble rendered");
+    bubble.listeners.touchstart({ touches: [{ clientX: 150, clientY: 60 }] });
+    bubble.listeners.touchend({ changedTouches: [{ clientX: 60, clientY: 60 }] });
+    await settle(10);
+    assert.equal(t.els.chatAttachStrip.children.length, 1, "swiped image attached to composer");
+    assert.equal(String(t.els.chatPrompt.value), "", "no text to quote, composer text untouched");
+    assert.equal(t.els.chatPrompt.focused, true, "composer focused for immediate typing");
+  }
+
+  // 5. Swiping a bubble with both text and image quotes the text AND attaches.
+  {
+    const t = bootChat();
+    await settle(30);
+    t.ui.render([{ id: "m4", role: "user", type: "image", text: "ทำแบบนี้", imageUrl: "/api/jobs/j2/image" }]);
+    await settle(10);
+    const bubble = findBubble(t.els.chatMessages, "m4");
+    assert.ok(bubble, "text+image bubble rendered");
+    bubble.listeners.touchstart({ touches: [{ clientX: 150, clientY: 60 }] });
+    bubble.listeners.touchend({ changedTouches: [{ clientX: 60, clientY: 60 }] });
+    await settle(10);
+    assert.ok(String(t.els.chatPrompt.value).includes("ทำแบบนี้"), "bubble text inserted into composer");
+    assert.equal(t.els.chatAttachStrip.children.length, 1, "bubble image attached to composer");
+  }
+
+  // 6. While dragging left, the bubble follows the finger; release snaps back.
+  {
+    const t = bootChat();
+    await settle(30);
+    t.ui.render([{ id: "m5", role: "user", type: "text", text: "ลากดูหน่อย" }]);
+    await settle(10);
+    const bubble = findBubble(t.els.chatMessages, "m5");
+    assert.ok(bubble, "bubble rendered");
+    bubble.listeners.touchstart({ touches: [{ clientX: 150, clientY: 60 }] });
+    bubble.listeners.touchmove({ touches: [{ clientX: 80, clientY: 62 }] });
+    assert.ok(String(bubble.style.transform || "").includes("-70px"),
+      "bubble tracks the finger mid-drag, got: " + bubble.style.transform);
+    bubble.listeners.touchend({ changedTouches: [{ clientX: 60, clientY: 62 }] });
+    await settle(10);
+    assert.equal(String(bubble.style.transform || ""), "", "bubble snaps back after release");
+    assert.ok(String(t.els.chatPrompt.value).includes("ลากดูหน่อย"), "full swipe still quotes");
   }
 }
 

@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-process.env.DATA_DIR = path.join(os.tmpdir(), "fig-queue-" + process.pid);
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "fig-queue-"));
 const jobs = require("../jobs");
 const a = jobs.createJob({ fullBodyPath: "x.png", kind: "image", preset: "qwen-image-21" });
 const b = jobs.createJob({ fullBodyPath: "y.png", kind: "edit", preset: "qwen-image-21-edit" });
@@ -152,6 +153,7 @@ assert.equal(detailD.params.sessionId, "sess-orphan-1", "job detail keeps params
 }
 } finally {
 await new Promise((r) => listener.close(r));
+try { fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true }); } catch (_) {}
 }
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });
