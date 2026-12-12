@@ -384,6 +384,106 @@
     updateAssistantQueuePill();
   }
 
+  // ---- Tunnel link bar (sidebar footer) ---------------------------------
+  // Same ids as /chat. Link text/href render from window.location (never
+  // hardcoded); localhost shows a Thai share hint with no link. A 30s
+  // heartbeat polls GET /api/jobs/queue and mirrors the result on the
+  // connection dot (`is-ok` / `is-dead`), paused while the tab is hidden —
+  // the same pause/resume pattern as chat's pauseQueuePolling.
+  const TUNNEL_HEARTBEAT_MS = 30000;
+  let tunnelHeartbeatTimer = null;
+
+  function tunnelOrigin() {
+    const loc = root && root.location ? root.location : null;
+    const hostname = loc && typeof loc.hostname === "string" ? loc.hostname : "";
+    if (!hostname || hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") return null;
+    const origin = loc && typeof loc.origin === "string" ? loc.origin : "";
+    if (/^https?:\/\//i.test(origin)) return origin;
+    return "https://" + hostname;
+  }
+
+  function updateTunnelDot(ok) {
+    const dot = byId("tunnelDot");
+    if (!dot || !dot.classList) return;
+    try {
+      if (ok) { dot.classList.remove("is-dead"); dot.classList.add("is-ok"); }
+      else { dot.classList.remove("is-ok"); dot.classList.add("is-dead"); }
+    } catch (_) { /* noop */ }
+  }
+
+  function renderTunnelBar() {
+    const origin = tunnelOrigin();
+    const link = byId("tunnelLink");
+    if (link) {
+      if (origin) {
+        link.textContent = origin;
+        if (typeof link.setAttribute === "function") link.setAttribute("href", origin);
+        else link.href = origin;
+      } else {
+        link.textContent = "เปิดผ่าน tunnel เพื่อแชร์";
+        if (typeof link.removeAttribute === "function") link.removeAttribute("href");
+        else link.href = "";
+      }
+    }
+    const copy = byId("tunnelCopy");
+    if (copy) copy.hidden = !origin;
+  }
+
+  // Copy the share link. Clipboard API first, textarea + execCommand
+  // fallback — the same feature-checked pattern as copyDraftText.
+  async function copyTunnelLink(origin) {
+    const value = String(origin || "");
+    if (!value) return;
+    try {
+      if (root && root.navigator && root.navigator.clipboard
+        && typeof root.navigator.clipboard.writeText === "function") {
+        await root.navigator.clipboard.writeText(value);
+        showNotice("คัดลอกลิงก์แล้ว");
+        return;
+      }
+    } catch (_) { /* fall through to legacy path */ }
+    try {
+      if (doc && typeof doc.createElement === "function" && doc.body
+        && typeof doc.body.appendChild === "function" && typeof doc.execCommand === "function") {
+        const ta = doc.createElement("textarea");
+        ta.value = value;
+        doc.body.appendChild(ta);
+        if (typeof ta.select === "function") ta.select();
+        const ok = doc.execCommand("copy");
+        if (doc.body.removeChild) doc.body.removeChild(ta);
+        else if (ta && typeof ta.remove === "function") ta.remove();
+        if (ok) { showNotice("คัดลอกลิงก์แล้ว"); return; }
+      }
+    } catch (_) { /* fall through to hint */ }
+    showNotice("คัดลอกไม่สำเร็จ เลือกข้อความในกรอบแล้วกด Ctrl+C เองครับ");
+  }
+
+  async function pollTunnelHeartbeat() {
+    let ok = false;
+    try {
+      const stats = await requestJson("/api/jobs/queue");
+      if (stats && typeof stats === "object") ok = true;
+    } catch (_) { /* transient */ }
+    updateTunnelDot(ok);
+  }
+
+  function stopTunnelHeartbeat() {
+    if (tunnelHeartbeatTimer !== null) {
+      try { if (typeof clearInterval === "function") clearInterval(tunnelHeartbeatTimer); } catch (_) { /* noop */ }
+      tunnelHeartbeatTimer = null;
+    }
+  }
+
+  function startTunnelHeartbeat() {
+    stopTunnelHeartbeat();
+    if (doc && doc.visibilityState === "hidden") return;   // paused while hidden
+    if (typeof setInterval !== "function") return;
+    tunnelHeartbeatTimer = setInterval(() => {
+      if (doc && doc.visibilityState === "hidden") return;
+      void pollTunnelHeartbeat().catch(() => {});
+    }, TUNNEL_HEARTBEAT_MS);
+  }
+
   // Header queue pill like /chat: live count of in-flight generations.
   // Counts session messages with an unsettled job (not poller records, so a
   // settled message hides the pill even before its poller loop notices).
@@ -981,6 +1081,7 @@
     renameSession, startSessionRename, toggleSidebar, closeSidebar,
     applyAssistantProfile, rememberActiveAssistantSession, readStoredActiveAssistantSession,
     cancelAssistantJob, refreshAssistantProgress,
+    renderTunnelBar, updateTunnelDot, pollTunnelHeartbeat,
   };
   if (root) root.AssistantChat = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
@@ -2039,7 +2140,22 @@
     if (root && typeof root.addEventListener === "function") root.addEventListener("pagehide", flushOnHide);
     if (doc && typeof doc.addEventListener === "function") {
       doc.addEventListener("visibilitychange", () => {
-        try { if (doc.visibilityState === "hidden") void persist().catch(() => {}); } catch (_) { /* noop */ }
+        try {
+          if (doc.visibilityState === "hidden") {
+            stopTunnelHeartbeat();   // pause heartbeat while hidden
+            void persist().catch(() => {});
+          } else {
+            startTunnelHeartbeat();   // resume heartbeat when visible again
+          }
+        } catch (_) { /* noop */ }
+      });
+    }
+    renderTunnelBar();
+    const tunnelCopy = byId("tunnelCopy");
+    if (tunnelCopy && typeof tunnelCopy.addEventListener === "function") {
+      tunnelCopy.addEventListener("click", () => {
+        const origin = tunnelOrigin();
+        if (origin) void copyTunnelLink(origin);
       });
     }
     const quoteCancel = byId("assistantQuoteCancel");
@@ -2080,6 +2196,7 @@
     const profile = byId("assistantProfileName");
     if (profile) profile.value = profileName;
     bind();
+    startTunnelHeartbeat();
     await Promise.all([loadPresets(), loadSessions()]);
     render(session ? session.messages : []);
     try { await resumeServerAttach(); } catch (_) { /* resume is best-effort */ }

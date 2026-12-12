@@ -124,6 +124,16 @@ body {
   white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
 }
 .chatSidebarEmpty { margin: 0.6rem 0.65rem; font-size: 0.76rem; color: var(--muted); }
+/* Tunnel link bar: sidebar footer with the live share URL + copy button +
+   connection dot. The URL is rendered by JS (never hardcoded). */
+.tunnelBar { display: flex; align-items: center; gap: 0.45rem; padding: 0.55rem 0.7rem 0.7rem; border-top: 1px solid var(--line); font-size: 0.72rem; color: var(--muted); }
+.tunnelLink { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--accent); font-weight: 600; text-decoration: none; }
+.tunnelLink:not([href]) { color: var(--muted); font-weight: 400; }
+.tunnelCopy { flex: none; min-height: 32px; padding: 0.2rem 0.6rem; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--accent); font: inherit; font-size: 0.72rem; font-weight: 700; cursor: pointer; }
+.tunnelCopy[hidden] { display: none; }
+.tunnelDot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #cbd5e1; }
+.tunnelDot.is-ok { background: #16a34a; }
+.tunnelDot.is-dead { background: #b3261e; }
 .chatSidebarToggle {
   display: none; width: 44px; height: 44px; min-width: 44px; padding: 0;
   border: 1px solid var(--line); border-radius: 14px;

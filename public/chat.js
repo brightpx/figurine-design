@@ -387,6 +387,48 @@
     pill.hidden = false;
   }
 
+  // ---- Tunnel link bar (sidebar footer) -------------------------------------
+  // Shows the live share URL when opened through a quick tunnel (hostname
+  // taken from window.location at render time, never hardcoded) or a Thai
+  // hint on localhost. The connection dot mirrors the queue poller:
+  // `is-ok` while polls succeed, `is-dead` once one fails — never a stuck
+  // green dot while offline.
+  function tunnelOrigin() {
+    const loc = root && root.location ? root.location : null;
+    const hostname = loc && typeof loc.hostname === "string" ? loc.hostname : "";
+    if (!hostname || hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") return null;
+    const origin = loc && typeof loc.origin === "string" ? loc.origin : "";
+    if (/^https?:\/\//i.test(origin)) return origin;
+    return "https://" + hostname;
+  }
+
+  function updateTunnelDot(ok) {
+    const dot = byId("tunnelDot");
+    if (!dot || !dot.classList) return;
+    try {
+      if (ok) { dot.classList.remove("is-dead"); dot.classList.add("is-ok"); }
+      else { dot.classList.remove("is-ok"); dot.classList.add("is-dead"); }
+    } catch (_) { /* best effort */ }
+  }
+
+  function renderTunnelBar() {
+    const origin = tunnelOrigin();
+    const link = byId("tunnelLink");
+    if (link) {
+      if (origin) {
+        link.textContent = origin;
+        if (typeof link.setAttribute === "function") link.setAttribute("href", origin);
+        else link.href = origin;
+      } else {
+        link.textContent = "เปิดผ่าน tunnel เพื่อแชร์";
+        if (typeof link.removeAttribute === "function") link.removeAttribute("href");
+        else link.href = "";
+      }
+    }
+    const copy = byId("tunnelCopy");
+    if (copy) copy.hidden = !origin;
+  }
+
   // Inline rename input open anywhere in the DOM -> skip the sidebar refresh.
   function renameInputOpen() {
     if (!doc || typeof doc.querySelector !== "function") return false;
@@ -427,23 +469,26 @@
   }
 
   async function pollQueueOnce() {
-    let stats = null;
+    let ok = false;
     try {
-      stats = await requestJson("/api/jobs/queue");
+      const stats = await requestJson("/api/jobs/queue");
+      if (!stats || typeof stats !== "object") return;
+      const running = Number(stats.running) || 0;
+      const queued = Number(stats.queued) || 0;
+      updateQueuePill({ running, queued });
+      ok = true;
+      if (running + queued > 0) { await refreshQueueSummaries(); return; }
+      // Drain transition: queue idle but a local summary still shows activeJobs.
+      // One self-healing refresh clears stale badges; NOT a loop — if it's
+      // skipped (e.g. rename input open) the condition simply retries next tick.
+      if (sessionList.some((session) =>
+        session && Array.isArray(session.activeJobs) && session.activeJobs.length > 0)) {
+        await refreshQueueSummaries();
+      }
     } catch (_) {
-      return; // transient; leave pill unchanged
-    }
-    if (!stats || typeof stats !== "object") return;
-    const running = Number(stats.running) || 0;
-    const queued = Number(stats.queued) || 0;
-    updateQueuePill({ running, queued });
-    if (running + queued > 0) { await refreshQueueSummaries(); return; }
-    // Drain transition: queue idle but a local summary still shows activeJobs.
-    // One self-healing refresh clears stale badges; NOT a loop — if it's
-    // skipped (e.g. rename input open) the condition simply retries next tick.
-    if (sessionList.some((session) =>
-      session && Array.isArray(session.activeJobs) && session.activeJobs.length > 0)) {
-      await refreshQueueSummaries();
+      // transient; leave pill unchanged
+    } finally {
+      updateTunnelDot(ok);
     }
   }
 
@@ -4456,6 +4501,14 @@
       });
     }
     startQueuePolling();
+    renderTunnelBar();
+    const tunnelCopy = byId("tunnelCopy");
+    if (tunnelCopy && typeof tunnelCopy.addEventListener === "function") {
+      tunnelCopy.addEventListener("click", () => {
+        const origin = tunnelOrigin();
+        if (origin) void copyText(origin);
+      });
+    }
     const composer = byId("chatComposer");
     const input = byId("chatPrompt");
     const attach = byId("chatAttach");
@@ -4586,6 +4639,9 @@
     getPendingMask() { return pendingMask; },
     resendBatchUnit,
     translateDirect,
+    pollQueueOnce,
+    renderTunnelBar,
+    updateTunnelDot,
   };
   if (root) root.ChatUI = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

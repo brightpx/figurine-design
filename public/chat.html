@@ -17,6 +17,11 @@
       <input id="chatProfileName" type="text" maxlength="40" placeholder="ชื่อโปรไฟล์" autocomplete="nickname">
     </label>
     <div id="chatSessionList" class="chatSessionList" role="list" aria-label="แชทที่บันทึกไว้"></div>
+    <div id="tunnelBar" class="tunnelBar" aria-label="ลิงก์แชร์ผ่าน tunnel">
+      <span id="tunnelDot" class="tunnelDot" aria-hidden="true"></span>
+      <a id="tunnelLink" class="tunnelLink" target="_blank" rel="noopener"></a>
+      <button id="tunnelCopy" type="button" class="tunnelCopy" aria-label="คัดลอกลิงก์แชร์">คัดลอก</button>
+    </div>
   </aside>
   <div id="chatSidebarBackdrop" class="chatSidebarBackdrop" aria-hidden="true"></div>
   <div class="chatMain">

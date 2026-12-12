@@ -23,6 +23,16 @@ body { margin:0; font-family:system-ui,"Segoe UI",Tahoma,sans-serif; color:var(-
 .assistantSessionRename { flex:none; width:34px; border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:8px; cursor:pointer; font-size:.85rem; }
 .assistantSessionRenameInput { min-width:0; width:100%; box-sizing:border-box; padding:.2rem .4rem; margin:.1rem 0; border:1px solid var(--accent); border-radius:8px; background:#fff; color:var(--ink); font:inherit; font-size:.84rem; outline:none; }
 .assistantSidebarEmpty { margin:.6rem .1rem; font-size:.76rem; color:var(--muted); }
+/* Tunnel link bar: sidebar footer with the live share URL + copy button +
+   connection dot. The URL is rendered by JS (never hardcoded). */
+.tunnelBar { display:flex; align-items:center; gap:.45rem; padding:.55rem .1rem 0; border-top:1px solid var(--line); font-size:.72rem; color:var(--muted); }
+.tunnelLink { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--accent); font-weight:600; text-decoration:none; }
+.tunnelLink:not([href]) { color:var(--muted); font-weight:400; }
+.tunnelCopy { flex:none; min-height:32px; padding:.2rem .6rem; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--accent); font:inherit; font-size:.72rem; font-weight:700; cursor:pointer; }
+.tunnelCopy[hidden] { display:none; }
+.tunnelDot { flex:none; width:10px; height:10px; border-radius:50%; background:#cbd5e1; }
+.tunnelDot.is-ok { background:#16a34a; }
+.tunnelDot.is-dead { background:#b3261e; }
 .assistantSidebarToggle { display:none; width:44px; height:44px; min-width:44px; padding:0; border:1px solid var(--line); border-radius:14px; background:#fff; color:var(--ink); font-size:1.15rem; line-height:1; cursor:pointer; align-items:center; justify-content:center; }
 .assistantSidebarBackdrop { display:none; }
 .assistantTopRow { display:flex; align-items:center; gap:.5rem; width:100%; }
