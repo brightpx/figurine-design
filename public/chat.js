@@ -3552,6 +3552,290 @@
     }
   }
 
+  const batchContinuing = new Set();   // batch group keys with an active download continuation
+
+  // Single-submit multi-image batch: one POST to /api/generate-batch for all
+  // units (batchTotal > 1, non-3D). Mirrors send()'s bound-session checks,
+  // per-file thumbnail capture, and requirements gate; assigns one jobId +
+  // unitIndex per assistant bubble and polls the single job for all units.
+  async function sendBatch(msgs, files, sessionId) {
+    if (!Array.isArray(msgs) || !msgs.length) return;
+    if (sessionId === null || sessionId === undefined || sessionId === "") return;
+    const stillBound = () =>
+      activeSessionId === sessionId && msgs.every((m) => messages.some((x) => x && x.id === m.id));
+    if (!stillBound()) return;
+    const first = msgs[0];
+    const presetId = String(first.presetId || "").trim();
+    const assistants = msgs.map((m) => assistantFor(m, presetId));
+    if (!presetId) {
+      if (!stillBound()) return;
+      for (const assistant of assistants) {
+        updateMessage(assistant.id, {
+          status: "failed",
+          error: "กำลังโหลดรายชื่อโมเดลหรือยังไม่ได้เลือกโมเดล กรุณาเลือกโมเดลก่อนส่ง",
+        });
+      }
+      return;
+    }
+    try {
+      for (let i = 0; i < msgs.length; i++) {
+        const file = files[i] || null;
+        if (file) {
+          sourceFiles.set(msgs[i].id, file);
+          const thumbnail = await createThumbnail(file);
+          if (!stillBound()) return;
+          if (thumbnail) {
+            msgs[i].imageUrl = thumbnail;
+            updateMessage(msgs[i].id, { imageUrl: thumbnail });
+          }
+        }
+      }
+      const requirements = await requestJson("/api/presets/" + encodeURIComponent(presetId) + "/requirements");
+      if (!stillBound()) return;
+      const missing = Array.isArray(requirements.missing) ? requirements.missing : [];
+      if (missing.length) {
+        for (const assistant of assistants) {
+          updateMessage(assistant.id, {
+            status: "checking",
+            modelRequirements: missing.map((model) => Object.assign({}, model, {
+              percent: 0,
+              status: "waiting",
+            })),
+            downloading: false,
+          });
+        }
+        return;
+      }
+      if (!stillBound()) return;
+      await postBatch(msgs, assistants, files, sessionId);
+      if (!stillBound()) return;
+    } catch (error) {
+      if (!stillBound()) return;
+      for (const assistant of assistants) {
+        updateMessage(assistant.id, { status: "failed", error: errorText(error), modelRequirements: null });
+      }
+    }
+  }
+
+  async function postBatch(msgs, assistants, files, sessionId) {
+    const first = msgs[0];
+    const presetId = String(first.presetId || "");
+    // User-adjustable inference steps: same snapshot rule as postGeneration.
+    const msgSteps = Number(first.steps);
+    const stepsFields = (Number.isFinite(msgSteps) && msgSteps > 0) ? { steps: msgSteps } : {};
+    if (activeSessionId !== sessionId) return;
+    const form = new FormData();
+    for (let i = 0; i < msgs.length; i++) {
+      const file = files[i] || null;
+      if (!file) throw new Error("ไม่พบภาพต้นฉบับของชุดนี้ กรุณาแนบภาพใหม่");
+      form.append("images[]", file, (file && file.name) || ("batch-" + i + ".png"));
+    }
+    form.append("params", JSON.stringify({
+      presetId,
+      prompt: String(first.text || ""),
+      resolution: first.resolution,
+      sessionId,
+      batchTotal: msgs.length,
+      ...(presetId === "qwen-image-21-edit" ? { vividness: vividnessValue() } : {}),
+      ...(isQwenEdit(presetId) ? { cfg: cfgValue() } : {}),
+      ...stepsFields,
+    }));
+    for (const assistant of assistants) {
+      if (activeSessionId !== sessionId) return;
+      updateMessage(assistant.id, { status: "running", error: "" });
+    }
+    const result = await requestJson("/api/generate-batch", { method: "POST", body: form });
+    const jobId = String(result && (result.id || result.jobId) || "");
+    // A switch must not update the now-active session, but the job WAS created
+    // server-side: repair every origin bubble (same pattern as postGeneration's
+    // single repairOriginJobId, one bubble at a time).
+    if (activeSessionId !== sessionId) {
+      if (jobId) {
+        for (const assistant of assistants) {
+          void repairOriginJobId(sessionId, assistant, jobId, result);
+        }
+      }
+      return;
+    }
+    if (!jobId) throw new Error("เซิร์ฟเวอร์ไม่ส่งรหัสงานกลับมา");
+    for (let i = 0; i < assistants.length; i++) {
+      updateMessage(assistants[i].id, {
+        jobId, unitIndex: i, batchJob: true,
+        status: (result && result.status) || "running",
+        queue: result.queue,
+      });
+    }
+    if (activeSessionId !== sessionId) return;
+    // Shrink refresh-loss window: persist the jobIds immediately (same as postGeneration).
+    await flushSave();
+    if (activeSessionId !== sessionId) return;
+    scheduleBatchPoll(jobId, assistants.map((a) => a.id));
+  }
+
+  // Maps one batch unit record onto its assistant bubble. A unit still queued
+  // after the job settled (an earlier sibling failed and aborted the loop) is
+  // resumable: the bubble shows failed with a Thai resume hint, so the
+  // existing per-unit retry button routes to the retry endpoint.
+  function applyBatchUnit(assistantId, job, index) {
+    const message = getMessage(assistantId);
+    if (!message || !job) return;
+    const units = Array.isArray(job.units) ? job.units : [];
+    const unit = units[index] || null;
+    if (!unit) {
+      applyJob(assistantId, job);
+      return;
+    }
+    const jobDone = String(job.status || "") === "done" || String(job.status || "") === "failed";
+    const status = String(unit.status || "");
+    if (status === "done") {
+      updateMessage(assistantId, {
+        status: "done",
+        imageUrl: "/api/jobs/" + encodeURIComponent(job.id) + "/image?index=" + index,
+        error: "",
+      });
+    } else if (status === "failed") {
+      updateMessage(assistantId, {
+        status: "failed",
+        error: String(unit.error || job.error || "งานไม่สำเร็จ"),
+        modelRequirements: null,
+      });
+    } else if (status === "running") {
+      updateMessage(assistantId, { status: "running", queue: job.queue, error: "" });
+    } else if (jobDone) {
+      updateMessage(assistantId, {
+        status: "failed",
+        error: "หยุดรอ — รูปนี้ยังไม่ได้สร้าง กดลองอีกครั้งเพื่อสร้างต่อ",
+        modelRequirements: null,
+      });
+    } else {
+      updateMessage(assistantId, { status: "queued", queue: job.queue, error: "" });
+    }
+  }
+
+  // All assistant bubbles sharing one batch job (bubble order).
+  function batchSiblingIds(assistant) {
+    return messages
+      .filter((m) => m && m.role === "assistant" && String(m.jobId || "") === String(assistant.jobId || "") && m.batchJob)
+      .map((m) => m.id);
+  }
+
+  // Single poll loop for one batch job; maps units[] onto every unit bubble.
+  // Keyed by jobId in activeJobs (same guard as scheduleJobPoll), so N units
+  // never fan out into N loops — also on restore.
+  function scheduleBatchPoll(jobId, assistantIds) {
+    if (!jobId || activeJobs.has(jobId)) return;
+    const sessionId = activeSessionId;
+    const timer = setTimeout(async () => {
+      activeJobs.delete(jobId);
+      if (activeSessionId !== sessionId) return;
+      const live = (assistantIds || []).map((id) => getMessage(id))
+        .filter((m) => m && String(m.jobId || "") === String(jobId));
+      if (!live.length) return;
+      try {
+        const job = await requestJson("/api/jobs/" + encodeURIComponent(jobId));
+        if (activeSessionId !== sessionId) return;
+        if (root && root.ChatContext && typeof root.ChatContext.reconcileJobs === "function") {
+          messages = root.ChatContext.reconcileJobs(messages, { [jobId]: job });
+          persist(messages);
+        }
+        for (const m of live) applyBatchUnit(m.id, job, Number(m.unitIndex) || 0);
+        const terminal = String(job.status || "") === "done" || String(job.status || "") === "failed";
+        if (terminal) {
+          activeJobs.delete(jobId);
+          return;
+        }
+        const units = Array.isArray(job.units) ? job.units : [];
+        const runningUnit = live.find((m) => {
+          const u = units[Number(m.unitIndex) || 0];
+          return u && u.status === "running";
+        });
+        if (runningUnit) {
+          await refreshJobProgress(runningUnit.id, job);
+          if (activeSessionId !== sessionId) return;
+        }
+        scheduleBatchPoll(jobId, assistantIds);
+      } catch (error) {
+        if (activeSessionId !== sessionId) return;
+        const transient = error.status !== 404;
+        const failures = transient ? (pollFailures.get(jobId) || 0) + 1 : 999;
+        if (transient) pollFailures.set(jobId, failures);
+        if (error.status === 404 || failures >= 2) {
+          pollFailures.delete(jobId);
+          for (const m of live) {
+            updateMessage(m.id, {
+              status: "failed",
+              error: error.status === 404 ? "ไม่พบงานนี้บนเซิร์ฟเวอร์ สามารถลองสร้างใหม่ได้" : errorText(error),
+            });
+          }
+          activeJobs.delete(jobId);
+        } else {
+          for (const m of live) {
+            updateMessage(m.id, { error: "เชื่อมต่อใหม่ (" + failures + "/2): " + errorText(error) });
+          }
+          const retry = setTimeout(() => {
+            if (activeSessionId === sessionId) scheduleBatchPoll(jobId, assistantIds);
+          }, 5000);
+          activeJobs.set(jobId, retry);
+        }
+      }
+    }, 3000);
+    activeJobs.set(jobId, timer);
+  }
+
+  // Per-unit retry for batch bubbles: re-runs exactly one unit server-side
+  // and patches that bubble only; the shared batch poll resumes while any
+  // sibling unit is still unsettled.
+  async function retryBatchUnit(assistant, sessionId) {
+    updateMessage(assistant.id, { status: "checking", error: "" });
+    // A failed job can leave a stuck prompt holding XPU memory, but a global
+    // interrupt would also kill another job that is still running: ask the
+    // global queue first like retryMessage does.
+    let globalRunning = 0;
+    try {
+      const stats = await requestJson("/api/jobs/queue");
+      globalRunning = Number(stats && stats.running) || 0;
+    } catch (_) { globalRunning = 0; }
+    if (!globalRunning) {
+      try {
+        await requestJson("/api/comfy/stop", { method: "POST" });
+      } catch (_) { /* stop is best-effort */ }
+    }
+    if (activeSessionId !== sessionId) return;
+    let job;
+    try {
+      job = await requestJson("/api/jobs/" + encodeURIComponent(assistant.jobId) + "/retry",
+        jsonOptions("POST", { index: Number(assistant.unitIndex) || 0 }));
+    } catch (error) {
+      if (activeSessionId !== sessionId) return;
+      updateMessage(assistant.id, { status: "failed", error: errorText(error) });
+      return;
+    }
+    if (activeSessionId !== sessionId) return;
+    if (root && root.ChatContext && typeof root.ChatContext.reconcileJobs === "function") {
+      messages = root.ChatContext.reconcileJobs(messages, { [assistant.jobId]: job });
+      persist(messages);
+    }
+    applyBatchUnit(assistant.id, job, Number(assistant.unitIndex) || 0);
+    if (activeSessionId !== sessionId) return;
+    const terminal = String(job.status || "") === "done" || String(job.status || "") === "failed";
+    const siblings = batchSiblingIds(assistant);
+    if (terminal) {
+      // The job settled: re-map every sibling so resumable-queued units show
+      // their retry hint instead of stale queue text.
+      for (const id of siblings) {
+        const m = getMessage(id);
+        if (m) applyBatchUnit(id, job, Number(m.unitIndex) || 0);
+      }
+    } else if (siblings.some((id) => {
+      const m = getMessage(id);
+      if (!m || m.id === assistant.id) return false;
+      const s = String(m.status || "");
+      return s !== "done" && s !== "failed";
+    })) {
+      scheduleBatchPoll(assistant.jobId, siblings);
+    }
+  }
+
   async function pollModel(messageId, modelId) {
     // Capture the owning session; a switch mid-flight must stop polling.
     const sessionId = activeSessionId;
@@ -3624,6 +3908,30 @@
       if (activeSessionId !== sessionId) return;
       const sourceMessage = getMessage(assistant.sourceMessageId);
       if (!sourceMessage) throw new Error("ไม่พบข้อความต้นทาง");
+      // Batch continuation: one download gate serves the whole group, then the
+      // single-submit path sends every unit at once. A second unit's button
+      // arriving while the first continues must not send twice (group guard).
+      const groupKey = sourceMessage.batch && sourceMessage.batch.group;
+      if (groupKey && outputType(sourceMessage.presetId) !== "model3d") {
+        if (batchContinuing.has(groupKey)) return;
+        batchContinuing.add(groupKey);
+        try {
+          if (activeSessionId !== sessionId) return;
+          const groupMsgs = messages.filter((m) => m && m.role === "user" && m.batch && m.batch.group === groupKey);
+          // Drop every unit's requirements card; the batch proceeds as one.
+          for (const um of groupMsgs) {
+            const ua = messages.find((x) => x && x.role === "assistant" &&
+              String(x.sourceMessageId || "") === String(um.id || ""));
+            if (ua) updateMessage(ua.id, { modelRequirements: null, downloading: false });
+          }
+          if (activeSessionId !== sessionId) return;
+          await sendBatch(groupMsgs, groupMsgs.map((m) => sourceFiles.get(m.id) || null), sessionId);
+        } finally {
+          batchContinuing.delete(groupKey);
+        }
+        if (activeSessionId !== sessionId) return;
+        return;
+      }
       const refreshedAssistant = getMessage(messageId);
       updateMessage(messageId, { modelRequirements: null, downloading: false });
       if (activeSessionId !== sessionId) return;
@@ -3670,6 +3978,13 @@
     const assistant = getMessage(messageId);
     const source = assistant && getMessage(assistant.sourceMessageId);
     if (!source || !assistant || assistant.status !== "failed") return;
+    // Batch units retry in place: exactly one unit re-runs server-side and
+    // only that bubble is patched (never a full resend).
+    const batchIndex = Number(assistant.unitIndex);
+    if (assistant.batchJob && assistant.jobId && Number.isInteger(batchIndex) && batchIndex >= 0) {
+      await retryBatchUnit(assistant, sessionId);
+      return;
+    }
     updateMessage(assistant.id, { status: "checking", error: "" });
     // A failed job can leave a stuck prompt holding XPU memory, but a global
     // interrupt would also kill another job that is still running.
@@ -3830,7 +4145,8 @@
   // `withJobs`. 
   async function reattachFailedRetries(sessionId) {
     const failed = messages.filter((m) => m && typeof m === "object" &&
-      String(m.role || "").toLowerCase() === "assistant" && m.status === "failed" && m.sourceMessageId);
+      String(m.role || "").toLowerCase() === "assistant" && m.status === "failed" && m.sourceMessageId &&
+      !m.batchJob);   // batch units retry in place via the retry endpoint, never by stealing a job
     if (!failed.length) return;
     let pool = [];
     let poolOk = false;
@@ -3994,9 +4310,11 @@
       if (!message || !message.jobId) continue;
       if (message.status === "done" && !message.imageUrl) {
         updateMessage(message.id, {
-          imageUrl: message.type === "model3d"
-            ? "/api/jobs/" + encodeURIComponent(message.jobId) + "/model"
-            : "/api/jobs/" + encodeURIComponent(message.jobId) + "/image",
+          imageUrl: message.batchJob && message.unitIndex !== undefined && message.unitIndex !== null
+            ? "/api/jobs/" + encodeURIComponent(message.jobId) + "/image?index=" + (Number(message.unitIndex) || 0)
+            : message.type === "model3d"
+              ? "/api/jobs/" + encodeURIComponent(message.jobId) + "/model"
+              : "/api/jobs/" + encodeURIComponent(message.jobId) + "/image",
         });
       }
     }
@@ -4016,11 +4334,72 @@
     if (activeSessionId !== sessionId) return [];
     const withJobs = messages.filter((message) => message && message.jobId &&
       message.status !== "done" && message.status !== "failed");
+    // Batch bubbles share one jobId: fetch once per job and map units[] onto
+    // every unit bubble (never N single polls, never non-index imageUrls).
+    const batchGroups = new Map();
+    const singleJobs = [];
+    for (const message of withJobs) {
+      if (message.batchJob && message.jobId) {
+        const key = String(message.jobId);
+        if (!batchGroups.has(key)) batchGroups.set(key, []);
+        batchGroups.get(key).push(message.id);
+      } else {
+        singleJobs.push(message);
+      }
+    }
+    if (activeSessionId !== sessionId) return [];
+    await Promise.all([...batchGroups].map(async ([jobId, assistantIds]) => {
+      try {
+        const job = await requestJson("/api/jobs/" + encodeURIComponent(jobId));
+        if (activeSessionId !== sessionId) return;
+        if (root && root.ChatContext && typeof root.ChatContext.reconcileJobs === "function") {
+          const next = root.ChatContext.reconcileJobs(messages, { [jobId]: job });
+          if (activeSessionId === sessionId) {
+            messages = next;
+            persist(messages);
+          }
+        }
+        for (const aid of assistantIds) {
+          const current = getMessage(aid);
+          if (current) applyBatchUnit(aid, job, Number(current.unitIndex) || 0);
+        }
+        if (job.status === "running" || job.status === "queued") {
+          const units = Array.isArray(job.units) ? job.units : [];
+          const runningUnit = assistantIds.map(getMessage).find((m) => {
+            const u = m && units[Number(m.unitIndex) || 0];
+            return u && u.status === "running";
+          });
+          if (runningUnit) {
+            await refreshJobProgress(runningUnit.id, job);
+            if (activeSessionId !== sessionId) return;
+          }
+          scheduleBatchPoll(jobId, assistantIds);
+        }
+      } catch (error) {
+        if (activeSessionId !== sessionId) return;
+        if (error.status === 404) {
+          for (const aid of assistantIds) {
+            if (getMessage(aid)) {
+              updateMessage(aid, {
+                status: "failed",
+                error: "ไม่พบงานนี้บนเซิร์ฟเวอร์ สามารถลองสร้างใหม่ได้",
+              });
+            }
+          }
+        } else {
+          for (const aid of assistantIds) {
+            if (getMessage(aid)) updateMessage(aid, { error: errorText(error) });
+          }
+          scheduleBatchPoll(jobId, assistantIds);
+        }
+      }
+    }));
+    if (activeSessionId !== sessionId) return [];
     const pendingDownloads = messages.filter((message) => message && message.downloading &&
       Array.isArray(message.modelRequirements) && message.modelRequirements.length);
     if (activeSessionId !== sessionId) return [];
     const resumedDownloads = pendingDownloads.map((message) => resumeModelDownloads(message.id));
-    await Promise.all(withJobs.map(async (message) => {
+    await Promise.all(singleJobs.map(async (message) => {
       try {
         const job = await requestJson("/api/jobs/" + encodeURIComponent(message.jobId));
         if (activeSessionId !== sessionId) return;
@@ -4442,6 +4821,12 @@
     // rules; `stillBound` checks per unit in `send`. Composer clears after fan-out.
     const unitFiles = files.length ? files : [null];
     const batchTotal = unitFiles.length;
+    // Single-submit batch: >1 files with an image/edit preset goes out as ONE
+    // POST to /api/generate-batch (one server job, per-unit progress).
+    // model3d presets keep the exact legacy per-unit fan-out (worker engines).
+    const useBatch = batchTotal > 1 && outputType(presetId) !== "model3d";
+    const batchGroup = useBatch ? newId() : null;
+    const batchSends = [];
 
     try {
       // Capture the owning session at append time (when the user bubble is
@@ -4470,6 +4855,7 @@
         if (unitFile) msg.fileName = unitFile.name;
         if (stepsSnapshot !== null) msg.steps = stepsSnapshot;   // per unit; bound to session+send
         if (batchTotal > 1) msg.batch = { index: unitIndex, total: batchTotal };   // multi-image batch unit
+        if (batchGroup) msg.batch.group = batchGroup;   // single-submit group key (strip rebuild ignores it)
         const assistantId = newId();
         msg.assistantId = assistantId;   // per-unit; `send`→`assistantFor` uses it; session checks gate append
 
@@ -4481,12 +4867,19 @@
         trackBatchUnit(msg, { id: assistantId }, unitFile, unitIndex, batchTotal);
         renderBatchStrip();
 
-        if (canSend) {
+        if (canSend && !useBatch) {
           // mask only in exactly-one-file case
           const unitMask = files.length === 1 ? mask : null;
           const run = () => handler(msg, unitFile, sessionId, unitMask);
           creationChain = creationChain.then(run, run).catch(() => {});
         }
+        if (useBatch) batchSends.push({ msg, unitFile });
+      }
+
+      if (canSend && useBatch) {
+        const units = batchSends.slice();
+        const run = () => sendBatch(units.map((u) => u.msg), units.map((u) => u.unitFile), sessionId);
+        creationChain = creationChain.then(run, run).catch(() => {});
       }
 
       // Composer clears attachments after fan-out.

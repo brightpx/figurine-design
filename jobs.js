@@ -129,7 +129,7 @@ function createJob({ fullBodyPath, facePath, extraPaths = [], heightCm = 10, con
     heightCm: height,
     consentOnline: consentOnline === true,
     engine: normalizedEngine,
-    kind: ["model3d", "image", "edit"].includes(kind) ? kind : "model3d",
+    kind: ["model3d", "image", "edit", "batch"].includes(kind) ? kind : "model3d",
     numChunks: Number(numChunks) || 8000,
     octree: Number(octree) || 256,
     steps: Number(steps) || 20,
@@ -251,6 +251,21 @@ function setFiles(id, { fullBodyPath, facePath, extraPaths } = {}) {
   return getJob(id);
 }
 
+// Batch jobs (kind "batch"): ordered per-unit records for one server job.
+// units: [{index, status, sourcePath?, imageUrl?, error?}]. Additive: other
+// kinds never carry the field.
+function setUnits(id, units) {
+  assertValidId(id);
+  const job = cache.get(id) || loadFromDisk(id);
+  if (!job) {
+    throw new Error(`job not found: ${id}`);
+  }
+  job.units = Array.isArray(units) ? units.map((u) => ({ ...(u || {}) })) : [];
+  job.updatedAt = new Date().toISOString();
+  persist(job);
+  return getJob(id);
+}
+
 function removeJob(id) {
   assertValidId(id);
   cache.delete(id);
@@ -305,6 +320,7 @@ module.exports = {
   queueStats,
   recoverRunningJobs,
   setFiles,
+  setUnits,
   removeJob,
   pruneOldJobs,
   jobDir,

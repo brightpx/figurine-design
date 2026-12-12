@@ -145,6 +145,21 @@ const uploadFields = upload.fields([
   { name: "extra", maxCount: 4 },
 ]);
 
+// Single-prompt multi-image batch: ordered source images + one params JSON.
+// Same per-file rules as chat attachments (image/*, 15MB each, max 10).
+const uploadBatch = multer({
+  dest: STAGING_DIR,
+  limits: { fileSize: 15 * 1024 * 1024, files: 10 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (IMAGE_EXT.has(ext) && file.mimetype && file.mimetype.startsWith("image/")) {
+      cb(null, true);
+    } else {
+      cb(new Error("only image files are allowed"));
+    }
+  },
+}).array("images[]", 10);
+
 // Image-to-prompt caption: one image, generous 25MB cap, HEIC/HEIF accepted
 // (worker/caption.py reads them via pillow-heif). No auto-download.
 const CAPTION_IMAGE_EXT = new Set([
@@ -1042,6 +1057,91 @@ app.post("/api/generate-image", async (req, res) => {
   return res.status(202).json({ id: queued.id, status: "queued", queue: queued.queue });
 });
 
+// Single-prompt multi-image batch: one server job, serial per-unit loop.
+// Multipart images[] (ordered) + params JSON {presetId, prompt, resolution,
+// steps?, sessionId, batchTotal}. Same pre-flight gates as single sends,
+// once per batch before the first prompt: missing-models 409, then VRAM 409.
+app.post("/api/generate-batch", uploadBatch, async (req, res) => {
+  const files = Array.isArray(req.files) ? req.files : [];
+  let params = {};
+  try { params = JSON.parse(req.body.params || "{}"); } catch { /* empty */ }
+  const id = params.presetId || req.body.presetId;
+  const preset = id ? presetCatalog.get(id) : undefined;
+  if (!preset) {
+    recordEvent("generate-batch", `unknown preset: ${id || ""}`, { presetId: id });
+    cleanup(files); return res.status(404).json({ error: "preset has no image workflow" });
+  }
+  // 3D presets stay on the legacy per-unit path (worker engines, not ComfyUI).
+  if (String(preset.mediaType || "").toLowerCase() === "model3d") {
+    recordEvent("generate-batch", `model3d preset rejected: ${preset.id}`, { presetId: id });
+    cleanup(files);
+    return res.status(400).json({ error: "โมเดล 3D ส่งทีละรูปเท่านั้น" });
+  }
+  if (!preset.workflow || preset.unsupported) {
+    recordEvent("generate-batch", `unknown preset: ${id || ""}`, { presetId: id });
+    cleanup(files); return res.status(404).json({ error: "preset has no image workflow" });
+  }
+  if (!files.length) {
+    return res.status(400).json({ error: "images required" });
+  }
+  // Same missing-models gate as the single routes: never queue a batch whose
+  // files are absent (ComfyUI would 400 value_not_in_list on the loader node).
+  const missing = missingModels(preset).missing;
+  if (missing.length) {
+    recordEvent("generate-batch", `missing models: ${missing.map((m) => m.name).join(", ")}`, { presetId: id });
+    cleanup(files);
+    return res.status(409).json({ error: "missing models", missing });
+  }
+  // VRAM pre-check (same order: missing -> vram -> ensure).
+  const needGB = estimateVramGB(preset);
+  const freeGB = await vramFreeGB();
+  if (freeGB !== null && needGB > freeGB) {
+    const suggest = suggestCoolerPresets(preset.id, freeGB);
+    recordEvent("generate-batch", `vram short: need ${needGB}GB, free ${freeGB}GB`, { presetId: id });
+    cleanup(files);
+    return res.status(409).json({ error: "vram-short", needGB, freeGB, suggest });
+  }
+  if (!(await comfy.ensure())) {
+    recordEvent("generate-batch", "ComfyUI backend could not start", { presetId: id });
+    cleanup(files);
+    return res.status(503).json({ error: "ComfyUI จากโค้ด AI Playground ไม่สามารถสตาร์ทได้" });
+  }
+  let job;
+  try {
+    job = jobs.createJob({
+      fullBodyPath: "generated-batch", heightCm: 10, engine: "mock",
+      kind: "batch",
+      preset: preset.id,
+      params: { ...params, ...imageParams(preset.id, params) },
+    });
+  } catch (err) {
+    cleanup(files);
+    return res.status(400).json({ error: err.message });
+  }
+  // Move ordered sources into data/<jobId>/; units reference them by index.
+  try {
+    const jobDir = path.join(DATA_DIR, job.id);
+    fs.mkdirSync(jobDir, { recursive: true });
+    const units = files.map((file, index) => {
+      const ext = path.extname(file.originalname || ".png").toLowerCase() || ".png";
+      const dest = path.join(jobDir, `source-${index}${ext}`);
+      fs.renameSync(file.path, dest);
+      return { index, status: "queued", sourcePath: dest };
+    });
+    jobs.setUnits(job.id, units);
+    cleanup(files.filter((f) => fs.existsSync(f.path) && f.path.startsWith(STAGING_DIR)));
+  } catch (err) {
+    cleanup(files);
+    try { jobs.removeJob(job.id); } catch { /* ignore */ }
+    return res.status(500).json({ error: "cannot stage batch images" });
+  }
+  const created = jobs.getJob(job.id);
+  return res.status(201).json({
+    id: created.id, status: "queued",
+    units: (created.units || []).map((u) => ({ index: u.index, status: u.status })),
+  });
+});
+
 // Image-to-image edit: upload a source photo, run a ComfyUI edit workflow,
 // save the result like a normal generated image.
 // Optional inpaint mask upload (second image) for presets whose workflow has a
@@ -1161,6 +1261,18 @@ app.get("/api/jobs/:id/image", (req, res) => {
   if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
   const job = jobs.getJob(req.params.id);
   if (!job) return res.status(404).json({ error: "job not found" });
+  // Batch per-unit fetch: ?index=N serves image-{N}.png. No index keeps the
+  // exact legacy single behavior (image.png or 404).
+  if (req.query && req.query.index !== undefined) {
+    const n = Number(req.query.index);
+    const units = Array.isArray(job.units) ? job.units : [];
+    if (!Number.isInteger(n) || n < 0 || n >= units.length) {
+      return res.status(404).json({ error: "image not ready" });
+    }
+    const p = batchUnitPath(job.id, n);
+    if (!fs.existsSync(p)) return res.status(404).json({ error: "image not ready" });
+    return res.sendFile(p);
+  }
   const p = path.join(jobs.jobDir(job.id), "image.png");
   if (!fs.existsSync(p)) return res.status(404).json({ error: "image not ready" });
   return res.sendFile(p);
@@ -1383,6 +1495,14 @@ function clampDenoise(value) {
 // Lightning LoRA and runs the official Comfy-Org template (25 steps / cfg 1 /
 // euler / simple); body steps/cfg pass through as a generic preset and the
 // workflow template defaults rule when absent.
+// Server mirror of the chat client's workflowHasLoadImage: a preset consumes
+// a per-unit source image when its workflow has a LoadImage node (the
+// generate-edit route uses the same rule for its inpaint mask default).
+function hasLoadImage(preset) {
+  const workflow = preset && preset.workflow && typeof preset.workflow === "object" ? preset.workflow : {};
+  return Object.values(workflow).some((node) => node && node.class_type === "LoadImage");
+}
+
 function imageParams(presetId, body = {}) {
   const prompt = String(body.prompt || "");
   if (presetId === "qwen-image-21") return { prompt, steps: 4, cfg: 1 };
@@ -1483,6 +1603,158 @@ async function runImageJob(job, preset = presetCatalog.get(job.preset), params =
   } catch (err) {
     // A cancelled job reports the cancel text, never the interrupt/ComfyUI
     // error that the interruption produced.
+    const msg = cancelledJobIds.has(job.id) ? CANCEL_TEXT : String(err && err.message ? err.message : err);
+    jobs.setStatus(job.id, "failed", msg);
+    jobLog.logJob(job.id, "ERROR: " + msg);
+    jobLog.endJobLog(job.id, false);
+  } finally {
+    cancelledJobIds.delete(job.id);
+  }
+  return jobs.getJob(job.id);
+}
+
+// Batch per-unit output file (inside the job dir). Bare image.png is never
+// written for batch jobs, so GET .../image without ?index= keeps legacy
+// single behavior (404 until a single job writes it).
+function batchUnitPath(jobId, index) {
+  return path.join(jobs.jobDir(jobId), `image-${index}.png`);
+}
+
+// Runs exactly one batch unit: stage its source image (edit-style, only when
+// the workflow consumes one), call the same comfy.generate path as single
+// jobs, save image-{index}.png, patch that unit only. Returns the unit.
+// Throws on failure after marking the unit failed (caller decides abort).
+async function runBatchUnit(job, preset, baseParams, index) {
+  const fresh = jobs.getJob(job.id);
+  const units = Array.isArray(fresh.units) ? fresh.units.slice() : [];
+  const unit = units[index] || { index, status: "queued" };
+  const total = units.length;
+  const setUnit = (patch) => {
+    const current = (jobs.getJob(job.id).units || []).slice();
+    current[index] = { ...current[index], index, ...patch };
+    return jobs.setUnits(job.id, current);
+  };
+  if (cancelledJobIds.has(job.id)) {
+    setUnit({ status: "failed", error: CANCEL_TEXT });
+    throw new Error(CANCEL_TEXT);
+  }
+  setUnit({ status: "running", error: "" });
+  const inputDir = path.join(DATA_DIR, "comfy", "input");
+  let unitParams = { ...baseParams };
+  try {
+    // Per-unit source staging mirrors /api/generate-edit: normalize (HEIC),
+    // copy into the ComfyUI input dir, pass inputImage only when the workflow
+    // consumes a source image (same rule as the chat uploadGen branch).
+    if (unit.sourcePath && hasLoadImage(preset)) {
+      fs.mkdirSync(inputDir, { recursive: true });
+      const staged = { path: unit.sourcePath, originalname: path.basename(unit.sourcePath) };
+      const sourcePath = normalizeImage(staged);
+      const ext = path.extname(sourcePath || ".png").toLowerCase() || ".png";
+      const inputName = safeName("edit", `batch${index}-source` + ext);
+      fs.copyFileSync(sourcePath, path.join(inputDir, inputName));
+      if (sourcePath !== unit.sourcePath && sourcePath !== staged.path) {
+        try { fs.rmSync(sourcePath, { force: true }); } catch { /* converted copy only */ }
+      }
+      unitParams.inputImage = inputName;
+    }
+    // No-mask default mirrors /api/generate-edit on mask-consuming presets:
+    // full-BLACK mask at source dims + denoise 0.6 keeps the source anchored.
+    const workflow = preset && preset.workflow && typeof preset.workflow === "object" ? preset.workflow : {};
+    const hasMaskNode = Object.values(workflow).some((n) =>
+      n.class_type === "LoadImage" && /mask/i.test(String((n._meta && n._meta.title) || "")));
+    if (hasMaskNode) {
+      const maskName = safeName("edit", `batch${index}-mask.png`);
+      const maskPath = path.join(inputDir, maskName);
+      const anchor = unit.sourcePath && fs.existsSync(unit.sourcePath) ? unit.sourcePath : null;
+      if (anchor) {
+        fs.mkdirSync(inputDir, { recursive: true });
+        ensureBlackMask(anchor, maskPath);
+        unitParams.maskImage = maskName;
+      }
+      if (unitParams.denoise === undefined || unitParams.denoise === null ||
+        !Number.isFinite(Number(unitParams.denoise))) {
+        unitParams.denoise = 0.6;
+      }
+    }
+    // Same merge as the single routes (spread raw params, then overlay the
+    // normalized ones) so resolution/sessionId survive into the workflow.
+    unitParams = preset.category === "edit-images"
+      ? { ...unitParams, ...editParams(preset.id, unitParams) }
+      : { ...unitParams, ...imageParams(preset.id, unitParams) };
+    const out = await comfy.generate(preset, {
+      ...unitParams, jobId: job.id,
+      isCancelled: () => cancelledJobIds.has(job.id),
+    }, (msg) => jobs.setStatus(job.id, "running", msg));
+    if (cancelledJobIds.has(job.id)) {
+      setUnit({ status: "failed", error: CANCEL_TEXT });
+      throw new Error(CANCEL_TEXT);
+    }
+    const outPath = batchUnitPath(job.id, index);
+    fs.mkdirSync(jobs.jobDir(job.id), { recursive: true });
+    fs.writeFileSync(outPath, out.buffer);
+    jobLog.logJob(job.id, `unit ${index} saved: ${out.filename}`);
+    setUnit({ status: "done", imageUrl: `/api/jobs/${job.id}/image?index=${index}`, error: "" });
+    jobs.setStatus(job.id, "running", `รูปที่ ${index + 1}/${total} เสร็จแล้ว`);
+    return (jobs.getJob(job.id).units || [])[index];
+  } catch (err) {
+    const msg = cancelledJobIds.has(job.id) ? CANCEL_TEXT : String(err && err.message ? err.message : err);
+    setUnit({ status: "failed", error: msg });
+    throw new Error(msg);
+  }
+}
+
+// Runs one queued batch job: serial per-unit loop through runBatchUnit. A
+// failed unit aborts the loop with that unit marked failed; later units stay
+// queued, resumable via POST /api/jobs/:id/retry. The dispatcher calls this
+// only while it is the single active job, so ComfyUI never gets two prompts.
+async function runBatchJob(job, preset = presetCatalog.get(job.preset), params = job.params || {}) {
+  if (!preset || !preset.workflow || preset.unsupported) {
+    cancelledJobIds.delete(job.id);
+    jobs.setStatus(job.id, "failed", `preset has no image workflow: ${job.preset || ""}`);
+    jobLog.endJobLog(job.id, false);
+    return jobs.getJob(job.id);
+  }
+  jobLog.beginJobLog(job.id, {
+    preset: preset.id, prompt: params.prompt, resolution: params.resolution, engine: "xpu",
+    batch: true, units: (job.units || []).length,
+  });
+  try {
+    if (cancelledJobIds.has(job.id)) {
+      jobs.setStatus(job.id, "failed", CANCEL_TEXT);
+      jobLog.logJob(job.id, "ERROR: " + CANCEL_TEXT);
+      jobLog.endJobLog(job.id, false);
+      return jobs.getJob(job.id);
+    }
+    const total = (job.units || []).length;
+    for (let index = 0; index < total; index++) {
+      jobs.setStatus(job.id, "running", `รูปที่ ${index + 1}/${total} กำลังสร้าง...`);
+      try {
+        await runBatchUnit(job, preset, params, index);
+      } catch (err) {
+        const msg = String(err && err.message ? err.message : err);
+        jobLog.logJob(job.id, `ERROR unit ${index}: ${msg}`);
+        break;   // abort: later units stay queued, resumable via retry
+      }
+      if (cancelledJobIds.has(job.id)) break;
+    }
+    if (cancelledJobIds.has(job.id)) {
+      jobs.setStatus(job.id, "failed", CANCEL_TEXT);
+      jobLog.logJob(job.id, "ERROR: " + CANCEL_TEXT);
+      jobLog.endJobLog(job.id, false);
+      return jobs.getJob(job.id);
+    }
+    const end = jobs.getJob(job.id);
+    const units = Array.isArray(end.units) ? end.units : [];
+    if (units.length && units.every((u) => u && u.status === "done")) {
+      jobs.setStatus(job.id, "done", `batch done: ${units.length} images`);
+      jobLog.endJobLog(job.id, true);
+    } else {
+      const failedUnit = units.find((u) => u && u.status === "failed");
+      jobs.setStatus(job.id, "failed",
+        (failedUnit && failedUnit.error) || "บางรูปสร้างไม่สำเร็จ ลองอีกครั้งเฉพาะรูปที่พลาดได้");
+      jobLog.endJobLog(job.id, false);
+    }
+  } catch (err) {
     const msg = cancelledJobIds.has(job.id) ? CANCEL_TEXT : String(err && err.message ? err.message : err);
     jobs.setStatus(job.id, "failed", msg);
     jobLog.logJob(job.id, "ERROR: " + msg);
@@ -1830,6 +2102,72 @@ app.post("/api/jobs/:id/cancel", async (req, res) => {
   return res.json(withQueuedHint(job));
 });
 
+// Batch per-unit retry: re-runs exactly one unit inline and patches that
+// unit only. Refused while the job is running (409, Thai busy text); the
+// serial dispatcher owns running jobs. Re-settles done only when every unit
+// is done, otherwise the job stays failed with the remaining units resumable.
+app.post("/api/jobs/:id/retry", async (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+  const job = jobs.getJob(req.params.id);
+  if (!job) return res.status(404).json({ error: "job not found" });
+  const units = Array.isArray(job.units) ? job.units : [];
+  const index = Number(req.body && req.body.index);
+  if (!Number.isInteger(index) || index < 0 || index >= units.length) {
+    return res.status(404).json({ error: "unit not found" });
+  }
+  if (job.status === "running") {
+    return res.status(409).json({ error: "งานกำลังรันอยู่ กรุณาลองใหม่หลังงานเสร็จ" });
+  }
+  if (job.status === "queued") {
+    return res.status(409).json({ error: "งานอยู่ในคิว กรุณารอให้งานเสร็จก่อน" });
+  }
+  const preset = job.preset ? presetCatalog.get(job.preset) : undefined;
+  if (!preset || !preset.workflow || preset.unsupported) {
+    recordEvent("generate-batch", `unknown preset on retry: ${job.preset || ""}`, { presetId: job.preset });
+    return res.status(404).json({ error: "preset has no image workflow" });
+  }
+  // Same gates as creation: models may have been deleted since the batch ran.
+  const missing = missingModels(preset).missing;
+  if (missing.length) {
+    recordEvent("generate-batch", `missing models on retry: ${missing.map((m) => m.name).join(", ")}`, { presetId: job.preset });
+    return res.status(409).json({ error: "missing models", missing });
+  }
+  const needGB = estimateVramGB(preset);
+  const freeGB = await vramFreeGB();
+  if (freeGB !== null && needGB > freeGB) {
+    recordEvent("generate-batch", `vram short on retry: need ${needGB}GB, free ${freeGB}GB`, { presetId: job.preset });
+    return res.status(409).json({ error: "vram-short", needGB, freeGB, suggest: suggestCoolerPresets(preset.id, freeGB) });
+  }
+  if (!(await comfy.ensure())) {
+    recordEvent("generate-batch", "ComfyUI backend could not start on retry", { presetId: job.preset });
+    return res.status(503).json({ error: "ComfyUI จากโค้ด AI Playground ไม่สามารถสตาร์ทได้" });
+  }
+  try {
+    await runBatchUnit(job, preset, job.params || {}, index);
+  } catch (err) {
+    const after = jobs.getJob(job.id);
+    const states = (after.units || []).map((u) => u && u.status);
+    if (states.length && states.every((s) => s === "done")) {
+      jobs.setStatus(job.id, "done", `batch done: ${states.length} images`);
+      jobLog.endJobLog(job.id, true);
+    } else {
+      jobs.setStatus(job.id, "failed", String(err && err.message ? err.message : err));
+      jobLog.endJobLog(job.id, false);
+    }
+    return res.json(withQueuedHint(jobs.getJob(job.id)));
+  }
+  const after = jobs.getJob(job.id);
+  const states = (after.units || []).map((u) => u && u.status);
+  if (states.length && states.every((s) => s === "done")) {
+    jobs.setStatus(job.id, "done", `batch done: ${states.length} images`);
+    jobLog.endJobLog(job.id, true);
+  } else if (after.status !== "failed") {
+    jobs.setStatus(job.id, "failed", "บางรูปสร้างไม่สำเร็จ ลองอีกครั้งเฉพาะรูปที่พลาดได้");
+    jobLog.endJobLog(job.id, false);
+  }
+  return res.json(withQueuedHint(jobs.getJob(job.id)));
+});
+
 // ลบงาน + ไฟล์รูปทั้งหมดของงานนั้น
 app.delete("/api/jobs/:id", (req, res) => {
   if (!isValidId(req.params.id)) return res.status(400).json({ error: "invalid id" });
@@ -2015,6 +2353,7 @@ function startQueue({ jobs: store, intervalMs = 1000, deps = {} } = {}) {
       j.setStatus(job.id, "running", "queue started");
       try {
         if (job.kind === "model3d") await runModel3d(job);
+        else if (job.kind === "batch") await runBatchJob(job);
         else await runImage(job);
       } catch (err) {
         // The run functions own their normal done/failed status; only rescue
@@ -2063,6 +2402,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  app, start, startQueue, startRunner, imageParams, editParams, normalizeImage, runImageJob, ensureBlackMask,
+  app, start, startQueue, startRunner, imageParams, editParams, normalizeImage, runImageJob, runBatchJob, ensureBlackMask,
   VRAM_HEADROOM_GB, estimateVramGB, suggestCoolerPresets,
 };

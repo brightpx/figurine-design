@@ -4,7 +4,7 @@ const js = fs.readFileSync("public/chat.js", "utf8");
 new Function(js);
 for (const needle of [
   "/api/presets/", "/api/models/download", "/api/models/", "/api/generate-edit",
-  "/api/generate-image", "/api/jobs/", "ChatContext.reconcileJobs", "figurineChat",
+  "/api/generate-image", "/api/generate-batch", "/api/jobs/", "ChatContext.reconcileJobs", "figurineChat",
   "/api/chats",
 ]) assert.ok(js.includes(needle), `chat flow must use ${needle}`);
 assert.ok(js.includes("restore()"), "chat must restore on load");
@@ -390,6 +390,10 @@ function boot(options) {
     if (url.includes("/requirements")) return ok({ missing: [] });
     if (url === "/api/generate-image" || url === "/api/generate-edit" || url === "/api/jobs") {
       return ok({ id: "job-x", status: "queued" });
+    }
+    // Single-prompt batch default: one shared job for every unit.
+    if (url === "/api/generate-batch") {
+      return ok({ id: "job-x", status: "queued", units: [] });
     }
     if (url.startsWith("/api/jobs/")) {
       return ok({ id: "job-x", status: "running", startedAt: new Date(Date.now() - 90000).toISOString() });
@@ -3553,7 +3557,7 @@ function boot(options) {
     };
   }
 
-  // (a) attach 3 -> 3 thumbs; Send -> 3+3 in order; POSTs in order; own blob; same prompt
+  // (a) attach 3 -> 3 thumbs; Send -> 3+3 in order; ONE batch POST with files in order; same prompt
   {
     const preset = editCapablePreset();
     const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
@@ -3586,23 +3590,20 @@ function boot(options) {
     assert.deepEqual(units.map((u) => u.user.fileName), srcNames, "user bubbles in attachment order");
     assert.ok(units.every((u) => u.user.text === "change background to a sunset beach"), "same prompt on each user message");
     assert.ok(units.every((u) => u.assistant), "assistant per unit");
-    // POSTs in attachment order; each FormData carries its OWN file blob (distinct name)
-    const posts = box.calls.filter((c) => c.url === "/api/generate-edit");
-    assert.equal(posts.length, 3, `3 POSTs; got ${posts.length}`);
-    const uploadedNames = posts.map((p) => { const b = p.opts.body.get("fullBody"); return (b && (b.name || b.fileName)) || ""; });
-    // addUpload uses given name
-    const seenNames = posts.map((p) => { const b = p.opts.body.get("fullBody"); return b && b.name ? b.name : (b && b.fileName ? b.fileName : ""); });
-    assert.deepEqual(seenNames.length ? seenNames : uploadedNames, seenNames.length ? seenNames : uploadedNames); // harness
-    // read name from FormData value name if exposed
-    const realNames = posts.map((p) => { const b = p.opts.body.get("fullBody"); return (b && b.name) || (b && b.filename) || (b && b._name) || ""; });
-    void realNames;
-    // distinct stub file identities
-    const blobs = posts.map((p) => p.opts.body.get("fullBody"));
-    assert.equal(new Set(blobs).size, 3, "each POST carries its own file blob (distinct identity)");
-    // prompt text identical on each POST
-    const prompts = posts.map((p) => JSON.parse(p.opts.body.get("params")).prompt);
-    // server gets same prompt + appended <image1>? edit preset without withRef... flux-kontext not qwen; prompt passthrough
-    assert.ok(prompts.every((t) => t === "change background to a sunset beach"), `prompt identical on each POST; got ${JSON.stringify(prompts)}`);
+    // Single submit: exactly ONE POST to /api/generate-batch with the 3 files
+    // in order + one shared prompt in params; zero legacy per-unit POSTs.
+    const posts = box.calls.filter((c) => c.url === "/api/generate-batch" && c.method === "POST");
+    assert.equal(posts.length, 1, `1 batch POST; got ${posts.length}`);
+    const legacy = box.calls.filter((c) =>
+      (c.url === "/api/generate-image" || c.url === "/api/generate-edit") && c.method === "POST");
+    assert.equal(legacy.length, 0, "no legacy per-unit POSTs for a 3-file batch");
+    assert.deepEqual(posts[0].opts.body.getAll("images[]").map((b) => (b && b.name) || ""),
+      srcNames, "images[] in attachment order");
+    // prompt text identical on the one shared submit
+    const params = JSON.parse(posts[0].opts.body.get("params"));
+    // server gets same prompt (edit normalization is server-side for batches)
+    assert.equal(params.prompt, "change background to a sunset beach", `shared prompt on batch params; got ${params.prompt}`);
+    assert.equal(params.batchTotal, 3, "batchTotal in params");
     // batch strip exists
     assert.ok(box.els.chatBatchStrip, "chatBatchStrip element");
     // composer cleared after fan-out
@@ -3610,7 +3611,7 @@ function boot(options) {
     assert.equal(box.sandbox.window.ChatUI.getAttachmentCount(), 0, "composer clears attachments after fan-out");
   }
 
-  // POST order verified separately against persisted per-unit order
+  // POST order verified separately against the single batch submit
   {
     const preset = editCapablePreset();
     const ordered = [];
@@ -3619,10 +3620,9 @@ function boot(options) {
       fetchExtra: (url, fetchOptions) => {
         if (url === "/api/presets") return ok({ presets: [preset] });
         if (url.includes("/requirements")) return ok({ missing: [] });
-        if (url === "/api/generate-edit") {
-          const b = fetchOptions.body.get("fullBody");
-          ordered.push((b && b.name) || "");
-          return ok({ id: "job-" + ordered.length, status: "queued" });
+        if (url === "/api/generate-batch") {
+          for (const f of fetchOptions.body.getAll("images[]")) ordered.push((f && f.name) || "");
+          return ok({ id: "job-batch", status: "queued" });
         }
         return ok({});
       },
@@ -3631,25 +3631,33 @@ function boot(options) {
     box.els.chatModelPicker.value = "flux-kontext-nsfw"; box.els.chatModelPicker.listeners.change(); await flush(4);
     attachImages(box, ["a1.png", "a2.png", "a3.png"]); await flush(4);
     box.els.chatPrompt.value = "x"; box.els.chatComposer.listeners.submit({ preventDefault() {} }); await flush(20);
-    assert.deepEqual(ordered, ["a1.png", "a2.png", "a3.png"], `POSTs in attachment order; got ${ordered}`);
+    assert.deepEqual(ordered, ["a1.png", "a2.png", "a3.png"], `images[] in attachment order; got ${ordered}`);
   }
 
-  // (b) out-of-order completion: unit 2 done before unit 1; per-unit render + per-chip state
+  // (b) per-unit progress from one shared batch job: units[] maps onto bubbles + chips
   {
     const preset = editCapablePreset();
-    const status = { "job-1": "running", "job-2": "done", "job-3": "running" };
-    let postCount = 0;
     const box = boot({
       profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset],
       fetchExtra: (url, fetchOptions) => {
         if (url === "/api/presets") return ok({ presets: [preset] });
         if (url.includes("/requirements")) return ok({ missing: [] });
-        if (url === "/api/generate-edit") { postCount++; return ok({ id: "job-" + postCount, status: "queued" }); }
-        if (url.startsWith("/api/jobs/")) {
-          const id = decodeURIComponent(url.split("/").pop());
-          const st = status[id] || "running";
-          const done = st === "done";
-          return ok({ id, status: st, ...(done ? { imageUrl: "/api/jobs/" + id + "/image" } : {}) });
+        if (url === "/api/generate-batch") {
+          return ok({
+            id: "job-batch", status: "queued",
+            units: [{ index: 0, status: "queued" }, { index: 1, status: "queued" }, { index: 2, status: "queued" }],
+          });
+        }
+        if (url === "/api/jobs/job-batch") {
+          return ok({
+            id: "job-batch", status: "running",
+            queue: { position: 1, remaining: 0, queued: 0, running: 1 },
+            units: [
+              { index: 0, status: "running" },
+              { index: 1, status: "done", imageUrl: "/api/jobs/job-batch/image?index=1" },
+              { index: 2, status: "queued" },
+            ],
+          });
         }
         if (url.includes("/api/comfy/progress")) return ok({});
         return ok({});
@@ -3659,14 +3667,21 @@ function boot(options) {
     box.els.chatModelPicker.value = "flux-kontext-nsfw"; box.els.chatModelPicker.listeners.change(); await flush(4);
     attachImages(box, ["u1.png", "u2.png", "u3.png"]); await flush(4);
     box.els.chatPrompt.value = "x"; box.els.chatComposer.listeners.submit({ preventDefault() {} }); await flush(25);
+    // one shared jobId + unitIndex per bubble
+    const submitted = box.sandbox.window.ChatUI.getMessages().filter((m) => m && m.role === "assistant");
+    assert.equal(submitted.length, 3, "3 unit bubbles");
+    assert.ok(submitted.every((a) => a.jobId === "job-batch"), "all units share the batch jobId");
+    assert.deepEqual(submitted.map((a) => a.unitIndex), [0, 1, 2], "unitIndex per bubble");
     box.timers.run(3100); await flush(15);
     const msgs = box.sandbox.window.ChatUI.getMessages();
     const userImgs = msgs.filter((m) => m.role === "user" && m.type === "image");
     const assistantOf = (u) => msgs.find((x) => x.role === "assistant" && x.sourceMessageId === u.id);
     const a1 = assistantOf(userImgs[0]); const a2 = assistantOf(userImgs[1]); const a3 = assistantOf(userImgs[2]);
     assert.ok(a2 && a2.status === "done" && a2.imageUrl, `unit 2 done + image visible; got ${JSON.stringify(a2)}`);
+    assert.equal(a2.imageUrl, "/api/jobs/job-batch/image?index=1", "unit 2 image is its own per-unit fetch");
     assert.ok(a1 && a1.status !== "done", `unit 1 still progress; got ${a1 && a1.status}`);
     assert.ok(a1.status === "running" || a1.status === "queued" || a1.status === "checking", "unit1 not settled");
+    assert.equal(a3 && a3.status, "queued", "unit 3 still queued");
     // unit 2 image rendered (chatBubbleImage) in its bubble; find rendered
     const host = box.els.chatMessages;
     let foundImg = null;
@@ -3685,7 +3700,7 @@ function boot(options) {
     void foundImg;
   }
 
-  // (c) remove one pending thumb -> only remaining files fan out
+  // (c) remove one pending thumb -> only remaining files go in the one submit
   {
     const preset = editCapablePreset();
     const box = boot({ profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }], presets: [preset] });
@@ -3703,8 +3718,10 @@ function boot(options) {
     assert.equal(after.length, 2, "one pending thumb removed");
     // send
     box.els.chatPrompt.value = "x"; box.els.chatComposer.listeners.submit({ preventDefault() {} }); await flush(20);
-    const posts = box.calls.filter((c) => c.url === "/api/generate-edit");
-    assert.equal(posts.length, 2, `only remaining files fan out; got ${posts.length}`);
+    const posts = box.calls.filter((c) => c.url === "/api/generate-batch" && c.method === "POST");
+    assert.equal(posts.length, 1, `one batch POST; got ${posts.length}`);
+    assert.deepEqual(posts[0].opts.body.getAll("images[]").map((b) => (b && b.name) || ""),
+      ["keep1.png", "keep2.png"], "only remaining files in the submit");
   }
 
   // (d) cap: attaching 11 files -> notice + only first 10 kept
@@ -3721,10 +3738,11 @@ function boot(options) {
     assert.equal(chips.length, 10);
     // which kept: first 10 in attachment order
     const firstNames = (chips || []).map(() => ""); void firstNames;
-    // send -> 10 POSTs
+    // send -> one batch POST carrying all 10 images
     box.els.chatPrompt.value = "x"; box.els.chatComposer.listeners.submit({ preventDefault() {} }); await flush(25);
-    const posts = box.calls.filter((c) => c.url === "/api/generate-edit");
-    assert.equal(posts.length, 10, `only first 10 kept; got ${posts.length}`);
+    const posts = box.calls.filter((c) => c.url === "/api/generate-batch" && c.method === "POST");
+    assert.equal(posts.length, 1, `one batch POST; got ${posts.length}`);
+    assert.equal(posts[0].opts.body.getAll("images[]").length, 10, "all 10 kept images in one submit");
   }
 
   // (e) mask painter hidden with 2+ files even on a mask preset
@@ -3738,10 +3756,12 @@ function boot(options) {
     attachImages(box, ["m2.png"]); await flush(4);   // accumulate to 2 pending
     assert.equal(maskBtn.hidden, true, "mask painter hidden with 2+ files");
     assert.equal(maskBtn.disabled, true);
-    // no mask sent in multi-file case: check generate-edit form has no mask (this preset also has mask node!)
+    // no mask sent in multi-file case: the batch form carries images[] +
+    // params only (this preset also has mask node!)
     box.els.chatPrompt.value = "x"; box.els.chatComposer.listeners.submit({ preventDefault() {} }); await flush(20);
-    const posts = box.calls.filter((c) => c.url === "/api/generate-edit");
+    const posts = box.calls.filter((c) => c.url === "/api/generate-batch" && c.method === "POST");
     assert.ok(posts.length >= 1);
+    assert.equal(posts[0].opts.body.getAll("images[]").length, 2, "both files in the one submit");
     assert.ok(!posts.some((p) => p.opts.body.has("mask")), "no mask sent when 2+ files");
   }
 
