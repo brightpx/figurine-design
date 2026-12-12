@@ -234,7 +234,74 @@ async function modeTests() {
   console.log("figurine-comfy-mode tests PASS");
 }
 
-modeTests().then(
+async function presetsFitTests() {
+  // Task 6: GET /api/presets annotates every entry with numeric `vramGB` and
+  // `fitsNow` (true/false against live free VRAM, null when stats unavailable).
+  const DATA_DIR = path.join(os.tmpdir(), "figurine-presets-fit-" + process.pid);
+  const comfyPath = path.join(ROOT, "comfy.js");
+  const GB = 1024 ** 3;
+  const realComfyEntry = require.cache[comfyPath];
+  const comfyStub = {
+    ensure: async () => true,
+    systemStats: async () => ({
+      devices: [{ name: "xpu:0", torch_vram_total: 16 * GB, torch_vram_free: 8 * GB }],
+    }),
+  };
+  require.cache[comfyPath] = {
+    id: comfyPath, filename: comfyPath, loaded: true,
+    exports: comfyStub, children: [], paths: [],
+  };
+  delete require.cache[path.join(ROOT, "server.js")];
+  delete require.cache[path.join(ROOT, "jobs.js")];
+  const prevDataDir = process.env.DATA_DIR;
+  const prevComfyUrl = process.env.COMFY_URL;
+  process.env.DATA_DIR = DATA_DIR;
+  process.env.COMFY_URL = "http://127.0.0.1:9"; // dead port: never touches real ComfyUI
+  const server = require("../server");
+  const presetCatalog = require("../preset-catalog");
+  const listener = server.start(0);
+  await new Promise((resolve) => listener.once("listening", resolve));
+  const base = `http://127.0.0.1:${listener.address().port}`;
+  try {
+    const res = await fetch(base + "/api/presets");
+    assert.equal(res.status, 200, "presets catalog stays 200, got " + res.status);
+    const byId = new Map((await res.json()).presets.map((p) => [p.id, p]));
+    // manual ~= 13.2GB estimate (over 8GB free) -> too big; sd15 ~= 6.3GB -> fits.
+    const big = byId.get("manual");
+    const small = byId.get("sd15");
+    assert.ok(big, "catalog carries the manual preset");
+    assert.ok(small, "catalog carries the sd15 preset");
+    assert.equal(big.vramGB, server.estimateVramGB(presetCatalog.get("manual")),
+      "13GB preset carries its numeric VRAM cost");
+    assert.equal(typeof big.vramGB, "number", "vramGB is numeric");
+    assert.equal(big.fitsNow, false, "13GB preset does not fit in 8GB free");
+    assert.equal(typeof small.vramGB, "number", "small preset vramGB is numeric");
+    assert.equal(small.fitsNow, true, "small preset fits in 8GB free");
+    // ComfyUI down: stats unavailable -> fitsNow null for both, still 200.
+    comfyStub.systemStats = async () => { throw new Error("ComfyUI down"); };
+    const down = await fetch(base + "/api/presets");
+    assert.equal(down.status, 200, "stats failure never 500s the catalog, got " + down.status);
+    const downById = new Map((await down.json()).presets.map((p) => [p.id, p]));
+    assert.equal(downById.get("manual").fitsNow, null, "unknown stats -> fitsNow null (big)");
+    assert.equal(downById.get("sd15").fitsNow, null, "unknown stats -> fitsNow null (small)");
+    assert.equal(typeof downById.get("manual").vramGB, "number", "vramGB stays numeric when stats are down");
+  } finally {
+    await new Promise((resolve) => listener.close(resolve));
+    if (typeof listener.stopRunner === "function") listener.stopRunner();
+    if (prevDataDir === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = prevDataDir;
+    if (prevComfyUrl === undefined) delete process.env.COMFY_URL;
+    else process.env.COMFY_URL = prevComfyUrl;
+    if (realComfyEntry) require.cache[comfyPath] = realComfyEntry;
+    else delete require.cache[comfyPath];
+    delete require.cache[path.join(ROOT, "server.js")];
+    delete require.cache[path.join(ROOT, "jobs.js")];
+    try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (_) {}
+  }
+  console.log("figurine-presets-fit tests PASS");
+}
+
+(async () => { await modeTests(); await presetsFitTests(); })().then(
   undefined,
   (err) => { console.error(err); process.exit(1); },
 );

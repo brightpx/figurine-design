@@ -2488,6 +2488,24 @@
     } catch (_) { /* storage disabled */ }
   }
 
+  // Smart-picker default: smallest `vramGB` among downloaded presets that
+  // are not known-too-big (`fitsNow !== false`; null = unknown, fail open).
+  // Returns the preset id, or null when nothing qualifies — callers then keep
+  // the legacy behavior (browser default / first usable) untouched.
+  function smallestFittingDownloaded(groups) {
+    let best = null;
+    for (const group of groups || []) {
+      for (const preset of (group && group.presets) || []) {
+        if (!preset || preset.downloaded !== true) continue;
+        if (preset.fitsNow === false) continue;
+        const cost = Number(preset.vramGB);
+        if (!Number.isFinite(cost)) continue;
+        if (!best || cost < best.cost) best = { id: String(preset.id), cost };
+      }
+    }
+    return best ? best.id : null;
+  }
+
   // Single place recents are recorded: selection changes through the native change path.
   function recordRecentSelection(presetId) {
     const id = String(presetId || "");
@@ -2767,7 +2785,9 @@
 
     const nameEl = doc.createElement("span");
     nameEl.className = "chatModelName";
-    nameEl.textContent = displayName; // Thai-safe: textContent, never HTML parsing
+    // Smart-picker fit hint: presets that do not fit current free VRAM gain a
+    // Thai suffix but stay selectable (never disabled, never hidden).
+    nameEl.textContent = displayName + (preset.fitsNow === false ? " ⚠️ แรมอาจไม่พอ" : ""); // Thai-safe: textContent, never HTML parsing
     item.appendChild(nameEl);
 
     const strengthEl = doc.createElement("span");
@@ -4531,6 +4551,13 @@
           optgroup.appendChild(option);
         }
         if (previous && available.has(previous)) picker.value = previous;
+        else {
+          // Smart-picker default: user's recent pick (previous) already won
+          // above; otherwise prefer the smallest fitting downloaded preset.
+          // Nothing qualifying keeps the legacy first-usable fallback as-is.
+          const auto = smallestFittingDownloaded(groups);
+          if (auto && available.has(auto)) picker.value = auto;
+        }
         refreshModelStrength();
       })
       .catch(() => {

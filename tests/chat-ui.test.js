@@ -531,6 +531,7 @@ async function main() {
       "chatApp", "chatMessages", "chatModelPicker", "chatResolution",
       "chatComposer", "chatAttach", "chatAttachButton", "chatPrompt", "chatSend",
       "chatClear", "chatModelStrength",
+      "chatModelButton", "chatModelPanel", "chatModelSearch", "chatModelList",
       "chatSidebar", "chatNewSession", "chatSessionList", "chatSidebarToggle", "chatSidebarBackdrop",
       "chatProfileName",
     ]) {
@@ -861,6 +862,57 @@ async function main() {
   assert.ok(/3000/.test(js), "queue poll interval is 3000ms");
   assert.ok(js.includes("chatSessionRenameInput"), "list refresh checks for open rename input");
   assert.ok(!/innerHTML\s*=\s*[^;]*(title|text|job)/i.test(js), "no innerHTML with user/job data");
+
+  // --- Task 6: smart picker defaults (fitsNow + VRAM cost) --------------------
+  // Fake catalog with sizes: the too-big row gains the ⚠️ suffix and stays
+  // selectable; the auto-selected default is the smallest fitting downloaded
+  // preset (a cheaper NOT-downloaded preset must not win).
+  const fitPresets = [
+    { id: "fit-small", name: "Fit Small", category: "create-images", mediaType: "image", unsupported: false, downloaded: true, vramGB: 4.1, fitsNow: true },
+    { id: "fit-mid", name: "Fit Mid", category: "create-images", mediaType: "image", unsupported: false, downloaded: true, vramGB: 6.3, fitsNow: true },
+    { id: "too-big", name: "Too Big", category: "create-images", mediaType: "image", unsupported: false, downloaded: true, vramGB: 13.2, fitsNow: false },
+    { id: "not-downloaded", name: "Not Downloaded", category: "create-images", mediaType: "image", unsupported: false, downloaded: false, vramGB: 2.0, fitsNow: true },
+  ];
+  function fitFetch(url) {
+    if (url === "/api/presets") return okJson({ presets: fitPresets });
+    if (url === "/api/jobs/queue") return okJson({ running: 0, queued: 0, ids: [] });
+    if (url === "/api/comfy/health") return okJson({});
+    if (String(url).startsWith("/api/jobs")) return okJson([]);
+    throw new Error("unexpected fetch " + url);
+  }
+  function panelNameById(els, id) {
+    for (const group of els.chatModelList.children) {
+      for (const child of group.children || []) {
+        if (child.className === "chatModelItem" &&
+          child.attrs && child.attrs["data-preset-id"] === id) {
+          const nameEl = (child.children || []).find((c) => c.className === "chatModelName");
+          return nameEl ? String(nameEl.textContent || "") : "";
+        }
+      }
+    }
+    return null;
+  }
+  const fitBox = chatSandbox({ presets: fitPresets, history: null, fetchImpl: fitFetch });
+  await flush(); await flush(); await flush(); await flush(); await flush(); await flush();
+  assert.equal(fitBox.els.chatModelPicker.value, "fit-small",
+    "default pick is the smallest fitting downloaded preset");
+  const fitOptions = fitBox.els.chatModelPicker.children.flatMap((g) => g.children);
+  const bigOption = fitOptions.find((o) => o.value === "too-big");
+  assert.ok(bigOption, "too-big preset stays in the picker");
+  assert.equal(bigOption.disabled, false, "too-big row stays selectable (never disabled)");
+  assert.match(panelNameById(fitBox.els, "too-big") || "", /⚠️ แรมอาจไม่พอ/,
+    "too-big row shows the VRAM suffix");
+  for (const id of ["fit-small", "fit-mid", "not-downloaded"]) {
+    const name = panelNameById(fitBox.els, id);
+    assert.ok(name !== null, id + " row renders in the panel");
+    assert.ok(!name.includes("⚠️"), id + " row has no VRAM suffix");
+  }
+  // User's recent pick still wins over the smart default (unchanged behavior).
+  const recentBox = chatSandbox({ presets: fitPresets, history: null, fetchImpl: fitFetch });
+  recentBox.els.chatModelPicker.value = "too-big"; // recent pick lands before the catalog resolves
+  await flush(); await flush(); await flush(); await flush(); await flush(); await flush();
+  assert.equal(recentBox.els.chatModelPicker.value, "too-big",
+    "user recent pick is kept, smart default does not override it");
 
   console.log("figurine-chat-ui tests PASS");
 }

@@ -1399,18 +1399,29 @@ app.get("/api/presets/:id/requirements", (req, res) => {
   return res.json(missingModels(preset));
 });
 
-app.get("/api/presets", (_req, res) => {
+app.get("/api/presets", async (_req, res) => {
   // Additive `downloaded` flag per preset: true iff every required model
   // file is present (same missing-files logic as the requirements endpoint,
   // computed against one catalog snapshot for the whole response).
   // Presets with empty requiredModels (legacy node pipelines, nothing to
   // download) are NOT downloaded — nothing to download is not a downloaded
   // model, and showing the icon for them would be misleading.
+  // Additive VRAM annotations: numeric `vramGB` cost per preset (same
+  // estimate the generate routes gate on) and `fitsNow` against current free
+  // XPU VRAM — null when stats are unavailable. The stats call is best-effort
+  // and never 500s the catalog.
   const installed = modelCatalog.list();
+  let freeGB = null;
+  try {
+    freeGB = await vramFreeGB();
+  } catch {
+    freeGB = null;
+  }
   const presets = presetCatalog.all().map((preset) => {
     const downloaded = (preset.requiredModels || []).length > 0 &&
       missingModels(preset, installed).missing.length === 0;
-    return { ...preset, downloaded };
+    const vramGB = estimateVramGB(preset);
+    return { ...preset, downloaded, vramGB, fitsNow: freeGB === null ? null : vramGB <= freeGB };
   });
   return res.json({ presets });
 });
