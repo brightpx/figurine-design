@@ -194,8 +194,32 @@ async function serverGuardTests() {
   {
     const VRAM_DIR = path.join(os.tmpdir(), "figurine-model-guard-vram-" + process.pid);
     const comfyPath = path.join(ROOT, "comfy.js");
+    const catalogPath = require.resolve("../model-catalog");
     const GB = 1024 ** 3;
     const realComfyEntry = require.cache[comfyPath];
+    const realCatalogEntry = require.cache[catalogPath];
+    // Deterministic installed set: stub modelCatalog.list() (it reads the real
+    // PLAYGROUND_MODELS dir, so the real machine state must not leak in).
+    // Heavy preset + two same-category coolers resolve fully-downloaded;
+    // everything else (incl. ernie-image) resolves missing.
+    const realCatalog = require("../model-catalog");
+    const presetCatalog = require("../preset-catalog");
+    const installedNames = new Set();
+    for (const pid of ["qwen-image-21-edit-bf16", "flux2-klein-4b-edit", "flux2-klein-edit"]) {
+      const p = presetCatalog.get(pid);
+      for (const r of (p && p.requiredModels) || []) installedNames.add(r.model);
+    }
+    const stubList = () => realCatalog.all().map((e) => ({
+      ...e,
+      installed: installedNames.has(e.name),
+      localPath: realCatalog.installedPath(e),
+      sizeMB: 0,
+    }));
+    require.cache[catalogPath] = {
+      id: catalogPath, filename: catalogPath, loaded: true,
+      exports: { ...realCatalog, list: stubList, get: (id) => stubList().find((m) => m.id === id) },
+      children: [], paths: [],
+    };
     delete require.cache[path.join(ROOT, "server.js")];
     delete require.cache[path.join(ROOT, "jobs.js")];
     require.cache[comfyPath] = {
@@ -224,8 +248,19 @@ async function serverGuardTests() {
       assert.ok(typeof body.needGB === "number" && body.needGB > 16, "needGB exceeds free, got " + body.needGB);
       assert.equal(body.freeGB, 16);
       assert.ok(Array.isArray(body.suggest) && body.suggest.length > 0, "cooler suggestions returned");
+      assert.deepEqual(body.suggest, ["flux2-klein-4b-edit", "flux2-klein-edit"],
+        "coolers sorted cheapest-first, got " + JSON.stringify(body.suggest));
       assert.ok(!body.suggest.includes("qwen-image-21-edit-bf16"), "suggest excludes self");
       assert.ok(!body.suggest.includes("colorize"), "suggest excludes unsupported presets");
+
+      // Missing-models gate still wins deterministically (ernie-image is
+      // missing under the stubbed catalog) and stays ahead of the VRAM gate.
+      const missRes = await fetch(vramBase + "/api/generate-image", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ presetId: "ernie-image", prompt: "a fox", resolution: "1024" }),
+      });
+      assert.equal(missRes.status, 409, "stubbed-missing preset -> 409, got " + missRes.status);
+      assert.equal((await missRes.json()).error, "missing models");
 
       // Same preset on /api/generate-edit (multipart) hits the same gate.
       const form = new FormData();
@@ -251,6 +286,8 @@ async function serverGuardTests() {
       delete process.env.DATA_DIR;
       if (realComfyEntry) require.cache[comfyPath] = realComfyEntry;
       else delete require.cache[comfyPath];
+      if (realCatalogEntry) require.cache[catalogPath] = realCatalogEntry;
+      else delete require.cache[catalogPath];
       try { fs.rmSync(VRAM_DIR, { recursive: true, force: true }); } catch (_) {}
     }
   }
