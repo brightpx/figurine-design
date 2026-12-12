@@ -71,6 +71,29 @@
     return last;
   }
 
+  // Deterministic edit-intent verbs for image replies. A reply to a
+  // generated image plus one of these routes to the edit flow without
+  // needing a gen command (asking ABOUT the picture stays chat).
+  const EDIT_COMMANDS = Object.freeze({
+    thai: Object.freeze(["เปลี่ยน", "แก้", "ลบ", "เพิ่ม", "ใส่", "ถอด"]),
+    english: Object.freeze(["change", "edit", "remove", "add", "wear"]),
+  });
+
+  function matchEditCommand(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return false;
+    const lower = raw.toLowerCase();
+    for (const word of EDIT_COMMANDS.thai) {
+      if (word && lower.includes(word.toLowerCase())) return true;
+    }
+    for (const word of EDIT_COMMANDS.english) {
+      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp("(^|[^a-z0-9_])" + escaped + "(?=$|[^a-z0-9_])", "i");
+      if (re.test(lower)) return true;
+    }
+    return false;
+  }
+
   function planSend(input) {
     const opts = input || {};
     const hasImage = !!opts.hasImage;
@@ -1104,7 +1127,7 @@
   async function main() { /* page bootstrap below */ }
 
   const api = {
-    GEN_COMMANDS, matchGenCommand, extractPromptDraft, planSend, combineSentWithDraft,
+    GEN_COMMANDS, matchGenCommand, matchEditCommand, extractPromptDraft, planSend, combineSentWithDraft,
     render, requestChatReply, setReplyTarget, clearReplyTarget, renderQuoteBar, excerpt,
     openSession, createSession, pollJobOnce, trackJob, stopAllJobPollers,
     normalizeProfile, titleFromMessages, uniquifyDerivedTitle, metaText,
@@ -2198,6 +2221,12 @@
       } else if (plan.mode === "generate-draft") {
         generatedPrompt = draftBefore;
         jobPromise = startGenerationJob(generatedPrompt, file || replyImageFile, false);
+      } else if (replyImageFile && matchEditCommand(text)) {
+        // Reply-to-image edit intent without a gen command: same edit
+        // pipeline as image-edit-generate (translate + draft combine).
+        let sentEnglish = await translateToEnglish(text);
+        generatedPrompt = combineSentWithDraft(sentEnglish, draftBefore);
+        jobPromise = startGenerationJob(generatedPrompt, replyImageFile, true);
       }
       // `image-describe`, `chat`, `gen-no-draft`, image+text LLM observation:
       // chat-reply always runs; image+text generation above does NOT wait for LLM.

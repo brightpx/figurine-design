@@ -367,8 +367,8 @@ async function serverTests() {
   await new Promise((resolve) => listener.once("listening", resolve));
   const base = `http://127.0.0.1:${listener.address().port}`;
   try {
-    // Gate order on the batch route: missing-models 409 first, then VRAM 409
-    // (peak over total: the 13.25GB peak exceeds the stubbed 12GB card).
+    // Gate order on the batch route: missing-models 409; no VRAM gate —
+    // even the heavy preset is admitted on the stubbed small card.
     comfyStub.systemStats = async () => ({
       devices: [{ name: "xpu:0", torch_vram_total: 12 * GB, torch_vram_free: 1 * GB }],
     });
@@ -382,8 +382,12 @@ async function serverTests() {
       method: "POST",
       body: batchForm("qwen-image-21-edit-bf16", ["g0.png", "g1.png", "g2.png"], { sessionId: "sess-1" }),
     });
-    assert.equal(vramGate.status, 409, "VRAM gate runs on the batch route");
-    assert.equal((await vramGate.json()).error, "vram-short");
+    assert.equal(vramGate.status, 201, "no VRAM gate on the batch route, got " + vramGate.status);
+    const vramBody = await vramGate.json();
+    assert.equal(vramBody.status, "queued", "heavy preset is admitted");
+    // The admitted probe job runs to completion here so its generate calls
+    // cannot leak into the serial-call counts asserted below.
+    await waitFor(base, vramBody.id, (j) => j.status === "done");
     // model3d presets are rejected with a Thai message, never queued.
     const m3d = await fetch(base + "/api/generate-batch", {
       method: "POST",
@@ -420,11 +424,13 @@ async function serverTests() {
       "/api/jobs/" + created.id + "/image?index=" + i));
     assert.equal(genCalls.length - before, 3, "exactly 3 serial generate calls, one per unit");
     // Per-unit image fetch; bare path keeps legacy single behavior (404 here:
-    // batch jobs store per-unit files, never a legacy image.png).
-    for (const [i, want] of ["png-bytes-0", "png-bytes-1", "png-bytes-2"].entries()) {
+    // batch jobs store per-unit files, never a legacy image.png). Byte
+    // markers are global stub counters, so expectations are relative to the
+    // calls made before this batch started.
+    for (const i of [0, 1, 2]) {
       const img = await fetch(base + "/api/jobs/" + created.id + "/image?index=" + i);
       assert.equal(img.status, 200);
-      assert.equal(Buffer.from(await img.arrayBuffer()).toString(), want);
+      assert.equal(Buffer.from(await img.arrayBuffer()).toString(), "png-bytes-" + (before + i));
     }
     const legacyImg = await fetch(base + "/api/jobs/" + created.id + "/image");
     assert.equal(legacyImg.status, 404, "bare image path stays legacy (no image.png for batch jobs)");
@@ -446,7 +452,7 @@ async function serverTests() {
     const midAfter = Buffer.from(await (await fetch(base + "/api/jobs/" + created.id + "/image?index=1")).arrayBuffer()).toString();
     assert.notEqual(midAfter, midBefore, "retried unit image is replaced");
     const side0 = Buffer.from(await (await fetch(base + "/api/jobs/" + created.id + "/image?index=0")).arrayBuffer()).toString();
-    assert.equal(side0, "png-bytes-0", "other units untouched by retry");
+    assert.equal(side0, "png-bytes-" + before, "other units untouched by retry");
     // A failed unit aborts the loop: later units stay queued, resumable.
     // Fail the SECOND unit of this batch (first call index is genCalls.length).
     comfyStub.failAt = genCalls.length + 1;

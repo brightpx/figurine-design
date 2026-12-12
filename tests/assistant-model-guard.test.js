@@ -188,9 +188,9 @@ async function serverGuardTests() {
     try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (_) {}
   }
 
-  // 4. VRAM pre-check: a heavy fully-downloaded preset vs stubbed tiny free
-  // VRAM -> 409 vram-short with cooler suggestions; ComfyUI-down allows
-  // the request through to the legacy path (never 409).
+  // 4. No VRAM gate: a heavy fully-downloaded preset is admitted even on a
+  // stubbed tiny card (never 409); missing-models still guards, and the
+  // ComfyUI-down path lets the request through to the legacy path.
   {
     const VRAM_DIR = path.join(os.tmpdir(), "figurine-model-guard-vram-" + process.pid);
     const comfyPath = path.join(ROOT, "comfy.js");
@@ -238,16 +238,15 @@ async function serverGuardTests() {
     await new Promise((resolve) => vramListener.once("listening", resolve));
     const vramBase = `http://127.0.0.1:${vramListener.address().port}`;
     try {
-      // Peak-vs-total gate: the 13.25GB peak fits the stubbed 32GB card,
-      // so it queues — only truly over-total presets are refused.
+      // No VRAM gate at all: the 13.25GB peak queues on the stubbed 32GB
+      // card, and even on a 12GB card it is admitted (never 409) — the
+      // serial dispatcher plus pre-gen /free own OOM safety now.
       const res = await fetch(vramBase + "/api/generate-image", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ presetId: "qwen-image-21-edit-bf16", prompt: "a fox", resolution: "1024" }),
       });
-      assert.equal(res.status, 202, "peak fits total VRAM -> queued, got " + res.status);
+      assert.equal(res.status, 202, "no vram gate -> queued, got " + res.status);
       assert.equal((await res.json()).status, "queued");
-      // Same preset on a 12GB card: 13.25GB peak exceeds total -> 409 with
-      // cooler suggestions sorted cheapest-first.
       require.cache[comfyPath].exports.systemStats = async () => ({
         devices: [{ name: "xpu:0", torch_vram_total: 12 * GB, torch_vram_free: 4 * GB }],
       });
@@ -255,19 +254,11 @@ async function serverGuardTests() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ presetId: "qwen-image-21-edit-bf16", prompt: "a fox", resolution: "1024" }),
       });
-      assert.equal(overRes.status, 409, "peak over total VRAM -> 409, got " + overRes.status);
-      const body = await overRes.json();
-      assert.equal(body.error, "vram-short");
-      assert.ok(typeof body.needGB === "number" && body.needGB > 12, "needGB exceeds total, got " + body.needGB);
-      assert.equal(body.totalGB, 12);
-      assert.ok(Array.isArray(body.suggest) && body.suggest.length > 0, "cooler suggestions returned");
-      assert.deepEqual(body.suggest, ["flux2-klein-4b-edit", "flux2-klein-edit"],
-        "coolers sorted cheapest-first, got " + JSON.stringify(body.suggest));
-      assert.ok(!body.suggest.includes("qwen-image-21-edit-bf16"), "suggest excludes self");
-      assert.ok(!body.suggest.includes("colorize"), "suggest excludes unsupported presets");
+      assert.equal(overRes.status, 202, "small card still admits -> queued, got " + overRes.status);
+      assert.equal((await overRes.json()).status, "queued");
 
-      // Missing-models gate still wins deterministically (ernie-image is
-      // missing under the stubbed catalog) and stays ahead of the VRAM gate.
+      // Missing-models gate still guards deterministically (ernie-image is
+      // missing under the stubbed catalog).
       const missRes = await fetch(vramBase + "/api/generate-image", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ presetId: "ernie-image", prompt: "a fox", resolution: "1024" }),
@@ -275,15 +266,12 @@ async function serverGuardTests() {
       assert.equal(missRes.status, 409, "stubbed-missing preset -> 409, got " + missRes.status);
       assert.equal((await missRes.json()).error, "missing models");
 
-      // Same preset on /api/generate-edit (multipart) hits the same gate.
+      // Same preset on /api/generate-edit (multipart) is admitted too.
       const form = new FormData();
       form.append("presetId", "qwen-image-21-edit-bf16");
       form.append("fullBody", new Blob([Buffer.from("x")], { type: "image/png" }), "src.png");
       const editRes = await fetch(vramBase + "/api/generate-edit", { method: "POST", body: form });
-      assert.equal(editRes.status, 409, "edit over-VRAM estimate -> 409, got " + editRes.status);
-      const editBody = await editRes.json();
-      assert.equal(editBody.error, "vram-short");
-      assert.ok(Array.isArray(editBody.suggest) && editBody.suggest.length > 0, "edit cooler suggestions returned");
+      assert.notEqual(editRes.status, 409, "edit route has no vram gate, got " + editRes.status);
 
       // ComfyUI down (no stats): fail-open to the legacy path, never 409.
       require.cache[comfyPath].exports.systemStats = async () => null;

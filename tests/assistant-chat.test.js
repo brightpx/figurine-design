@@ -2132,6 +2132,31 @@ async function replyImageTests() {
     assert.equal(t.editCalls.length, 0, "no edit without an image");
   }
 
+  // 4. Reply + plain edit verb (no gen command): still edits the replied image.
+  {
+    const t = bootReply(imgSeed(), true);
+    await settle(6);
+    t.api.setReplyTarget("m-img");
+    t.prompt.value = "change the shirt to green";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.editCalls.length, 1, "reply + edit verb routes to the edit route");
+    assert.equal(t.imageCalls.length, 0, "no sourceless text-to-image run");
+  }
+
+  // 5. Reply + plain question: no job, chat answer only.
+  {
+    const t = bootReply(imgSeed(), true);
+    await settle(6);
+    t.api.setReplyTarget("m-img");
+    t.prompt.value = "what is in this picture?";
+    t.form.listeners.submit[0]({ preventDefault() {} });
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.editCalls.length, 0, "question about the image must not spawn an edit");
+    assert.equal(t.imageCalls.length, 0, "question about the image must not spawn a create");
+  }
   // 3. Reply to a pruned (unfetchable) image: falls back with a notice.
   {
     const t = bootReply(imgSeed(), false);
