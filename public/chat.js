@@ -127,7 +127,7 @@
   // here and run the official template cfg 1. It also must not reset chatCfg.
   function isQwenEdit(presetId) {
     return presetId === "qwen-image-21-edit" || presetId === "qwen-image-21-edit-25" ||
-      presetId === "qwen-image-21-edit-rapid-nvfp4";
+      presetId === "qwen-image-21-edit-rapid-nvfp4" || presetId === "qwen-image-21-outfit-edit";
   }
 
   function cfgValue() {

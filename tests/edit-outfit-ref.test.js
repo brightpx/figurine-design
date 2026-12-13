@@ -158,6 +158,13 @@ async function main() {
     const once = server.editParams("qwen-image-21-outfit-edit", { prompt: "เปลี่ยนชุดเด็ก" }).prompt;
     const twice = server.editParams("qwen-image-21-outfit-edit", { prompt: once }).prompt;
     assert.equal(twice, once, "guard applies exactly once, got " + twice);
+    // CFG: default 1 (Lightning), explicit 2.5 honored for stronger instruction
+    // following — the chat CFG dropdown flows through params once the client
+    // sends it.
+    assert.equal(server.editParams("qwen-image-21-outfit-edit", { prompt: "x" }).cfg, 1,
+      "outfit-edit defaults to cfg 1");
+    assert.equal(server.editParams("qwen-image-21-outfit-edit", { prompt: "x", cfg: 2.5 }).cfg, 2.5,
+      "outfit-edit honors cfg 2.5");
     // Source endpoint still serves the FIRST source (unchanged).
     const src = await fetch(base + "/api/jobs/" + created.id + "/source");
     assert.equal(src.status, 200, "source endpoint serves the first image, got " + src.status);
