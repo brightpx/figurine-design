@@ -152,6 +152,8 @@ async function main() {
     assert.ok(prompt.includes("<image2>"), "outfit prompt references the outfit image, got " + prompt);
     assert.ok(prompt.includes("Do not add or duplicate any person"),
       "outfit prompt pins single-person transfer, got " + prompt);
+    assert.ok(prompt.includes("Ignore any person, face, or pose in the second image"),
+      "outfit prompt drops the reference person, got " + prompt);
     // Idempotent: re-applying editParams (retry path) must not duplicate it.
     const once = server.editParams("qwen-image-21-outfit-edit", { prompt: "เปลี่ยนชุดเด็ก" }).prompt;
     const twice = server.editParams("qwen-image-21-outfit-edit", { prompt: once }).prompt;

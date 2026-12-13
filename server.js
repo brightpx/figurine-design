@@ -1658,8 +1658,9 @@ function editParams(presetId, params = {}) {
   // both reference subjects into one scene. The fixed guard pins single-person
   // outfit transfer: same person/scene from image 1, only the outfit from
   // image 2. Idempotent (includes-check): the retry path reuses stored params.
-  const OUTFIT_GUARD = "Keep the same single person, pose, and background from the first image. " +
-    "Dress that person in the outfit from the second image. Do not add or duplicate any person.";
+  const OUTFIT_GUARD = "Output exactly one person: the same child, pose, and background from the first image, " +
+    "wearing the outfit from the second image. Ignore any person, face, or pose in the second image, " +
+    "use only its clothing. Do not add or duplicate any person.";
   const withOutfitRefs = (p) => {
     let text = String(p || "");
     if (!text) text = "<image1> <image2>";
