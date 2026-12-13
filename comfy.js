@@ -325,13 +325,25 @@ function buildWorkflow(preset, opts) {
   const prompt = String(opts.prompt || "");
   let changed = 0;
   // A LoadImage whose title marks it as an inpaint mask receives the separate
-  // mask upload, never the source image; everything else gets opts.inputImage.
+  // mask upload, never the source image; a reference-titled second LoadImage
+  // receives opts.refImage when present, everything else gets opts.inputImage.
   const isMaskLoadImage = (node) =>
     /mask/i.test(String((node._meta && node._meta.title) || ""));
+  // Dual-reference outfit edit: the second non-mask LoadImage (the one whose
+  // title matches /reference/i, else the second LoadImage overall) is the
+  // outfit-reference slot — it takes opts.refImage, never the source image.
+  const sourceLoadNodes = Object.values(wf).filter((n) =>
+    n.class_type === "LoadImage" && n.inputs && !isMaskLoadImage(n));
+  const refLoadNode = sourceLoadNodes.find((n) =>
+    /reference/i.test(String((n._meta && n._meta.title) || ""))) ||
+    (sourceLoadNodes.length > 1 ? sourceLoadNodes[1] : null);
   for (const node of Object.values(wf)) {
     if (node.class_type === "LoadImage" && node.inputs) {
       if (isMaskLoadImage(node)) {
         if (opts.maskImage) node.inputs.image = String(opts.maskImage);
+      } else if (node === refLoadNode) {
+        if (opts.refImage) node.inputs.image = String(opts.refImage);
+        else if (opts.inputImage) node.inputs.image = String(opts.inputImage);
       } else if (opts.inputImage) {
         node.inputs.image = String(opts.inputImage);
       }

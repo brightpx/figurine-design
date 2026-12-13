@@ -122,6 +122,62 @@ assert.ok(keLatent && Array.isArray(keLatent.inputs.width) && Array.isArray(keLa
 const keText = Object.values(keWf).filter((n) => n.class_type === "CLIPTextEncode").map((n) => n.inputs.text);
 assert.ok(keText.includes("blue banana"), "flux2-klein-edit prompt must reach CLIPTextEncode");
 
+// Dual-reference outfit edit: the LoadImage whose title matches /reference/i
+// takes opts.refImage while the main slot keeps opts.inputImage.
+const refTitleWf = comfy.buildWorkflow(
+  { workflow: {
+    a: { class_type: "LoadImage", inputs: { image: "" }, _meta: { title: "Load Image" } },
+    b: { class_type: "LoadImage", inputs: { image: "" }, _meta: { title: "Load Reference Image" } },
+  } },
+  { inputImage: "person.png", refImage: "outfit.png" },
+);
+assert.equal(refTitleWf.a.inputs.image, "person.png",
+  "main LoadImage keeps the source image when a reference slot exists");
+assert.equal(refTitleWf.b.inputs.image, "outfit.png",
+  "reference-titled LoadImage receives opts.refImage");
+
+// No /reference/ title: the second LoadImage overall is the reference slot.
+const refSecondWf = comfy.buildWorkflow(
+  { workflow: {
+    a: { class_type: "LoadImage", inputs: { image: "" }, _meta: { title: "Load Image" } },
+    b: { class_type: "LoadImage", inputs: { image: "" }, _meta: { title: "Load Image 2" } },
+  } },
+  { inputImage: "person.png", refImage: "outfit.png" },
+);
+assert.equal(refSecondWf.a.inputs.image, "person.png",
+  "first LoadImage keeps the source image in the fallback split");
+assert.equal(refSecondWf.b.inputs.image, "outfit.png",
+  "second LoadImage overall receives opts.refImage without a title match");
+
+// Missing refImage: single-image path unchanged — both slots get the source.
+const refMissingWf = comfy.buildWorkflow(
+  { workflow: {
+    a: { class_type: "LoadImage", inputs: { image: "" }, _meta: { title: "Load Image" } },
+    b: { class_type: "LoadImage", inputs: { image: "" }, _meta: { title: "Load Reference Image" } },
+  } },
+  { inputImage: "person.png" },
+);
+assert.equal(refMissingWf.a.inputs.image, "person.png",
+  "main LoadImage keeps the source image without a refImage");
+assert.equal(refMissingWf.b.inputs.image, "person.png",
+  "reference slot falls back to the source image without a refImage");
+
+// Mask nodes are never reference slots, even with a matching position.
+const refMaskWf = comfy.buildWorkflow(
+  { workflow: {
+    a: { class_type: "LoadImage", inputs: { image: "" }, _meta: { title: "Load Image" } },
+    m: { class_type: "LoadImage", inputs: { image: "" }, _meta: { title: "Load Mask" } },
+    b: { class_type: "LoadImage", inputs: { image: "" }, _meta: { title: "Load Reference Image" } },
+  } },
+  { inputImage: "person.png", maskImage: "mask.png", refImage: "outfit.png" },
+);
+assert.equal(refMaskWf.a.inputs.image, "person.png",
+  "main LoadImage keeps the source image alongside mask + reference");
+assert.equal(refMaskWf.m.inputs.image, "mask.png",
+  "mask LoadImage still receives the mask image");
+assert.equal(refMaskWf.b.inputs.image, "outfit.png",
+  "reference LoadImage receives opts.refImage alongside a mask");
+
 for (const p of presets) {
   if (!p.workflow) continue;
   const built = comfy.buildWorkflow(p, { prompt: "test", steps: 8, cfg: 1 });

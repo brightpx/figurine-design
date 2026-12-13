@@ -1,0 +1,126 @@
+// tests/edit-outfit-ref.test.js — dual-reference outfit edit: POST
+// /api/generate-edit accepts a second `refImage` file, stages it as
+// edit-*-refimage.<ext> in the ComfyUI input dir, and passes it through
+// job.params.refImage into comfy.generate opts (opts.refImage). Without a
+// refImage the single-image path is unchanged (opts.refImage undefined).
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..");
+
+async function waitForDone(base, id) {
+  for (let i = 0; i < 200; i++) {
+    const res = await fetch(base + "/api/jobs/" + id);
+    if (res.ok) {
+      const job = await res.json();
+      if (job.status === "done" || job.status === "failed") return job;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("job did not settle: " + id);
+}
+
+function editForm(presetId, withRef) {
+  const form = new FormData();
+  // Two distinct PNG payloads: the server must not confuse them.
+  form.append("fullBody", new Blob(["person-photo-bytes"], { type: "image/png" }), "person.png");
+  if (withRef) {
+    form.append("refImage", new Blob(["outfit-reference-bytes"], { type: "image/png" }), "outfit.png");
+  }
+  form.append("presetId", presetId);
+  form.append("params", JSON.stringify({ prompt: "change the outfit", resolution: 1024 }));
+  return form;
+}
+
+async function main() {
+  const DATA_DIR = path.join(os.tmpdir(), "figurine-edit-outfit-ref-" + process.pid);
+  const comfyPath = path.join(ROOT, "comfy.js");
+  const catalogPath = require.resolve("../model-catalog");
+  const GB = 1024 ** 3;
+  const realComfyEntry = require.cache[comfyPath];
+  const realCatalogEntry = require.cache[catalogPath];
+  const realCatalog = require("../model-catalog");
+  const presetCatalog = require("../preset-catalog");
+  const installedNames = new Set();
+  for (const r of (presetCatalog.get("qwen-image-21-outfit-edit").requiredModels || [])) {
+    installedNames.add(r.model);
+  }
+  const stubList = () => realCatalog.all().map((e) => ({
+    ...e,
+    installed: installedNames.has(e.name),
+    localPath: realCatalog.installedPath(e),
+    sizeMB: 0,
+  }));
+  require.cache[catalogPath] = {
+    id: catalogPath, filename: catalogPath, loaded: true,
+    exports: { ...realCatalog, list: stubList, get: (id) => stubList().find((m) => m.id === id) },
+    children: [], paths: [],
+  };
+  const genCalls = [];
+  require.cache[comfyPath] = {
+    id: comfyPath, filename: comfyPath, loaded: true,
+    exports: {
+      ensure: async () => true,
+      systemStats: async () => ({
+        devices: [{ name: "xpu:0", torch_vram_total: 32 * GB, torch_vram_free: 16 * GB }],
+      }),
+      generate: async (preset, opts) => {
+        genCalls.push({ presetId: preset && preset.id, opts: { ...(opts || {}) } });
+        return { filename: "image.png", buffer: Buffer.from("png-bytes-outfit") };
+      },
+    },
+    children: [], paths: [],
+  };
+  delete require.cache[path.join(ROOT, "server.js")];
+  delete require.cache[path.join(ROOT, "jobs.js")];
+  process.env.DATA_DIR = DATA_DIR;
+  const server = require("../server");
+  const listener = server.start(0);
+  await new Promise((resolve) => listener.once("listening", resolve));
+  const base = `http://127.0.0.1:${listener.address().port}`;
+  try {
+    // Dual-image request: both files accepted, refImage flows to ComfyUI opts.
+    const res = await fetch(base + "/api/generate-edit", {
+      method: "POST", body: editForm("qwen-image-21-outfit-edit", true),
+    });
+    assert.equal(res.status, 202, "dual-image edit accepted, got " + res.status);
+    const created = await res.json();
+    const done = await waitForDone(base, created.id);
+    assert.equal(done.status, "done", "dual-image edit settles done");
+    assert.equal(genCalls.length, 1, "one ComfyUI prompt submitted");
+    const opts = genCalls[0].opts;
+    assert.equal(typeof opts.refImage, "string", "opts.refImage is staged, got " + opts.refImage);
+    assert.ok(opts.refImage.endsWith(".png"), "refImage keeps its extension, got " + opts.refImage);
+    assert.notEqual(opts.refImage, opts.inputImage, "refImage differs from inputImage");
+    const stagedRef = path.join(DATA_DIR, "comfy", "input", path.basename(opts.refImage));
+    assert.ok(fs.existsSync(stagedRef), "staged refImage file exists: " + stagedRef);
+    // Source endpoint still serves the FIRST source (unchanged).
+    const src = await fetch(base + "/api/jobs/" + created.id + "/source");
+    assert.equal(src.status, 200, "source endpoint serves the first image, got " + src.status);
+    // Missing refImage: single-image path unchanged.
+    const res2 = await fetch(base + "/api/generate-edit", {
+      method: "POST", body: editForm("qwen-image-21-outfit-edit", false),
+    });
+    assert.equal(res2.status, 202, "single-image edit accepted, got " + res2.status);
+    const created2 = await res2.json();
+    await waitForDone(base, created2.id);
+    assert.equal(genCalls[1].opts.refImage, undefined,
+      "no refImage upload means no opts.refImage, got " + genCalls[1].opts.refImage);
+  } finally {
+    await new Promise((resolve) => listener.close(resolve));
+    if (typeof listener.stopRunner === "function") listener.stopRunner();
+    delete process.env.DATA_DIR;
+    if (realComfyEntry) require.cache[comfyPath] = realComfyEntry;
+    else delete require.cache[comfyPath];
+    if (realCatalogEntry) require.cache[catalogPath] = realCatalogEntry;
+    else delete require.cache[catalogPath];
+    try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
+main().then(
+  () => console.log("figurine-edit-outfit-ref tests PASS"),
+  (err) => { console.error(err); process.exit(1); },
+);

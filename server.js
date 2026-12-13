@@ -1143,13 +1143,16 @@ app.post("/api/generate-batch", uploadBatch, async (req, res) => {
 // Optional inpaint mask upload (second image) for presets whose workflow has a
 // mask LoadImage (mask-consuming presets); existing single-image requests
 // are unchanged. Field name "mask"; PC's second image input ("extra") is
-// forwarded to it.
-app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 }, { name: "mask", maxCount: 1 }]), async (req, res) => {
+// forwarded to it. Dual-reference outfit edit: an optional second `refImage`
+// upload is staged next to the source and passed as params.refImage;
+// buildWorkflow maps it onto the second non-mask LoadImage node.
+app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 }, { name: "mask", maxCount: 1 }, { name: "refImage", maxCount: 1 }]), async (req, res) => {
   const id = req.body && req.body.presetId;
   const preset = id ? presetCatalog.get(id) : undefined;
   const fullBody = req.files && req.files.fullBody && req.files.fullBody[0];
   const maskFile = req.files && req.files.mask && req.files.mask[0];
-  const staged = [fullBody, maskFile].filter(Boolean);
+  const refFile = req.files && req.files.refImage && req.files.refImage[0];
+  const staged = [fullBody, maskFile, refFile].filter(Boolean);
   if (!preset || !preset.workflow || preset.unsupported) {
     recordEvent("generate-edit", `unknown edit preset: ${id || ""}`, { presetId: id });
     cleanup(staged); return res.status(404).json({ error: "edit preset not found" });
@@ -1222,6 +1225,19 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
       params.denoise = 0.6;
     }
   }
+  // Second reference image (outfit edit): staged next to the source, never
+  // overwrites it; flows via job.params.refImage into comfy.generate opts.
+  // Absent on single-image requests — that path is unchanged.
+  let refName = null;
+  if (refFile) {
+    let refSrc;
+    try { refSrc = normalizeImage(refFile); }
+    catch (err) { cleanup(staged); return res.status(400).json({ error: err.message }); }
+    const rext = path.extname(refSrc || ".png").toLowerCase() || ".png";
+    refName = safeName("edit", "refimage" + rext);
+    try { fs.copyFileSync(refSrc, path.join(inputDir, refName)); }
+    catch { cleanup(staged); return res.status(500).json({ error: "cannot stage reference image" }); }
+  }
   // Qwen-Image-2.1 reference edits break exactly at a 1024x1024 reference
   // (64x64 latent) on this XPU box (verified across denoise/steps/cache
   // variants); steer just that case to the verified-clean 768 budget.
@@ -1238,7 +1254,7 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
   try {
     job = jobs.createJob({
       fullBodyPath: "edited-image", heightCm: 10, engine: "mock", kind: "edit",
-      preset: preset.id, params: { ...params, inputImage: inputName, ...(maskName ? { maskImage: maskName } : {}) },
+      preset: preset.id, params: { ...params, inputImage: inputName, ...(maskName ? { maskImage: maskName } : {}), ...(refName ? { refImage: refName } : {}) },
     });
   } catch (err) {
     return res.status(400).json({ error: err.message });
