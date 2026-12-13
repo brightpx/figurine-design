@@ -1994,13 +1994,15 @@
     return presets.find((p) => p && p.category === "create-images" && isPresetRunnable(p)) || current || null;
   }
 
-  async function createJob(prompt, file, forceImage, replyToId, refFile) {
+  async function createJob(prompt, file, forceImage, replyToId, refFile = null) {
     const sessionId = session && session.id;
     const sourceMarker = { source: "assistant", sourceChannel: "assistant", assistant: true, sessionId };
     const resolution = selectedResolution();
     const imageFile = file || pendingFile;   // current image; session image-context retains prior captions
     // Outfit reference rides only with a main image (Task 2 `refImage` field).
-    const refImageFile = (refFile || pendingRefFile) || null;
+    // Explicit parameter only: never fall back to the pendingRefFile global,
+    // so a stale reference from an earlier Gen cannot ride along uninvited.
+    const refImageFile = refFile || null;
     const replyExtra = replyToId ? { replyTo: String(replyToId) } : {};
     if (forceImage || file || imageFile) {
       const preset = pickEditPreset();
@@ -2145,6 +2147,8 @@
     showNotice("");
     attachFresh = false;   // the picked file is consumed by this explicit generation
     attachRefFresh = false;   // the picked reference is consumed alongside it
+    pendingRefFile = null;   // consumed like send(): no stale ref rides the next Gen
+    updateRefChip();
     showPendingBubble("กำลังประมวลผล...", "chat");
     try {
       // A Gen press while quoting a generated image edits THAT image when
