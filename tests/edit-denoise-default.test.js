@@ -1,7 +1,7 @@
-// tests/edit-denoise-default.test.js — mask-less edit presets must default to
-// a source-anchored denoise instead of the workflow's full repaint (1.0).
-// A caller-provided denoise always wins. Few-step distilled presets keep
-// their design-point denoise 1, and square-1024 Qwen references steer to 768.
+// tests/edit-denoise-default.test.js — mask-less edit presets pass no
+// denoise unless the caller gives one (the workflow default of 1 applies).
+// Caller-provided denoise always wins. Square-1024 Qwen references steer
+// to the 768 budget.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -131,7 +131,8 @@ async function main() {
   await new Promise((resolve) => listener.once("listening", resolve));
   const base = `http://127.0.0.1:${listener.address().port}`;
   try {
-    // No caller denoise on a mask-less edit preset: source-anchored default.
+    // No caller denoise on a mask-less edit preset: no override, the
+    // workflow default (1.0) applies.
     const res = await fetch(base + "/api/generate-edit", {
       method: "POST", body: editForm("qwen-image-21-edit-bf16"),
     });
@@ -140,8 +141,8 @@ async function main() {
     const done = await waitForDone(base, created.id);
     assert.equal(done.status, "done", "edit job settles done");
     assert.equal(genCalls.length, 1, "one ComfyUI prompt submitted");
-    assert.equal(genCalls[0].opts.denoise, 0.6,
-      "mask-less edit defaults to source-anchored denoise 0.6, got " + genCalls[0].opts.denoise);
+    assert.equal(genCalls[0].opts.denoise, undefined,
+      "mask-less edit passes no denoise (workflow default applies), got " + genCalls[0].opts.denoise);
     // Explicit caller denoise wins over the default.
     const res2 = await fetch(base + "/api/generate-edit", {
       method: "POST", body: editForm("qwen-image-21-edit-bf16", { denoise: 0.9 }),
@@ -161,8 +162,8 @@ async function main() {
     try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (_) {}
   }
 
-  // Few-step distilled presets keep their design-point denoise 1 (no 0.6
-  // default), and square-1024 Qwen sources steer to the 768 budget.
+  // Distilled presets (Kontext here) also pass no denoise: nothing overrides
+  // the workflow default. Square-1024 Qwen sources steer to the 768 budget.
   {
     const DATA2_DIR = path.join(os.tmpdir(), "figurine-edit-distilled-" + process.pid);
     const installed2 = new Set();
@@ -278,7 +279,7 @@ async function main() {
       assert.equal(genCalls3.length, 1, "one ComfyUI prompt submitted");
       assert.equal(genCalls3[0].opts.resolution, 768,
         "square-1024 Qwen reference steers to the 768 budget, got " + genCalls3[0].opts.resolution);
-      assert.equal(genCalls3[0].opts.denoise, 0.6, "denoise default still applies");
+      assert.equal(genCalls3[0].opts.denoise, undefined, "no denoise default (workflow 1.0 applies)");
     } finally {
       await new Promise((resolve) => listener3.close(resolve));
       if (typeof listener3.stopRunner === "function") listener3.stopRunner();
