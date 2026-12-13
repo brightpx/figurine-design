@@ -1654,6 +1654,24 @@ function editParams(presetId, params = {}) {
   // <image1> handling. Chat (public/chat.js isQwenEdit) deliberately does NOT
   // include this id, so chat sends no cfg 1/2.5 override; template cfg 1 holds.
   if (presetId === "qwen-image-21-edit-bf16") return { ...params, prompt: withRef(params.prompt) };
+  // Outfit edit (dual reference): vague prompts ("เปลี่ยนชุด") let Qwen merge
+  // both reference subjects into one scene. The fixed guard pins single-person
+  // outfit transfer: same person/scene from image 1, only the outfit from
+  // image 2. Idempotent (includes-check): the retry path reuses stored params.
+  const OUTFIT_GUARD = "Keep the same single person, pose, and background from the first image. " +
+    "Dress that person in the outfit from the second image. Do not add or duplicate any person.";
+  const withOutfitRefs = (p) => {
+    let text = String(p || "");
+    if (!text) text = "<image1> <image2>";
+    else {
+      if (!text.includes("<image1>")) text += " <image1>";
+      if (!text.includes("<image2>")) text += " <image2>";
+    }
+    return text.includes(OUTFIT_GUARD) ? text : text + " " + OUTFIT_GUARD;
+  };
+  if (presetId === "qwen-image-21-outfit-edit") {
+    return { ...params, prompt: withOutfitRefs(params.prompt), steps: 4, cfg: pickCfg(1) };
+  }
   // Qwen-Image-Edit-Rapid-AIO v23 NVFP4: author guidance CFG 1, 4-step Rapid;
   // cfg 1 or 2.5 selectable, default 1; EditPlus takes images as separate
   // inputs so NO <image1> prompt suffix is added. No vividness wiring.

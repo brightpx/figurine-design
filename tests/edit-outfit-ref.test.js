@@ -146,6 +146,16 @@ async function main() {
     assert.notEqual(opts.refImage, opts.inputImage, "refImage differs from inputImage");
     const stagedRef = path.join(DATA_DIR, "comfy", "input", path.basename(opts.refImage));
     assert.ok(fs.existsSync(stagedRef), "staged refImage file exists: " + stagedRef);
+    // Outfit guard: vague prompts must still pin single-person outfit transfer.
+    const prompt = String(genCalls[0].opts.prompt || "");
+    assert.ok(prompt.includes("<image1>"), "outfit prompt references the person image, got " + prompt);
+    assert.ok(prompt.includes("<image2>"), "outfit prompt references the outfit image, got " + prompt);
+    assert.ok(prompt.includes("Do not add or duplicate any person"),
+      "outfit prompt pins single-person transfer, got " + prompt);
+    // Idempotent: re-applying editParams (retry path) must not duplicate it.
+    const once = server.editParams("qwen-image-21-outfit-edit", { prompt: "เปลี่ยนชุดเด็ก" }).prompt;
+    const twice = server.editParams("qwen-image-21-outfit-edit", { prompt: once }).prompt;
+    assert.equal(twice, once, "guard applies exactly once, got " + twice);
     // Source endpoint still serves the FIRST source (unchanged).
     const src = await fetch(base + "/api/jobs/" + created.id + "/source");
     assert.equal(src.status, 200, "source endpoint serves the first image, got " + src.status);
