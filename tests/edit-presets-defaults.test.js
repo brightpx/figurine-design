@@ -111,6 +111,18 @@ const SUPPORTED = [
     ],
   },
   {
+    id: "qwen-image-21-outfit-edit",
+    modelClass: "Qwen-Image-2.1 distilled (4-step Lightning LoRA, dual-image outfit edit)",
+    requiredNodes: ["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoaderModelOnly",
+      "TextEncodeQwenImage21", "QwenImage21Cache", "KSampler", "VAEDecode", "LoadImage", "SaveImage"],
+    loaders: ["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoaderModelOnly"],
+    checks: [
+      { name: "steps", setting: { name: "steps" }, node: "KSampler", field: "steps", value: 4 },
+      { name: "cfg", setting: { name: "cfg", value: "1" }, node: "KSampler", field: "cfg", value: 1 },
+      { name: "denoise", node: "KSampler", field: "denoise", value: 1, workflowOnly: true },
+    ],
+  },
+  {
     id: "sketchtophoto-hd",
     modelClass: "SDXL (Juggernaut XL) + Canny ControlNet img2img",
     requiredNodes: ["CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "EmptyLatentImage",
@@ -147,6 +159,7 @@ const ASPECT = {
   "qwen-image-21-edit": "budget",
   "qwen-image-21-edit-25": "budget",
   "qwen-image-21-edit-bf16": "budget",
+  "qwen-image-21-outfit-edit": "budget",
   "sketchtophoto-hd": "linked",
   "upscale": "scale-by",
 };
@@ -186,6 +199,7 @@ function main() {
     "colorize", "copyface", "flux-kontext", "flux-kontext-nsfw", "flux2-klein-4b-edit", "flux2-klein-edit",
     "inpaint", "outpaint", "qwen-image-21-edit",
     "qwen-image-21-edit-25", "qwen-image-21-edit-bf16", "qwen-image-21-edit-rapid-nvfp4",
+    "qwen-image-21-outfit-edit",
     "sketchtophoto-hd", "upscale",
   ], "in-scope table must cover every edit-images preset in the task");
 
@@ -414,6 +428,19 @@ function main() {
         assert.deepEqual(n.width, [sizingId, 0], `flux2-klein-4b-edit: ${cls} width links GetImageSize`);
         assert.deepEqual(n.height, [sizingId, 1], `flux2-klein-4b-edit: ${cls} height links GetImageSize`);
       }
+    }
+
+    // qwen-image-21-outfit-edit: dual-image outfit edit — a second LoadImage
+    // node "13" feeds images.image_2 of the same TextEncodeQwenImage21 node;
+    // image_1 stays wired to the source LoadImage node "6".
+    if (spec.id === "qwen-image-21-outfit-edit") {
+      assert.ok(ofType(wf, "LoadImage").length >= 2,
+        "qwen-image-21-outfit-edit: needs at least 2 LoadImage nodes (source + reference)");
+      const enc21 = ofType(wf, "TextEncodeQwenImage21")[0];
+      assert.deepEqual(enc21.inputs["images.image_1"], ["6", 0],
+        "qwen-image-21-outfit-edit: images.image_1 must still reference node 6");
+      assert.deepEqual(enc21.inputs["images.image_2"], ["13", 0],
+        "qwen-image-21-outfit-edit: images.image_2 must reference node 13");
     }
 
     // Hostile square resolution ("1024x1024", the worst case a chat default
