@@ -3,12 +3,49 @@
 // edit-*-refimage.<ext> in the ComfyUI input dir, and passes it through
 // job.params.refImage into comfy.generate opts (opts.refImage). Without a
 // refImage the single-image path is unchanged (opts.refImage undefined).
+// Steering keys off the PERSON image only, never the ref: a square-1024
+// person photo steers to the 768 budget even with a ref present, and a
+// square-1024 ref alone never moves the budget.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const zlib = require("node:zlib");
 
 const ROOT = path.join(__dirname, "..");
+
+// Minimal valid PNG bytes with the given IHDR dims (the app reads dims,
+// never decodes uploads in these tests).
+function crc32Table() {
+  const t = new Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+}
+const CRC_TABLE = crc32Table();
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function chunk(type, data) {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const td = Buffer.from(type, "ascii");
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([td, data])));
+  return Buffer.concat([len, td, data, crc]);
+}
+function fakePng(w, h) {
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; ihdr[9] = 2;
+  const scan = Buffer.alloc(1 + w * 3, 0);
+  const idat = zlib.deflateSync(Buffer.concat([scan]));
+  return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", Buffer.alloc(0))]);
+}
 
 async function waitForDone(base, id) {
   for (let i = 0; i < 200; i++) {
@@ -28,6 +65,19 @@ function editForm(presetId, withRef) {
   form.append("fullBody", new Blob(["person-photo-bytes"], { type: "image/png" }), "person.png");
   if (withRef) {
     form.append("refImage", new Blob(["outfit-reference-bytes"], { type: "image/png" }), "outfit.png");
+  }
+  form.append("presetId", presetId);
+  form.append("params", JSON.stringify({ prompt: "change the outfit", resolution: 1024 }));
+  return form;
+}
+
+// Same shape with real decodable dims: the steering decision reads the
+// PERSON (fullBody) IHDR dims, never the ref dims.
+function editFormDims(presetId, personW, personH, refW, refH, withRef) {
+  const form = new FormData();
+  form.append("fullBody", new Blob([fakePng(personW, personH)], { type: "image/png" }), "person.png");
+  if (withRef) {
+    form.append("refImage", new Blob([fakePng(refW, refH)], { type: "image/png" }), "outfit.png");
   }
   form.append("presetId", presetId);
   form.append("params", JSON.stringify({ prompt: "change the outfit", resolution: 1024 }));
@@ -108,6 +158,30 @@ async function main() {
     await waitForDone(base, created2.id);
     assert.equal(genCalls[1].opts.refImage, undefined,
       "no refImage upload means no opts.refImage, got " + genCalls[1].opts.refImage);
+    // Steering keys off the PERSON image even with a ref present: square
+    // 1024x1024 person + square 1024x1024 ref steers to the 768 budget.
+    const res3 = await fetch(base + "/api/generate-edit", {
+      method: "POST", body: editFormDims("qwen-image-21-outfit-edit", 1024, 1024, 1024, 1024, true),
+    });
+    assert.equal(res3.status, 202, "square-person dual edit accepted, got " + res3.status);
+    const created3 = await res3.json();
+    await waitForDone(base, created3.id);
+    assert.equal(genCalls[2].opts.resolution, 768,
+      "square-1024 person steers to 768 with a ref present, got " + genCalls[2].opts.resolution);
+    assert.equal(typeof genCalls[2].opts.refImage, "string",
+      "refImage still flows when steering applies, got " + genCalls[2].opts.refImage);
+    // A square 1024x1024 REF image alone never moves the budget: non-square
+    // person + square ref keeps the requested 1024.
+    const res4 = await fetch(base + "/api/generate-edit", {
+      method: "POST", body: editFormDims("qwen-image-21-outfit-edit", 672, 1024, 1024, 1024, true),
+    });
+    assert.equal(res4.status, 202, "non-square-person dual edit accepted, got " + res4.status);
+    const created4 = await res4.json();
+    await waitForDone(base, created4.id);
+    assert.equal(genCalls[3].opts.resolution, 1024,
+      "square ref must not move the budget for a non-square person, got " + genCalls[3].opts.resolution);
+    assert.equal(typeof genCalls[3].opts.refImage, "string",
+      "refImage still flows when steering does not apply, got " + genCalls[3].opts.refImage);
   } finally {
     await new Promise((resolve) => listener.close(resolve));
     if (typeof listener.stopRunner === "function") listener.stopRunner();
