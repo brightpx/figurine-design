@@ -4825,6 +4825,35 @@ function boot(options) {
       assert.equal(genUrls(box).length, 0, "rejected attach must not POST any generation");
     }
 
+    // (d2) non-image smuggled into the SECOND slot -> submit-time pair[1]
+    // backstop fires the same Thai type error with zero POSTs. The
+    // attach-change filter would reject this via the UI, so bypass it by
+    // attaching 2 valid images then corrupting the pending second file's
+    // type (programmatic pendingFiles-equivalent covering chat.js:5085
+    // pair[1] validation, unreachable through the picker alone).
+    {
+      const box = boot({
+        profile: "",
+        sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+        presets: [dualPreset],
+      });
+      await flush(10);
+      box.els.chatModelPicker.value = "outfit-edit";
+      box.els.chatPrompt.value = "เปลี่ยนชุด";
+      box.els.chatAttach.files = [imgBlob("person.png"), imgBlob("outfit.png")];
+      box.els.chatAttach.listeners.change();
+      await flush(4);
+      assert.equal(box.sandbox.window.ChatUI.getAttachmentCount(), 2,
+        "setup must hold 2 pending images before corrupting the second slot");
+      const pending = box.sandbox.window.ChatUI.getAttachments();
+      Object.defineProperty(pending[1], "type", { value: "text/plain", configurable: true });
+      box.els.chatComposer.listeners.submit({ preventDefault() {} });
+      await flush(20);
+      assert.ok(String(box.note.textContent || "").includes("แนบได้เฉพาะภาพ"),
+        `second-slot type error must match the first slot; got ${JSON.stringify(box.note.textContent)}`);
+      assert.equal(genUrls(box).length, 0, "invalid second slot must not POST any generation");
+    }
+
     // (e) /api/presets WITHOUT the flag -> dual routing must NOT trigger even
     // with 2 images (flag is read from the presets payload, not assumed).
     {
