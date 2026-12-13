@@ -112,4 +112,13 @@ assert.equal(C.presetStrength("no-such-model"), "", "unknown presets get no stre
 assert.equal(C.presetStrength(""), "");
 assert.equal(C.presetStrength(null), "");
 
+// Outfit-edit presets (dual reference: consumesTwoImages) get their own
+// "เปลี่ยนชุด" picker group instead of the generic Image Edit bucket.
+const outfitGrouped = C.groupPresets([
+  { id: "plain-edit", name: "Edit", category: "edit-images", mediaType: "image", unsupported: false },
+  { id: "outfit-edit", name: "Outfit Edit", category: "edit-images", mediaType: "image", unsupported: false, consumesTwoImages: true },
+]);
+assert.deepEqual(outfitGrouped.map((g) => g.name), ["Image Edit", "เปลี่ยนชุด"]);
+assert.deepEqual(outfitGrouped[1].presets.map((p) => p.id), ["outfit-edit"]);
+
 console.log("figurine-chat-context tests PASS");

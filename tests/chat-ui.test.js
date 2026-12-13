@@ -433,6 +433,7 @@ async function main() {
     { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false },
     { id: "colorize", name: "Colorize", category: "edit-images", mediaType: "image", unsupported: false },
     { id: "qwen-image-21", name: "Qwen-Image-2.1", category: "create-images", mediaType: "image", unsupported: false },
+    { id: "qwen-image-21-outfit-edit", name: "Outfit Edit (Qwen Lightning)", category: "edit-images", mediaType: "image", unsupported: false, consumesTwoImages: true },
     { id: "ltx-video", name: "LTX-Video", category: "create-videos", mediaType: "video", unsupported: false },
   ];
   const pickerSandbox = {
@@ -450,8 +451,8 @@ async function main() {
   await new Promise((resolve) => setImmediate(resolve));
 
   const picker = elements.chatModelPicker;
-  assert.deepEqual(picker.children.map((g) => g.label), ["3D", "Image Gen", "Image Edit"],
-    "only the three allowed groups may be shown");
+  assert.deepEqual(picker.children.map((g) => g.label), ["3D", "Image Gen", "Image Edit", "เปลี่ยนชุด"],
+    "only the allowed groups may be shown");
   const options = picker.children.flatMap((g) => g.children);
   const qwen = options.find((o) => o.value === "qwen-image-21");
   assert.ok(qwen, "Qwen-Image-2.1 must appear as a row");
@@ -465,6 +466,11 @@ async function main() {
     "Hunyuan worker 3D presets stay selectable");
   assert.ok(options.some((o) => o.value === "hunyuan3d-21" && !o.disabled),
     "Hunyuan3D 2.1 stays selectable");
+  assert.ok(options.some((o) => o.value === "qwen-image-21-outfit-edit" && !o.disabled),
+    "outfit-edit must appear as a selectable row");
+  assert.equal(picker.children.find((g) => g.label === "เปลี่ยนชุด").children
+    .map((o) => o.value).join(","), "qwen-image-21-outfit-edit",
+    "dual-reference presets live in the เปลี่ยนชุด group");
 
   // Model strength line: rendered below the picker, refreshed on selection change.
   const contextApi = require("../public/chat-context");

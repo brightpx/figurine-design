@@ -540,6 +540,13 @@
     if (isDocHidden()) return; // paused while hidden
     const delay = typeof delayMs === "number" && delayMs >= 0 ? delayMs : QUEUE_POLL_MS;
     queuePollTimer = setTimeout(() => { void queuePollTick(); }, delay);
+    // Test harnesses run this file in Node with real timers: an unref'd poll
+    // handle must not hold the event loop open after the last assert. Browsers
+    // return a number here, so the guard is a no-op there; production Node
+    // stays alive on its listen socket regardless.
+    if (queuePollTimer && typeof queuePollTimer.unref === "function") {
+      try { queuePollTimer.unref(); } catch (_) { /* best effort */ }
+    }
   }
 
   async function queuePollTick() {
@@ -4720,7 +4727,7 @@
         const previous = picker.value;
         const available = new Set();
         const groupsByName = new Map();
-        const order = ["3D", "Image Gen", "Image Edit"];
+        const order = ["3D", "Image Gen", "Image Edit", "เปลี่ยนชุด"];
         // Custom panel mirrors the same grouped, selectable catalog.
         modelPickerGroups = groups;
         listedPresets = chatPresets; // duplicate display-name scope
@@ -4754,6 +4761,7 @@
           if (hiddenMediaTypes.has(mediaType)) continue;
           let name = null;
           if (mediaType === "model3d") name = "3D";
+          else if (preset.consumesTwoImages === true) name = "เปลี่ยนชุด";
           else if (preset.category === "edit-images") name = "Image Edit";
           else if (preset.category === "create-images") name = "Image Gen";
           if (!name) continue;
