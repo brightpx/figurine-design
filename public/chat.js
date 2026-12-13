@@ -54,6 +54,10 @@
   // Timer ids for model-download polling loops, cleared when the session changes.
   const pollTimers = new Map();
   const sourceFiles = new Map();
+  // Dual-reference outfit edit: user message id -> second attached File, sent
+  // as `refImage` alongside `fullBody`. In-memory only, same refresh rule as
+  // sourceFiles/maskBlobs (gone after a reload).
+  const sourceRefFiles = new Map();
   // source message id -> painted inpaint mask Blob (for retry / post-download).
   const maskBlobs = new Map();
   const presetsById = new Map();
@@ -1109,6 +1113,7 @@
     pendingFiles = [];
     pendingMask = null;
     sourceFiles.clear();
+    sourceRefFiles.clear();
     maskBlobs.clear();
     closeMaskEditor();
     const attach = byId("chatAttach");
@@ -3446,6 +3451,14 @@
     return /\.(heic|heif)$/.test(name) || /heic|heif/.test(type);
   }
 
+  // Shared attach validation (single + dual-reference second slot): "type"
+  // for non-images, "size" for > MAX_UPLOAD_BYTES, null when acceptable.
+  function attachRejectReason(file) {
+    if (!/^image\//i.test(String((file && file.type) || "")) && !isHeic(file)) return "type";
+    if (Number(file && file.size) > MAX_UPLOAD_BYTES) return "size";
+    return null;
+  }
+
   async function createThumbnail(file) {
     if (!file || !doc || typeof doc.createElement !== "function") return null;
     // Most desktop browsers cannot decode HEIC; the server converts it to PNG.
@@ -3487,9 +3500,9 @@
     }
   }
 
-  function addUpload(form, blob, name) {
+  function addUpload(form, blob, name, field) {
     const filename = blob && blob.name ? blob.name : name;
-    form.append("fullBody", blob, filename || "chat-image.png");
+    form.append(field || "fullBody", blob, filename || "chat-image.png");
   }
 
   // The generation POST returned a jobId, but the user switched away from the
@@ -3609,6 +3622,17 @@
       if (activeSessionId !== sessionId) return;
       const form = new FormData();
       addUpload(form, blob, file && file.name ? file.name : "chat-image.png");
+      // Dual-reference outfit edit: the second attached image rides as
+      // `refImage` (same helper, different field), only on presets whose
+      // catalog entry carries `consumesTwoImages: true`. Single-image sends
+      // never set sourceRefFiles, so that path is unchanged.
+      const refFile = sourceRefFiles.get(message.id) || null;
+      if (refFile && preset && preset.consumesTwoImages === true) {
+        const refBlob = await sourceBlob(refFile, context);
+        // Re-check after the await; never act for a session we left.
+        if (activeSessionId !== sessionId) return;
+        addUpload(form, refBlob, refFile && refFile.name ? refFile.name : "chat-ref-image.png", "refImage");
+      }
       if (type === "model3d") {
         endpoint = "/api/jobs";
         form.append("preset", message.presetId);
@@ -5047,12 +5071,32 @@
     const resolutionValue = typeof requested === "string" ? requested : (Number.isFinite(requested) ? requested : 1024);
     const presetId = picker ? String(picker.value || "") : "";
 
+    // Dual-reference outfit edit: 2+ attached images on a preset whose catalog
+    // entry carries `consumesTwoImages: true` go out as ONE user/assistant pair
+    // through the single-send path (files[0] + refImage files[1]), never the
+    // batch fan-out. 3+ files use the first two with a Thai cap notice. One
+    // file keeps the legacy path untouched below.
+    let dualRefFile = null;
+    let sendFiles = files;
+    const dualPreset = presetId ? localPreset(presetId) : null;
+    if (dualPreset && dualPreset.consumesTwoImages === true && files.length >= 2) {
+      if (files.length > 2) showNotice("แนบได้สูงสุด 2 รูปสำหรับโมเดลนี้ ใช้ 2 รูปแรก");
+      const pair = files.slice(0, 2);
+      const bad = attachRejectReason(pair[0]) || attachRejectReason(pair[1]);
+      if (bad) {
+        showNotice(bad === "size" ? "ภาพมีขนาดเกิน 15MB" : "แนบได้เฉพาะภาพ");
+        return;
+      }
+      dualRefFile = pair[1];
+      sendFiles = [pair[0]];
+    }
+
     // Fan-out: one unit per pending image (in attachment order); zero files =>
     // one text-only unit. Same prompt text on each. N per unit = independent
     // queued generation; submitted through `creationChain` in order; per unit
     // sessionId + file + mask + steps + rest snapshotted at submit per existing
     // rules; `stillBound` checks per unit in `send`. Composer clears after fan-out.
-    const unitFiles = files.length ? files : [null];
+    const unitFiles = sendFiles.length ? sendFiles : [null];
     const batchTotal = unitFiles.length;
     // Single-submit batch: >1 files with an image/edit preset goes out as ONE
     // POST to /api/generate-batch (one server job, per-unit progress).
@@ -5095,6 +5139,8 @@
         append(msg);
         // Register per-unit source file for retry / context per image.
         if (unitFile) sourceFiles.set(msg.id, unitFile);
+        // Dual-reference second slot (same in-memory refresh rule as sourceFiles).
+        if (dualRefFile && unitIndex === 0) sourceRefFiles.set(msg.id, dualRefFile);
 
         // Batch chip (thumbnail + name + state) linked to THIS unit's assistant bubble.
         trackBatchUnit(msg, { id: assistantId }, unitFile, unitIndex, batchTotal);
@@ -5246,8 +5292,9 @@
       let rejectedType = 0, rejectedSize = 0;
       const accepted = [];
       for (const file of incoming) {
-        if (!/^image\//i.test(String((file && file.type) || "")) && !isHeic(file)) { rejectedType++; continue; }
-        if (Number(file && file.size) > MAX_UPLOAD_BYTES) { rejectedSize++; continue; }
+        const reason = attachRejectReason(file);
+        if (reason === "type") { rejectedType++; continue; }
+        if (reason === "size") { rejectedSize++; continue; }
         accepted.push(file);
       }
       if (rejectedType) showNotice("แนบได้เฉพาะภาพ");

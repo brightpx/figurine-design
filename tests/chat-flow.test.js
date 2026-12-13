@@ -4713,5 +4713,157 @@ function boot(options) {
     assert.equal(hiddenNow.length, 0, "unrelated search hides the nav row");
   }
 
+  // Scenario DualRef (Task 3): a consumesTwoImages preset routes exactly-2
+  // attaches as ONE /api/generate-edit carrying fullBody + refImage (never the
+  // batch fan-out); 3+ uses the first two with a Thai cap notice; 1 keeps the
+  // legacy single-image path; a non-image attach keeps the first-slot type
+  // error with zero generation POSTs; without the flag (read from the
+  // /api/presets payload) dual routing must NOT trigger.
+  {
+    const dualWorkflow = { 1: { class_type: "LoadImage", inputs: {} } };
+    const dualPreset = { id: "outfit-edit", name: "Outfit Edit", category: "edit-images", consumesTwoImages: true, workflow: dualWorkflow, requiredModels: [] };
+    const imgBlob = (name, bytes) => {
+      const b = new Blob([bytes || ("img-bytes-" + name)], { type: "image/png" });
+      b.name = name;
+      return b;
+    };
+    const genUrls = (box) => box.calls
+      .filter((c) => c.url === "/api/generate-edit" || c.url === "/api/generate-batch" || c.url === "/api/generate-image");
+    const editPosts = (box) => box.calls.filter((c) => c.url === "/api/generate-edit");
+
+    // (a) exactly 2 images -> ONE edit POST with both file fields, no batch.
+    {
+      const box = boot({
+        profile: "",
+        sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+        presets: [dualPreset],
+      });
+      await flush(10);
+      box.els.chatModelPicker.value = "outfit-edit";
+      box.els.chatPrompt.value = "เปลี่ยนชุดเป็นสีแดง";
+      box.els.chatAttach.files = [imgBlob("person.png"), imgBlob("outfit.png")];
+      box.els.chatAttach.listeners.change();
+      await flush(4);
+      box.els.chatComposer.listeners.submit({ preventDefault() {} });
+      await flush(20);
+      const edits = editPosts(box);
+      assert.equal(edits.length, 1,
+        `exactly-2 dual must POST once to /api/generate-edit; got ${edits.length}`);
+      const body = edits[0].opts.body;
+      assert.ok(body.get("fullBody"), "dual edit carries fullBody");
+      assert.ok(body.get("refImage"), "dual edit carries refImage");
+      assert.equal(body.get("fullBody").name, "person.png", "first file is the main image");
+      assert.equal(body.get("refImage").name, "outfit.png", "second file is the reference image");
+      assert.equal(box.calls.filter((c) => c.url === "/api/generate-batch").length, 0,
+        "dual routing must never hit the batch endpoint");
+    }
+
+    // (b) 3 images -> first two only + Thai cap notice naming the cap.
+    {
+      const box = boot({
+        profile: "",
+        sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+        presets: [dualPreset],
+      });
+      await flush(10);
+      box.els.chatModelPicker.value = "outfit-edit";
+      box.els.chatPrompt.value = "เปลี่ยนชุด";
+      box.els.chatAttach.files = [imgBlob("person.png"), imgBlob("outfit.png"), imgBlob("extra.png")];
+      box.els.chatAttach.listeners.change();
+      await flush(4);
+      box.els.chatComposer.listeners.submit({ preventDefault() {} });
+      await flush(20);
+      const edits = editPosts(box);
+      assert.equal(edits.length, 1, "3 attaches still produce exactly one edit POST");
+      assert.ok(edits[0].opts.body.get("fullBody"), "capped edit carries fullBody");
+      assert.ok(edits[0].opts.body.get("refImage"), "capped edit carries refImage");
+      assert.equal(edits[0].opts.body.get("refImage").name, "outfit.png", "cap keeps the first two");
+      assert.ok(String(box.note.textContent || "").includes("2"),
+        `cap notice must name the 2-image cap; got ${JSON.stringify(box.note.textContent)}`);
+    }
+
+    // (c) 1 image -> legacy single-image POST with no refImage field.
+    {
+      const box = boot({
+        profile: "",
+        sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+        presets: [dualPreset],
+      });
+      await flush(10);
+      box.els.chatModelPicker.value = "outfit-edit";
+      box.els.chatPrompt.value = "เปลี่ยนชุด";
+      box.els.chatAttach.files = [imgBlob("person.png")];
+      box.els.chatAttach.listeners.change();
+      await flush(4);
+      box.els.chatComposer.listeners.submit({ preventDefault() {} });
+      await flush(20);
+      const edits = editPosts(box);
+      assert.equal(edits.length, 1, "single attach still POSTs once to /api/generate-edit");
+      assert.ok(edits[0].opts.body.get("fullBody"), "legacy edit carries fullBody");
+      assert.equal(edits[0].opts.body.has("refImage"), false, "legacy single-image edit sends no refImage");
+    }
+
+    // (d) non-image attach -> same Thai type error as the first slot, zero POSTs.
+    {
+      const box = boot({
+        profile: "",
+        sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+        presets: [dualPreset],
+      });
+      await flush(10);
+      box.els.chatModelPicker.value = "outfit-edit";
+      box.els.chatPrompt.value = "";
+      const bad = new Blob(["not-an-image"], { type: "text/plain" });
+      bad.name = "notes.txt";
+      box.els.chatAttach.files = [bad];
+      box.els.chatAttach.listeners.change();
+      await flush(4);
+      assert.ok(String(box.note.textContent || "").includes("แนบได้เฉพาะภาพ"),
+        `non-image attach keeps the first-slot type error; got ${JSON.stringify(box.note.textContent)}`);
+      box.els.chatComposer.listeners.submit({ preventDefault() {} });
+      await flush(20);
+      assert.equal(genUrls(box).length, 0, "rejected attach must not POST any generation");
+    }
+
+    // (e) /api/presets WITHOUT the flag -> dual routing must NOT trigger even
+    // with 2 images (flag is read from the presets payload, not assumed).
+    {
+      const stripped = { id: "outfit-edit", name: "Outfit Edit", category: "edit-images", workflow: dualWorkflow, requiredModels: [] };
+      const box = boot({
+        profile: "",
+        sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+        presets: [dualPreset],
+        fetchExtra: (url) => {
+          if (url === "/api/presets") return ok({ presets: [stripped] });
+          if (String(url).includes("/requirements")) return ok({ missing: [] });
+          if (url === "/api/generate-image" || url === "/api/generate-edit" || url === "/api/jobs") {
+            return ok({ id: "job-x", status: "queued" });
+          }
+          if (url === "/api/generate-batch") {
+            return ok({ id: "job-x", status: "queued", units: [] });
+          }
+          if (String(url).startsWith("/api/jobs/")) {
+            return ok({ id: "job-x", status: "running", startedAt: new Date(Date.now() - 90000).toISOString() });
+          }
+          if (String(url).includes("/api/comfy/progress")) return ok({});
+          return ok({});
+        },
+      });
+      await flush(10);
+      box.els.chatModelPicker.value = "outfit-edit";
+      box.els.chatPrompt.value = "เปลี่ยนชุด";
+      box.els.chatAttach.files = [imgBlob("person.png"), imgBlob("outfit.png")];
+      box.els.chatAttach.listeners.change();
+      await flush(4);
+      box.els.chatComposer.listeners.submit({ preventDefault() {} });
+      await flush(20);
+      const edits = editPosts(box);
+      const withRef = edits.filter((c) => c.opts.body && typeof c.opts.body.has === "function" && c.opts.body.has("refImage"));
+      assert.equal(withRef.length, 0, "without the payload flag no edit POST may carry refImage");
+      assert.equal(box.calls.filter((c) => c.url === "/api/generate-batch").length, 1,
+        "without the flag 2 images keep the legacy batch fan-out");
+    }
+  }
+
   console.log("figurine-chat-flow tests PASS");
 })().catch((e) => { console.error(e); process.exit(1); });

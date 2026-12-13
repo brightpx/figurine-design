@@ -9388,6 +9388,7 @@
   },
   {
     "id": "qwen-image-21-outfit-edit",
+    "consumesTwoImages": true,
     "name": "Outfit Edit (Qwen Lightning)",
     "category": "edit-images",
     "mediaType": "image",
