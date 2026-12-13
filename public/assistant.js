@@ -1148,6 +1148,9 @@
   let attachFresh = false;   // true only between picking a file and its first
   // consumption: a stale pendingFile from an earlier draft must NOT turn a
   // later text-only follow-up into an image generate.
+  let pendingRefFile = null;
+  let attachRefFresh = false;   // same freshness rule as attachFresh, for the
+  // outfit reference slot: only a freshly picked ref rides the next send/Gen.
   let presets = [];
   let creationChain = Promise.resolve();
   const imageCaptionCache = new Map();   // file sha256 -> English caption
@@ -1480,6 +1483,11 @@
     stopAttachPoll();
     sessionEpoch++;
     pendingFile = null;
+    pendingRefFile = null;
+    attachRefFresh = false;
+    const refAttachClear = byId("assistantRefAttach");
+    if (refAttachClear) refAttachClear.value = "";
+    updateRefChip();
     clearPendingImageStash();   // cleared conversation has nothing to resume
     hideCaptionLoading();
     session.messages = [];
@@ -1902,6 +1910,19 @@
     return result;
   }
 
+  // Outfit reference slot chip: minimal equivalent of the chat attach
+  // preview — shows the picked reference file name so the second slot is
+  // visibly armed. Null-guarded for VM harnesses without the element.
+  function updateRefChip() {
+    const chip = byId("assistantRefAttachChip");
+    if (!chip) return;
+    const name = pendingRefFile && pendingRefFile.name ? String(pendingRefFile.name) : "";
+    try {
+      chip.textContent = name ? "ชุดอ้างอิง: " + name : "";
+      chip.hidden = !name;
+    } catch (_) { /* noop */ }
+  }
+
   // Shared attach entry: picker change funnels here — thumbnail + skeleton
   // immediately, one POST, then the poll loop tracks the server batch job.
   function beginAttachCaption(file) {
@@ -1973,17 +1994,22 @@
     return presets.find((p) => p && p.category === "create-images" && isPresetRunnable(p)) || current || null;
   }
 
-  async function createJob(prompt, file, forceImage, replyToId) {
+  async function createJob(prompt, file, forceImage, replyToId, refFile) {
     const sessionId = session && session.id;
     const sourceMarker = { source: "assistant", sourceChannel: "assistant", assistant: true, sessionId };
     const resolution = selectedResolution();
     const imageFile = file || pendingFile;   // current image; session image-context retains prior captions
+    // Outfit reference rides only with a main image (Task 2 `refImage` field).
+    const refImageFile = (refFile || pendingRefFile) || null;
     const replyExtra = replyToId ? { replyTo: String(replyToId) } : {};
     if (forceImage || file || imageFile) {
       const preset = pickEditPreset();
       if (!preset || !isPresetRunnable(preset)) throw new Error("ไม่พบโมเดลแก้ภาพที่พร้อมใช้ (ไฟล์โมเดลยังไม่ครบ)");
       const form = new FormData();
       form.append("fullBody", imageFile, (imageFile && imageFile.name) || "assistant-image.png");
+      if (imageFile && refImageFile) {
+        form.append("refImage", refImageFile, (refImageFile && refImageFile.name) || "assistant-ref-image.png");
+      }
       form.append("presetId", preset.id);
       form.append("params", JSON.stringify(Object.assign({}, sourceMarker, { prompt, resolution })));
       const result = await requestJson("/api/generate-edit", { method: "POST", body: form });
@@ -2089,8 +2115,8 @@
     return null;
   }
 
-  function startGenerationJob(generatedPrompt, file, forceImage, replyToId) {
-    return maybeClearStuckPrompt().then(() => createJob(generatedPrompt, file, forceImage, replyToId))
+  function startGenerationJob(generatedPrompt, file, forceImage, replyToId, refFile) {
+    return maybeClearStuckPrompt().then(() => createJob(generatedPrompt, file, forceImage, replyToId, refFile || null))
       .catch((error) => { showNotice("สร้างภาพไม่สำเร็จ: " + errorText(error)); return null; });
   }
 
@@ -2112,12 +2138,13 @@
     } catch (_) { /* fake-DOM best effort */ }
   }
 
-  async function generateFromDraft(file) {
+  async function generateFromDraft(file, refFile) {
     if (!session) return;
     const draft = String(session.draftPrompt || "").trim();
     if (!draft) { showNotice("ยังไม่มี prompt สำหรับสร้างภาพ — พิมพ์อธิบายหรือแนบรูปก่อนครับ"); return; }
     showNotice("");
     attachFresh = false;   // the picked file is consumed by this explicit generation
+    attachRefFresh = false;   // the picked reference is consumed alongside it
     showPendingBubble("กำลังประมวลผล...", "chat");
     try {
       // A Gen press while quoting a generated image edits THAT image when
@@ -2131,9 +2158,16 @@
         genReplyTarget = list.find((m) => m && String(m.id || "") === String(replyTargetId)) || null;
       }
       if (!genFile && !genReplyTarget) genReplyTarget = failedJobReplyTarget();
+      // Reference without a main image is not a job: ask for the main slot.
+      if (!genFile && !genReplyTarget && refFile) {
+        showNotice("กรุณาแนบรูปหลักก่อน");
+        return;
+      }
       const genReplyId = genReplyTarget ? String(genReplyTarget.id || "") : "";
       if (!genFile && genReplyTarget) genFile = await resolveReplyImageFile(genReplyTarget);
-      await startGenerationJob(draft, genFile, !!genFile, genReplyId);
+      // The reference rides only when a main image is also present.
+      const effectiveRef = genFile ? (refFile || null) : null;
+      await startGenerationJob(draft, genFile, !!genFile, genReplyId, effectiveRef);
     } finally {
       hidePendingBubble("chat");
     }
@@ -2147,9 +2181,11 @@
     syncGenButtons();
     const attach = byId("assistantAttach");
     const file = pendingFile || (attach && attach.files && attach.files[0]) || null;
+    const refAttach = byId("assistantRefAttach");
+    const refFile = pendingRefFile || (refAttach && refAttach.files && refAttach.files[0]) || null;
     const done = () => { genStartInFlight = false; syncGenButtons(); };
     creationChain = creationChain
-      .then(() => generateFromDraft(file), () => generateFromDraft(file))
+      .then(() => generateFromDraft(file, refFile), () => generateFromDraft(file, refFile))
       .then(done, done)
       .catch(() => {});
   }
@@ -2161,6 +2197,9 @@
     const text = String((input && input.value) || "").trim();
     const file = pendingFile || (attach && attach.files && attach.files[0]) || null;
     pendingFile = file;
+    const refAttach = byId("assistantRefAttach");
+    const refFile = pendingRefFile || (refAttach && refAttach.files && refAttach.files[0]) || null;
+    pendingRefFile = refFile;
     // A stale pendingFile from an earlier draft must not turn a text-only
     // follow-up into an image generate: only a freshly attached file counts.
     // Freshness is consumed only by a real send (picks below); an empty
@@ -2169,6 +2208,7 @@
     const hasText = text.length > 0;
     if (!hasImage && !hasText) return;
     attachFresh = false;
+    attachRefFresh = false;
     showNotice("");
     const replyTo = replyTargetId ? String(replyTargetId) : "";
     const replyTarget = replyTo
@@ -2185,9 +2225,12 @@
     // Snapshot + clear composer; reply target clears only after a real send.
     if (input) input.value = "";
     pendingFile = null;
+    pendingRefFile = null;
     clearPendingImageStash();   // file consumed by this send; nothing to resume
     hideCaptionLoading();
     if (attach) attach.value = "";
+    if (refAttach) refAttach.value = "";
+    updateRefChip();
 
     // A reply to a generated image supplies the edit source when nothing was
     // freshly attached (an explicit attachment always wins). With no live
@@ -2247,16 +2290,22 @@
       if (plan.mode === "image-edit-generate") {
         let sentEnglish = await translateToEnglish(text);
         generatedPrompt = combineSentWithDraft(sentEnglish, draftBefore);
-        jobPromise = startGenerationJob(generatedPrompt, file, true, replyTo);
+        // Main image present by plan; the outfit reference rides only alongside it.
+        jobPromise = startGenerationJob(generatedPrompt, file, true, replyTo, refFile);
       } else if (plan.mode === "generate-draft") {
         generatedPrompt = draftBefore;
-        jobPromise = startGenerationJob(generatedPrompt, file || replyImageFile, false, replyImageId || replyTo);
+        const mainImage = file || replyImageFile;
+        if (refFile && !mainImage) {
+          showNotice("กรุณาแนบรูปหลักก่อน");
+        } else {
+          jobPromise = startGenerationJob(generatedPrompt, mainImage, false, replyImageId || replyTo, mainImage ? refFile : null);
+        }
       } else if (replyImageFile && matchEditCommand(text)) {
         // Reply-to-image edit intent without a gen command: same edit
         // pipeline as image-edit-generate (translate + draft combine).
         let sentEnglish = await translateToEnglish(text);
         generatedPrompt = combineSentWithDraft(sentEnglish, draftBefore);
-        jobPromise = startGenerationJob(generatedPrompt, replyImageFile, true, replyImageId || replyTo);
+        jobPromise = startGenerationJob(generatedPrompt, replyImageFile, true, replyImageId || replyTo, refFile);
       }
       // `image-describe`, `chat`, `gen-no-draft`, image+text LLM observation:
       // chat-reply always runs; image+text generation above does NOT wait for LLM.
@@ -2328,6 +2377,15 @@
       pendingFile = attach.files ? (Array.from(attach.files)[0] || null) : null;
       if (pendingFile) beginAttachCaption(pendingFile);
       else hideCaptionLoading();
+    });
+    const refAttachButton = byId("assistantRefAttachButton");
+    const refAttach = byId("assistantRefAttach");
+    if (refAttachButton && refAttach) refAttachButton.addEventListener("click", () => refAttach.click());
+    if (refAttach) refAttach.addEventListener("change", () => {
+      pendingRefFile = refAttach.files ? (Array.from(refAttach.files)[0] || null) : null;
+      attachRefFresh = !!pendingRefFile;
+      updateRefChip();
+      if (pendingRefFile) showNotice("แนบรูปชุดอ้างอิงแล้ว");
     });
     const newSession = byId("assistantNew");
     if (newSession) newSession.addEventListener("click", () => { void createSession(); });

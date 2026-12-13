@@ -52,8 +52,11 @@
     <section id="assistantMessages" class="assistantMessages" role="log" aria-live="polite"></section>
     <p id="assistantNotice" class="assistantNotice" role="status" aria-live="polite"></p>
     <form id="assistantComposer" class="assistantComposer">
-      <button id="assistantAttachButton" type="button" class="assistantAttach" aria-label="แนบภาพ">＋</button>
+      <button id="assistantAttachButton" type="button" class="assistantAttach" aria-label="แนบรูปหลัก" title="แนบรูปหลัก">＋</button>
       <input id="assistantAttach" name="attach" type="file" accept="image/*,.heic,.heif,image/heic,image/heif" class="assistantAttachInput">
+      <button id="assistantRefAttachButton" type="button" class="assistantAttach" aria-label="แนบรูปชุดอ้างอิง" title="แนบรูปชุดอ้างอิง">＋</button>
+      <input id="assistantRefAttach" name="refAttach" type="file" accept="image/*,.heic,.heif,image/heic,image/heif" class="assistantAttachInput">
+      <span id="assistantRefAttachChip" class="assistantAttachChip" hidden></span>
       <div id="assistantQuoteBar" class="assistantQuoteBar" hidden>
         <span id="assistantQuoteExcerpt" class="assistantQuoteExcerpt"></span>
         <button id="assistantQuoteCancel" type="button" class="assistantQuoteCancel" aria-label="ยกเลิก reply" title="ยกเลิก reply">×</button>

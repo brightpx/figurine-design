@@ -13,6 +13,9 @@ const chatJs = fs.readFileSync(path.join(ROOT, "public", "chat.js"), "utf8");
 new Function(js); // must parse
 assert.ok(html.includes("id=\"assistantPrompt\""), "assistant prompt textarea");
 assert.ok(html.includes("id=\"assistantAttach\""), "assistant image attach");
+assert.ok(html.includes("id=\"assistantRefAttach\""), "assistant outfit reference attach input");
+assert.ok(html.includes("แนบรูปหลัก"), "assistant main attach labelled แนบรูปหลัก");
+assert.ok(html.includes("แนบรูปชุดอ้างอิง"), "assistant second attach labelled แนบรูปชุดอ้างอิง");
 assert.ok(!html.includes("chatCaption"), "no caption button in assistant (or old chat); pure conversation");
 assert.ok(html.includes("ส่งรูป+ข้อความ=สร้าง") || html.includes("อัปโหลดรูป") || html.includes("สร้าง"), "composer hint");
 
@@ -1848,6 +1851,117 @@ async function attachBatchServerTests(base, DATA_DIR) {
   }
 }
 
+// ---------------- Outfit reference second slot ----------------
+// Assistant Gen with both slots filled -> one POST /api/generate-edit with
+// fullBody + refImage; ref-only + Gen -> zero POSTs + notice naming รูปหลัก.
+async function outfitRefTests() {
+  function bootOutfit(seedDraft) {
+    const host = replyEl("main");
+    const prompt = replyEl("textarea"); prompt.value = "";
+    const form = replyEl("form");
+    const quoteBar = replyEl("div"); quoteBar.hidden = true;
+    const attach = replyEl("input");
+    const refAttach = replyEl("input");
+    const notice = replyEl("p");
+    const els = {
+      assistantMessages: host, assistantPrompt: prompt, assistantComposer: form,
+      assistantQuoteBar: quoteBar, assistantQuoteExcerpt: replyEl("span"), assistantQuoteCancel: replyEl("button"),
+      assistantAttach: attach, assistantAttachButton: replyEl("button"),
+      assistantRefAttach: refAttach, assistantRefAttachButton: replyEl("button"),
+      assistantNew: replyEl("button"),
+      assistantProfileName: { ...replyEl("input"), value: "" }, assistantModel: replyEl("select"), assistantResolution: { ...replyEl("select"), value: "1024" },
+      assistantSessionList: replyEl("div"), assistantNotice: notice, assistantSend: replyEl("button"),
+    };
+    const session = {
+      id: "s1", title: "Assistant", owner: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      messages: seedDraft ? [{ id: "d1", role: "assistant", text: "ได้เลย", hasDraft: true, draftSnapshot: seedDraft, source: "assistant" }] : [],
+      draftPrompt: seedDraft || "", imageContext: [], presetId: "", resolution: 1024, source: "assistant",
+    };
+    const editBodies = [];
+    const imageBodies = [];
+    async function fakeFetch(url, options) {
+      const u = String(url);
+      const opts = options || {};
+      if (u === "/api/presets") {
+        return { ok: true, json: async () => ({ presets: [
+          { id: "edit1", category: "edit-images", workflow: {}, unsupported: false, mediaType: "image" },
+          { id: "gen1", category: "create-images", workflow: {}, unsupported: false, mediaType: "image" },
+        ] }) };
+      }
+      if (u.startsWith("/api/assistant-chats?")) return { ok: true, json: async () => ({ sessions: [{ id: session.id }] }) };
+      if (u === "/api/assistant-chats" || u === "/api/assistant-chats/s1") {
+        if (String(opts.method || "GET").toUpperCase() === "PUT") {
+          const body = JSON.parse(opts.body); Object.assign(session, body); return { ok: true, json: async () => session };
+        }
+        return { ok: true, json: async () => session };
+      }
+      if (u === "/api/assistant-chats/s1/attach" && String(opts.method || "").toUpperCase() === "POST") {
+        return { ok: true, json: async () => ({ accepted: true, attachId: "a9" }) };
+      }
+      if (u === "/api/jobs/queue") return { ok: true, json: async () => ({ queued: 0, running: 0, ids: [] }) };
+      if (u === "/api/comfy/stop") return { ok: true, json: async () => ({ interrupted: true, freed: true }) };
+      if (u === "/api/chat-reply") return { ok: true, json: async () => ({ text: "ok" }) };
+      if (u === "/api/generate-edit") { editBodies.push(opts.body); return { ok: true, json: async () => ({ id: "job9" }) }; }
+      if (u === "/api/generate-image") { imageBodies.push(opts.body); return { ok: true, json: async () => ({ id: "job9" }) }; }
+      if (u.startsWith("/api/jobs/job")) return { ok: true, json: async () => ({ id: "job9", status: "done" }) };
+      return { ok: true, json: async () => ({}) };
+    }
+    const moduleObj = { exports: {} };
+    const sandbox = {
+      module: moduleObj, exports: moduleObj.exports, console, FormData, Blob,
+      window: {}, document: { getElementById: (id) => els[id] || null, createElement: replyEl, querySelector() { return null; }, querySelectorAll() { return []; }, body: replyEl("body") },
+      localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      fetch: fakeFetch, Promise,
+      setTimeout() { return 0; }, clearTimeout() {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(js, sandbox);
+    return { els, host, prompt, form, attach, refAttach, notice, session, editBodies, imageBodies, api: moduleObj.exports };
+  }
+  async function settle(n) { for (let i = 0; i < (n || 40); i++) await new Promise((r) => setImmediate(r)); }
+  function genButtons(host) { return findReply(host, (n) => n.className === "assistantGenButton"); }
+  function fireChange(input) {
+    const handlers = input && input.listeners && input.listeners.change;
+    if (handlers) for (const fn of handlers) fn();
+  }
+
+  // Both slots filled + Gen -> exactly one edit POST carrying fullBody + refImage.
+  {
+    const t = bootOutfit("A red fox running.");
+    await settle(6);
+    t.attach.files = [new Blob(["main-bytes"], { type: "image/png" })];
+    fireChange(t.attach);
+    t.refAttach.files = [new Blob(["ref-bytes"], { type: "image/png" })];
+    fireChange(t.refAttach);
+    await settle(20);
+    const buttons = genButtons(t.host);
+    assert.ok(buttons.length >= 1, "Gen button rendered on the draft bubble");
+    buttons[0].click();
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.editBodies.length, 1, "both slots -> exactly one generate-edit POST");
+    assert.equal(t.imageBodies.length, 0, "no text-to-image job when both slots are filled");
+    const fd = t.editBodies[0];
+    assert.ok(fd && typeof fd.get === "function" && fd.get("fullBody"), "edit POST carries the main image as fullBody");
+    assert.ok(fd.get("refImage"), "edit POST carries the outfit reference as refImage");
+  }
+
+  // Ref-only + Gen -> no job at all + notice naming the main slot.
+  {
+    const t = bootOutfit("A red fox running.");
+    await settle(6);
+    t.refAttach.files = [new Blob(["ref-bytes"], { type: "image/png" })];
+    fireChange(t.refAttach);
+    await settle(20);
+    genButtons(t.host)[0].click();
+    await settle(40);
+    t.api.stopAllJobPollers();
+    assert.equal(t.editBodies.length, 0, "ref-only Gen creates no edit job");
+    assert.equal(t.imageBodies.length, 0, "ref-only Gen creates no text-to-image job either");
+    assert.ok(String(t.notice.textContent || "").includes("รูปหลัก"), `ref-only Gen asks for the main image first; got: ${t.notice.textContent}`);
+  }
+}
+
 async function serverTests() {
   const DATA_DIR = path.join(os.tmpdir(), "figurine-assistant-test-" + process.pid);
   process.env.DATA_DIR = DATA_DIR;
@@ -2220,5 +2334,5 @@ async function replyImageTests() {
   }
 }
 
-replyToTests().then(attachBatchTests).then(jobTrackingTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(appSwitchTests).then(retryClearTests).then(replyImageTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
+replyToTests().then(attachBatchTests).then(jobTrackingTests).then(genButtonTests).then(copyDraftTests).then(clearDeleteTests).then(resumeTests).then(saveRaceTests).then(appSwitchTests).then(retryClearTests).then(replyImageTests).then(outfitRefTests).then(serverTests).then(() => { console.log("figurine-assistant-chat tests PASS"); })
   .catch((err) => { console.error(err); process.exitCode = 1; });

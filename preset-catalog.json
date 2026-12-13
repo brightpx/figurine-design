@@ -9392,8 +9392,8 @@
     "name": "Outfit Edit (Qwen Lightning)",
     "category": "edit-images",
     "mediaType": "image",
-    "description": "Edit an image with Qwen-Image-2.1 on the local Intel Arc XPU — 4-step Lightning, no paid API.",
-    "extendedDescription": "Upload one image, describe the change (use <image1> to refer to it), and generate locally on Intel Arc XPU with the Qwen-Image-2.1 Lightning workflow.",
+    "description": "Edit a person photo with an outfit reference using Qwen-Image-2.1 on the local Intel Arc XPU — 4-step Lightning, no paid API.",
+    "extendedDescription": "Upload a person photo plus an outfit reference image, describe the change (use <image1> for the person and <image2> for the outfit), and generate locally on Intel Arc XPU with the Qwen-Image-2.1 Lightning workflow.",
     "settings": [
       {
         "type": "image",
