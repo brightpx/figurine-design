@@ -50,6 +50,19 @@ async function main() {
   assert.ok(Array.isArray(need.missing), "requirements must list missing models");
   assert.ok(need.totalGB >= 0);
 
+  // Upscale models must resolve under ComfyUI's scanned folder name
+  // (`upscale_models`), not the catalog's short type (`upscale`): the
+  // downloader otherwise stores the file where UpscaleModelLoader can't see it.
+  const modelCatalog = require("../model-catalog");
+  const upscalePath = modelCatalog.installedPath({
+    name: "Comfy-Org/Real-ESRGAN_repackaged/RealESRGAN_x4plus.safetensors",
+    type: "upscale",
+  });
+  assert.ok(upscalePath.includes("upscale_models"),
+    "upscale entries must install under upscale_models, got " + upscalePath);
+  assert.ok(!/[\\/]upscale[\\/]/.test(upscalePath),
+    "upscale entries must not install under the unscanned upscale folder");
+
   await new Promise((resolve) => listener.close(resolve));
   listener.stopRunner();
   console.log("figurine-model-catalog tests PASS");

@@ -86,12 +86,16 @@ function importFromCache(entry) {
   return true;
 }
 
+// ComfyUI scans `upscale_models` (extra_model_paths maps the app's
+// upscale_models dir); the catalog's short type name is `upscale`.
+const TYPE_DIRS = { upscale: "upscale_models" };
+
 function installedPath(entry) {
   const parts = entry.name.split("/");
   const flat = parts.slice(0, 2).join("---");
   // Optional per-entry root (e.g. models that no longer fit on C:).
   const base = entry.root || PLAYGROUND_MODELS;
-  return path.join(base, entry.type, flat, ...parts.slice(2));
+  return path.join(base, TYPE_DIRS[entry.type] || entry.type, flat, ...parts.slice(2));
 }
 
 function list() {
