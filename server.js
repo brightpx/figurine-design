@@ -1654,30 +1654,20 @@ function editParams(presetId, params = {}) {
   // <image1> handling. Chat (public/chat.js isQwenEdit) deliberately does NOT
   // include this id, so chat sends no cfg 1/2.5 override; template cfg 1 holds.
   if (presetId === "qwen-image-21-edit-bf16") return { ...params, prompt: withRef(params.prompt) };
-  // Outfit edit (dual reference): vague prompts ("เปลี่ยนชุด") let Qwen merge
-  // both reference subjects into one scene. The fixed guard pins single-person
-  // outfit transfer: same person/scene from image 1, only the outfit from
-  // image 2. Idempotent (includes-check): the retry path reuses stored params.
-  const OUTFIT_GUARD = "Output exactly one person: the same child, pose, and background from the first image, " +
-    "wearing the outfit from the second image. Ignore any person, face, or pose in the second image, " +
-    "use only its clothing. Do not add or duplicate any person.";
-  const withOutfitRefs = (p) => {
-    let text = String(p || "");
-    if (!text) text = "<image1> <image2>";
-    else {
-      if (!text.includes("<image1>")) text += " <image1>";
-      if (!text.includes("<image2>")) text += " <image2>";
-    }
-    return text.includes(OUTFIT_GUARD) ? text : text + " " + OUTFIT_GUARD;
+  // Outfit swap (dual reference + Outfit Swap Consistency LoRA, ported from
+  // AusBoss's Qwen 2.1 workflow): the author's fixed template keeps the first
+  // photo's identity/pose/background and only replaces the clothes. The user's
+  // text is the outfit description; empty falls back to the second image.
+  // Idempotent (includes-check): the retry path re-applies to stored params.
+  const OUTFIT_TEMPLATE = (outfit) =>
+    `Dress the person in image 1 in ${outfit}. Keep their face, hair, hands, pose and the background exactly the same. Replace everything they wear.`;
+  const withOutfitSwap = (p) => {
+    const text = String(p || "").trim();
+    if (text.startsWith("Dress the person in image 1 in ") && text.includes("Replace everything they wear.")) return text;
+    return OUTFIT_TEMPLATE(text || "the outfit shown in image 2");
   };
   if (presetId === "qwen-image-21-outfit-edit") {
-    return { ...params, prompt: withOutfitRefs(params.prompt), steps: 4, cfg: pickCfg(1) };
-  }
-  // 25-step base-model sibling: same dual-image guard, undistilled schedule
-  // (user-adjustable steps default 25, cfg 1/2.5) for stronger instruction
-  // following than the 4-step Lightning tab.
-  if (presetId === "qwen-image-21-outfit-edit-25") {
-    return { ...params, prompt: withOutfitRefs(params.prompt), steps: pickSteps(25), cfg: pickCfg(1) };
+    return { ...params, prompt: withOutfitSwap(params.prompt), steps: pickSteps(25), cfg: pickCfg(1) };
   }
   // Qwen-Image-Edit-Rapid-AIO v23 NVFP4: author guidance CFG 1, 4-step Rapid;
   // cfg 1 or 2.5 selectable, default 1; EditPlus takes images as separate

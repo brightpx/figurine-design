@@ -146,37 +146,29 @@ async function main() {
     assert.notEqual(opts.refImage, opts.inputImage, "refImage differs from inputImage");
     const stagedRef = path.join(DATA_DIR, "comfy", "input", path.basename(opts.refImage));
     assert.ok(fs.existsSync(stagedRef), "staged refImage file exists: " + stagedRef);
-    // Outfit guard: vague prompts must still pin single-person outfit transfer.
+    // Outfit swap template: the author's fixed sentence keeps identity/pose/
+    // background and replaces only the clothes; user text is the outfit.
     const prompt = String(genCalls[0].opts.prompt || "");
-    assert.ok(prompt.includes("<image1>"), "outfit prompt references the person image, got " + prompt);
-    assert.ok(prompt.includes("<image2>"), "outfit prompt references the outfit image, got " + prompt);
-    assert.ok(prompt.includes("Do not add or duplicate any person"),
-      "outfit prompt pins single-person transfer, got " + prompt);
-    assert.ok(prompt.includes("Ignore any person, face, or pose in the second image"),
-      "outfit prompt drops the reference person, got " + prompt);
+    assert.ok(prompt.startsWith("Dress the person in image 1 in "),
+      "outfit prompt uses the swap template, got " + prompt);
+    assert.ok(prompt.includes("Keep their face, hair, hands, pose and the background exactly the same."),
+      "outfit prompt pins identity/pose/background, got " + prompt);
+    assert.ok(prompt.includes("Replace everything they wear."),
+      "outfit prompt asks for the old clothes to come off, got " + prompt);
     // Idempotent: re-applying editParams (retry path) must not duplicate it.
     const once = server.editParams("qwen-image-21-outfit-edit", { prompt: "เปลี่ยนชุดเด็ก" }).prompt;
     const twice = server.editParams("qwen-image-21-outfit-edit", { prompt: once }).prompt;
-    assert.equal(twice, once, "guard applies exactly once, got " + twice);
-    // CFG: default 1 (Lightning), explicit 2.5 honored for stronger instruction
-    // following — the chat CFG dropdown flows through params once the client
-    // sends it.
+    assert.equal(twice, once, "template applies exactly once, got " + twice);
+    // Empty prompt falls back to the second image as the outfit source.
+    assert.ok(server.editParams("qwen-image-21-outfit-edit", {}).prompt
+      .includes("the outfit shown in image 2"), "empty prompt falls back to image 2");
+    // Base-model schedule: 25 steps default, cfg 1 default / 2.5 honored.
+    assert.equal(server.editParams("qwen-image-21-outfit-edit", { prompt: "x" }).steps, 25,
+      "outfit-swap defaults to 25 steps");
     assert.equal(server.editParams("qwen-image-21-outfit-edit", { prompt: "x" }).cfg, 1,
-      "outfit-edit defaults to cfg 1");
+      "outfit-swap defaults to cfg 1");
     assert.equal(server.editParams("qwen-image-21-outfit-edit", { prompt: "x", cfg: 2.5 }).cfg, 2.5,
-      "outfit-edit honors cfg 2.5");
-    // 25-step outfit sibling: same dual-image guard, base-model schedule.
-    assert.equal(server.editParams("qwen-image-21-outfit-edit-25", { prompt: "เปลี่ยนชุดเด็ก" }).steps, 25,
-      "outfit-edit-25 defaults to 25 steps");
-    assert.equal(server.editParams("qwen-image-21-outfit-edit-25", { prompt: "เปลี่ยนชุดเด็ก" }).cfg, 1,
-      "outfit-edit-25 defaults to cfg 1");
-    const o25once = server.editParams("qwen-image-21-outfit-edit-25", { prompt: "เปลี่ยนชุดเด็ก" }).prompt;
-    assert.ok(o25once.includes("<image1>") && o25once.includes("<image2>"),
-      "outfit-edit-25 references both images, got " + o25once);
-    assert.ok(o25once.includes("Do not add or duplicate any person"),
-      "outfit-edit-25 pins single-person transfer, got " + o25once);
-    assert.equal(server.editParams("qwen-image-21-outfit-edit-25", { prompt: o25once }).prompt, o25once,
-      "outfit-edit-25 guard applies exactly once");
+      "outfit-swap honors cfg 2.5");
     // Source endpoint still serves the FIRST source (unchanged).
     const src = await fetch(base + "/api/jobs/" + created.id + "/source");
     assert.equal(src.status, 200, "source endpoint serves the first image, got " + src.status);
