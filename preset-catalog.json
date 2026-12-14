@@ -9628,31 +9628,6 @@
           ]
         }
       },
-      "10": {
-        "class_type": "SafetyChecker",
-        "_meta": {
-          "title": "Intercept NSFW Outputs"
-        },
-        "inputs": {
-          "threshold": [
-            "11",
-            0
-          ],
-          "cuda": false,
-          "image": [
-            "9",
-            0
-          ]
-        }
-      },
-      "11": {
-        "class_type": "CM_FloatBinaryOperation",
-        "inputs": {
-          "op": "Sub",
-          "a": 1,
-          "b": 0.5
-        }
-      },
       "12": {
         "class_type": "SaveImage",
         "_meta": {
@@ -9661,7 +9636,7 @@
         "inputs": {
           "filename_prefix": "AIPG_Image",
           "images": [
-            "10",
+            "9",
             0
           ]
         }
