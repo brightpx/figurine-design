@@ -9466,18 +9466,6 @@
         "modifiable": true,
         "defaultValue": true,
         "settingName": "showPreview"
-      },
-      {
-        "type": "number",
-        "label": "Safety Check",
-        "nodeTitle": "SafetyCheckerStrength",
-        "nodeInput": "b",
-        "min": 0,
-        "max": 1,
-        "step": 0.05,
-        "defaultValue": 0,
-        "displayed": true,
-        "modifiable": true
       }
     ],
     "variants": [],
