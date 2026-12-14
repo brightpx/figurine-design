@@ -1673,6 +1673,12 @@ function editParams(presetId, params = {}) {
   if (presetId === "qwen-image-21-outfit-edit") {
     return { ...params, prompt: withOutfitRefs(params.prompt), steps: 4, cfg: pickCfg(1) };
   }
+  // 25-step base-model sibling: same dual-image guard, undistilled schedule
+  // (user-adjustable steps default 25, cfg 1/2.5) for stronger instruction
+  // following than the 4-step Lightning tab.
+  if (presetId === "qwen-image-21-outfit-edit-25") {
+    return { ...params, prompt: withOutfitRefs(params.prompt), steps: pickSteps(25), cfg: pickCfg(1) };
+  }
   // Qwen-Image-Edit-Rapid-AIO v23 NVFP4: author guidance CFG 1, 4-step Rapid;
   // cfg 1 or 2.5 selectable, default 1; EditPlus takes images as separate
   // inputs so NO <image1> prompt suffix is added. No vividness wiring.

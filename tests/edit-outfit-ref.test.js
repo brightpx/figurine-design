@@ -165,6 +165,18 @@ async function main() {
       "outfit-edit defaults to cfg 1");
     assert.equal(server.editParams("qwen-image-21-outfit-edit", { prompt: "x", cfg: 2.5 }).cfg, 2.5,
       "outfit-edit honors cfg 2.5");
+    // 25-step outfit sibling: same dual-image guard, base-model schedule.
+    assert.equal(server.editParams("qwen-image-21-outfit-edit-25", { prompt: "เปลี่ยนชุดเด็ก" }).steps, 25,
+      "outfit-edit-25 defaults to 25 steps");
+    assert.equal(server.editParams("qwen-image-21-outfit-edit-25", { prompt: "เปลี่ยนชุดเด็ก" }).cfg, 1,
+      "outfit-edit-25 defaults to cfg 1");
+    const o25once = server.editParams("qwen-image-21-outfit-edit-25", { prompt: "เปลี่ยนชุดเด็ก" }).prompt;
+    assert.ok(o25once.includes("<image1>") && o25once.includes("<image2>"),
+      "outfit-edit-25 references both images, got " + o25once);
+    assert.ok(o25once.includes("Do not add or duplicate any person"),
+      "outfit-edit-25 pins single-person transfer, got " + o25once);
+    assert.equal(server.editParams("qwen-image-21-outfit-edit-25", { prompt: o25once }).prompt, o25once,
+      "outfit-edit-25 guard applies exactly once");
     // Source endpoint still serves the FIRST source (unchanged).
     const src = await fetch(base + "/api/jobs/" + created.id + "/source");
     assert.equal(src.status, 200, "source endpoint serves the first image, got " + src.status);

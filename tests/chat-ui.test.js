@@ -434,6 +434,7 @@ async function main() {
     { id: "colorize", name: "Colorize", category: "edit-images", mediaType: "image", unsupported: false },
     { id: "qwen-image-21", name: "Qwen-Image-2.1", category: "create-images", mediaType: "image", unsupported: false },
     { id: "qwen-image-21-outfit-edit", name: "Outfit Edit (Qwen Lightning)", category: "edit-images", mediaType: "image", unsupported: false, consumesTwoImages: true },
+    { id: "qwen-image-21-outfit-edit-25", name: "Outfit Edit 25 steps", category: "edit-images", mediaType: "image", unsupported: false, consumesTwoImages: true },
     { id: "ltx-video", name: "LTX-Video", category: "create-videos", mediaType: "video", unsupported: false },
   ];
   const pickerSandbox = {
@@ -469,7 +470,7 @@ async function main() {
   assert.ok(options.some((o) => o.value === "qwen-image-21-outfit-edit" && !o.disabled),
     "outfit-edit must appear as a selectable row");
   assert.equal(picker.children.find((g) => g.label === "เปลี่ยนชุด").children
-    .map((o) => o.value).join(","), "qwen-image-21-outfit-edit",
+    .map((o) => o.value).join(","), "qwen-image-21-outfit-edit,qwen-image-21-outfit-edit-25",
     "dual-reference presets live in the เปลี่ยนชุด group");
 
   // Model strength line: rendered below the picker, refreshed on selection change.
