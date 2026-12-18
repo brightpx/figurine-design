@@ -4260,6 +4260,24 @@
       retryFile = await fetchJobSourceFile(assistant.jobId, source.fileName, unitIndex);
       if (activeSessionId !== sessionId) return;
     }
+    // Last resort: the persisted bubble still carries the thumbnail data URL
+    // (max 800px JPEG). Reusing it keeps retry alive after a refresh, at the
+    // cost of detail — told to the user instead of silently sending nothing.
+    if (!retryFile && source.imageUrl && String(source.imageUrl).startsWith("data:")) {
+      try {
+        const response = await fetch(source.imageUrl);
+        if (response && response.ok) {
+          const blob = await response.blob();
+          const name = source.fileName || "chat-image.png";
+          retryFile = typeof File === "function"
+            ? new File([blob], name, { type: blob.type || "image/jpeg" })
+            : blob;
+          if (!retryFile.name) retryFile = Object.assign(blob, { name });
+          showNotice("ใช้ภาพตัวอย่างความละเอียดต่ำในการลองใหม่ — แนบรูปใหม่ถ้าต้องการรายละเอียดเต็ม");
+        }
+      } catch (_) { retryFile = null; }
+      if (activeSessionId !== sessionId) return;
+    }
     if (source.fileName && !retryFile && presetWouldUseImage(source.presetId)) {
       showNotice("ไม่พบไฟล์รูปต้นฉบับ (หายหลังรีเฟรช) กรุณาแนบรูปใหม่แล้วส่งอีกครั้ง");
       updateMessage(assistant.id, { status: "failed" });

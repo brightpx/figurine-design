@@ -4241,6 +4241,44 @@ function boot(options) {
       "the retry itself still sends");
   }
 
+  // (1c2) failed bubble with NO jobId after a refresh: retry falls back to
+  // the persisted thumbnail data URL instead of refusing silently.
+  {
+    const preset = { id: "qwen-image-21-edit", name: "Qwen Edit", category: "edit-images", mediaType: "image", unsupported: false,
+      workflow: { "6": { class_type: "LoadImage", inputs: { image: "" } } } };
+    const dataUrl = "data:image/jpeg;base64," + Buffer.from("thumb").toString("base64");
+    const msgs = [
+      { id: "u1", role: "user", type: "image", text: "remove clutter", presetId: "qwen-image-21-edit",
+        fileName: "DSC09622.JPG", imageUrl: dataUrl },
+      { id: "a1", role: "assistant", type: "image", status: "failed", sourceMessageId: "u1", error: "" },
+    ];
+    const editBodies = [];
+    const box = boot({
+      profile: "", sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: msgs }], presets: [preset],
+      // Data-URL "fetch" must answer before the chat API URL parser sees it.
+      chatInterceptor: (url) => (String(url).startsWith("data:")
+        ? { ok: true, status: 200, blob: async () => new Blob(["thumb-bytes"], { type: "image/jpeg" }) }
+        : null),
+      fetchExtra: (url, fetchOptions) => {
+        if (url === "/api/presets") return ok({ presets: [preset] });
+        if (String(url).includes("/requirements")) return ok({ missing: [] });
+        if (url === "/api/jobs/queue") return ok({ queued: 0, running: 0, ids: [] });
+        if (url === "/api/generate-edit") { editBodies.push(fetchOptions.body); return ok({ id: "job-thumb", status: "queued" }); }
+        if (String(url).startsWith("/api/jobs/")) return ok({ id: "job-thumb", status: "running" });
+        return ok({});
+      },
+    });
+    await flush(10); await box.sandbox.window.ChatUI.openSession("s1"); await flush(12);
+    const a1 = findBubble(box.els.chatMessages, "a1");
+    let retryBtn = null; (function walk(n) { for (const c of (n.children || [])) { if (String(c.className || "").includes("chatRetry")) { retryBtn = c; } walk(c); } })(a1);
+    assert.ok(retryBtn, "retry button renders on the failed bubble");
+    retryBtn.listeners.click({ preventDefault() {}, stopPropagation() {} }); await flush(15);
+    assert.equal(editBodies.length, 1, "retry must resend using the persisted thumbnail");
+    assert.ok(editBodies[0].get("fullBody"), "the resend carries the recovered image");
+    assert.ok(String(box.note.textContent || "").includes("ภาพตัวอย่างความละเอียดต่ำ"),
+      "user is told the retry uses a low-res preview");
+  }
+
   // (1c) control: queue idle -> retry still calls /api/comfy/stop (stuck-prompt clearing preserved).
   {
     const preset = { id: "krea2-turbo", name: "Krea 2 Turbo", category: "create-images", mediaType: "image", unsupported: false };
