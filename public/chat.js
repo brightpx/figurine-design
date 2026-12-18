@@ -1598,9 +1598,17 @@
       const bar = doc.createElement("progress");
       bar.className = "chatProgressBar";
       bar.max = 100;
-      const pct = Number(msg.progressPct);
-      if (Number.isFinite(pct) && pct >= 0) bar.value = Math.max(0, Math.min(100, pct));
-      else if (typeof bar.removeAttribute === "function") bar.removeAttribute("value");
+      // Real progress only, never the indeterminate ping-pong: use the step
+      // percent when ComfyUI reports it, otherwise the average download
+      // percent during the model phase, otherwise 0.
+      let pct = Number(msg.progressPct);
+      if (!Number.isFinite(pct) || pct < 0) {
+        const reqs = Array.isArray(msg.modelRequirements) ? msg.modelRequirements : [];
+        pct = reqs.length
+          ? reqs.reduce((sum, model) => sum + Math.max(0, Math.min(100, Number(model.percent) || 0)), 0) / reqs.length
+          : 0;
+      }
+      bar.value = Math.max(0, Math.min(100, pct));
       const label = doc.createElement("span");
       label.className = "chatProgressLabel";
       label.textContent = String(msg.progressText || STATUS_TEXT[String(msg.status)] || "กำลังสร้าง");
@@ -1609,7 +1617,7 @@
       if (needsBrowser) {
         const hold = doc.createElement("span");
         hold.className = "chatHoldHint";
-        hold.textContent = "ห้ามปิดเบราว์เซอร์ระหว่างตรวจสอบ/ดาวน์โหลดโมเดล";
+        hold.textContent = "ห้ามปิดจอ";
         wrap.appendChild(hold);
       }
       el.appendChild(wrap);
@@ -1642,7 +1650,7 @@
       card.appendChild(heading);
       const hold = doc.createElement("span");
       hold.className = "chatHoldHint";
-      hold.textContent = "ห้ามปิดเบราว์เซอร์ระหว่างดาวน์โหลด";
+      hold.textContent = "ห้ามปิดจอระหว่างดาวน์โหลด";
       card.appendChild(hold);
       for (const model of msg.modelRequirements) {
         const row = doc.createElement("div");
@@ -2013,9 +2021,9 @@
     if (Object.hasOwn(changes, "progressPct")) {
       const bar = bubble.querySelector(".chatProgressBar");
       if (bar) {
+        // Same real-progress rule as render(): no indeterminate fallback.
         const pct = Number(changes.progressPct);
-        if (Number.isFinite(pct) && pct >= 0) bar.value = Math.max(0, Math.min(100, pct));
-        else if (typeof bar.removeAttribute === "function") bar.removeAttribute("value");
+        bar.value = Number.isFinite(pct) && pct >= 0 ? Math.max(0, Math.min(100, pct)) : 0;
       }
     }
     if (Object.hasOwn(changes, "error")) {
