@@ -2728,7 +2728,7 @@
     ],
     "requiredModels": [
       {
-        "type": "checkpoint",
+        "type": "checkpoints",
         "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
       },
       {
