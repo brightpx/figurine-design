@@ -1687,7 +1687,7 @@ function editParams(presetId, params = {}) {
   // user's text leads; the fixed tail pins "both present, in one scene" so a
   // bare prompt cannot silently drop one person. Idempotent for retries.
   const TWO_PEOPLE_GUARD = "Show both people together in one scene: the person from image 1 and the person from image 2. " +
-    "Keep each person's face and appearance.";
+    "Keep each person's face and appearance. Use image 3 as the background when provided.";
   const withTwoPeople = (p) => {
     let text = String(p || "").trim();
     if (!text) text = "Put both people in one scene.";
