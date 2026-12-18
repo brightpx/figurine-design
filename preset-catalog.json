@@ -2602,6 +2602,347 @@
     "unsupportedReason": null
   },
   {
+    "id": "pose-control-sdxl",
+    "name": "Pose Control (SDXL + OpenPose)",
+    "category": "edit-images",
+    "mediaType": "image",
+    "description": "Redraw a subject in an exact pose from an OpenPose skeleton image with SDXL + OpenPose ControlNet on Intel Arc XPU.",
+    "extendedDescription": "Upload a pose skeleton (OpenPose render) as the control image and describe the subject in the prompt. SDXL (Juggernaut XL) follows the skeleton precisely; 20 steps, no paid API.",
+    "settings": [
+      {
+        "type": "string",
+        "label": "Prompt",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "",
+        "settingName": "prompt"
+      },
+      {
+        "type": "number",
+        "label": "Seed",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": -1,
+        "settingName": "seed"
+      },
+      {
+        "type": "number",
+        "label": "Inference Steps",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 20,
+        "settingName": "inferenceSteps"
+      },
+      {
+        "type": "string",
+        "label": "Resolution",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": "896x896",
+        "settingName": "resolution"
+      },
+      {
+        "type": "number",
+        "label": "Batch Size",
+        "displayed": false,
+        "modifiable": true,
+        "defaultValue": 1,
+        "settingName": "batchSize"
+      },
+      {
+        "type": "number",
+        "label": "Safety Check",
+        "nodeTitle": "SafetyCheckerStrength",
+        "nodeInput": "b",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "defaultValue": 0.5,
+        "displayed": true,
+        "modifiable": true
+      },
+      {
+        "type": "number",
+        "label": "Canny - Low Threshold",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 0.14,
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "nodeTitle": "Canny",
+        "nodeInput": "low_threshold"
+      },
+      {
+        "type": "number",
+        "label": "Canny - High Threshold",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 0.4,
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "nodeTitle": "Canny",
+        "nodeInput": "high_threshold"
+      },
+      {
+        "type": "number",
+        "label": "ControlNet - Strength",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": 1,
+        "min": 0,
+        "max": 1,
+        "step": 0.1,
+        "nodeTitle": "Apply ControlNet",
+        "nodeInput": "strength"
+      },
+      {
+        "type": "image",
+        "label": "Reference Image",
+        "displayed": true,
+        "modifiable": true,
+        "defaultValue": "",
+        "nodeTitle": "Load Image",
+        "nodeInput": "image"
+      }
+    ],
+    "variants": [
+      {
+        "name": "Fast",
+        "settings": [
+          {
+            "type": "number",
+            "label": "Inference Steps",
+            "displayed": false,
+            "modifiable": true,
+            "defaultValue": 4,
+            "settingName": "inferenceSteps"
+          }
+        ]
+      },
+      {
+        "name": "Quality",
+        "settings": []
+      }
+    ],
+    "requiredModels": [
+      {
+        "type": "checkpoint",
+        "model": "RunDiffusion/Juggernaut-XL-v9/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
+      },
+      {
+        "type": "controlNet",
+        "model": "xinsir/controlnet-openpose-sdxl-1.0/diffusion_pytorch_model.safetensors"
+      }
+    ],
+    "workflow": {
+      "3": {
+        "inputs": {
+          "seed": 585751536870838,
+          "steps": 20,
+          "cfg": 6,
+          "sampler_name": "dpmpp_2m_sde",
+          "scheduler": "karras",
+          "denoise": 1,
+          "model": [
+            "26",
+            0
+          ],
+          "positive": [
+            "25",
+            0
+          ],
+          "negative": [
+            "25",
+            1
+          ],
+          "latent_image": [
+            "5",
+            0
+          ]
+        },
+        "class_type": "KSampler",
+        "_meta": {
+          "title": "KSampler"
+        }
+      },
+      "5": {
+        "inputs": {
+          "width": [
+            "31",
+            0
+          ],
+          "height": [
+            "31",
+            1
+          ],
+          "batch_size": 1
+        },
+        "class_type": "EmptyLatentImage",
+        "_meta": {
+          "title": "Empty Latent Image"
+        }
+      },
+      "6": {
+        "inputs": {
+          "text": "a rose",
+          "clip": [
+            "26",
+            1
+          ]
+        },
+        "class_type": "CLIPTextEncode",
+        "_meta": {
+          "title": "prompt"
+        }
+      },
+      "7": {
+        "inputs": {
+          "text": "",
+          "clip": [
+            "26",
+            1
+          ]
+        },
+        "class_type": "CLIPTextEncode",
+        "_meta": {
+          "title": "Fixed conditioning",
+          "fixedNegative": true
+        }
+      },
+      "8": {
+        "inputs": {
+          "samples": [
+            "3",
+            0
+          ],
+          "vae": [
+            "26",
+            2
+          ]
+        },
+        "class_type": "VAEDecode",
+        "_meta": {
+          "title": "VAE Decode"
+        }
+      },
+      "9": {
+        "inputs": {
+          "filename_prefix": "AIPG_Image",
+          "images": [
+            "8",
+            0
+          ]
+        },
+        "class_type": "SaveImage",
+        "_meta": {
+          "title": "Save Image"
+        }
+      },
+      "15": {
+        "inputs": {
+          "image": "outpaint.png"
+        },
+        "class_type": "LoadImage",
+        "_meta": {
+          "title": "Load Pose Image"
+        }
+      },
+      "16": {
+        "inputs": {
+          "images": [
+            "30",
+            0
+          ]
+        },
+        "class_type": "PreviewImage",
+        "_meta": {
+          "title": "Preview Image"
+        }
+      },
+      "17": {
+        "inputs": {
+          "control_net_name": "xinsir---controlnet-openpose-sdxl-1.0\\diffusion_pytorch_model.safetensors"
+        },
+        "class_type": "ControlNetLoader",
+        "_meta": {
+          "title": "Load ControlNet Model"
+        }
+      },
+      "25": {
+        "inputs": {
+          "strength": 1,
+          "start_percent": 0,
+          "end_percent": 1,
+          "positive": [
+            "6",
+            0
+          ],
+          "negative": [
+            "7",
+            0
+          ],
+          "control_net": [
+            "17",
+            0
+          ],
+          "image": [
+            "30",
+            0
+          ],
+          "vae": [
+            "26",
+            2
+          ]
+        },
+        "class_type": "ControlNetApplyAdvanced",
+        "_meta": {
+          "title": "Apply ControlNet"
+        }
+      },
+      "26": {
+        "inputs": {
+          "ckpt_name": "RunDiffusion---Juggernaut-XL-v9\\Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"
+        },
+        "class_type": "CheckpointLoaderSimple",
+        "_meta": {
+          "title": "Load Checkpoint"
+        }
+      },
+      "30": {
+        "inputs": {
+          "image": [
+            "15",
+            0
+          ],
+          "upscale_method": "nearest-exact",
+          "megapixels": 1,
+          "resolution_steps": 8
+        },
+        "class_type": "ImageScaleToTotalPixels",
+        "_meta": {
+          "title": "Scale Image to 1MP"
+        }
+      },
+      "31": {
+        "inputs": {
+          "image": [
+            "30",
+            0
+          ]
+        },
+        "class_type": "GetImageSize",
+        "_meta": {
+          "title": "Get Image Size"
+        }
+      }
+    },
+    "uploadImage": true,
+    "unsupported": false,
+    "unsupportedReason": null
+  },
+  {
     "id": "wan2.1-vace",
     "name": "Wan2.1-VACE",
     "category": "create-videos",

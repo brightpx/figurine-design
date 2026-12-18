@@ -540,6 +540,16 @@
     "gb": 0.4
   },
   {
+    "id": "Y29udHJvbE5ldDo6eGluc2lyL2NvbnRyb2xuZXQtb3BlbnBvc2Utc2R4bC0xLjAvZGlmZnVzaW9uX3B5dG9yY2hfbW9kZWwuc2FmZXRlbnNvcnM",
+    "name": "xinsir/controlnet-openpose-sdxl-1.0/diffusion_pytorch_model.safetensors",
+    "type": "controlNet",
+    "backend": "comfyui",
+    "repoId": "xinsir/controlnet-openpose-sdxl-1.0",
+    "filename": "diffusion_pytorch_model.safetensors",
+    "preset": "Pose Control",
+    "gb": 2.5
+  },
+  {
     "id": "dXBzY2FsZTo6Q29tZnktT3JnL1JlYWwtRVNSR0FOX3JlcGFja2FnZWQvUmVhbEVTUkdBTl94NHBsdXMuc2FmZXRlbnNvcnM",
     "name": "Comfy-Org/Real-ESRGAN_repackaged/RealESRGAN_x4plus.safetensors",
     "type": "upscale",

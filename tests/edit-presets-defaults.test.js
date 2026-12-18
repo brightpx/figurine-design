@@ -147,6 +147,18 @@ const SUPPORTED = [
     ],
   },
   {
+    id: "pose-control-sdxl",
+    modelClass: "SDXL (Juggernaut XL) + OpenPose ControlNet",
+    requiredNodes: ["CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "EmptyLatentImage",
+      "VAEDecode", "SaveImage", "LoadImage", "ControlNetLoader", "ControlNetApplyAdvanced"],
+    loaders: ["CheckpointLoaderSimple", "ControlNetLoader"],
+    checks: [
+      { name: "steps", setting: { name: "inferenceSteps" }, node: "KSampler", field: "steps", value: 20 },
+      { name: "cfg", node: "KSampler", field: "cfg", value: 6, workflowOnly: true },
+      { name: "denoise", node: "KSampler", field: "denoise", value: 1, workflowOnly: true },
+    ],
+  },
+  {
     id: "upscale",
     modelClass: "RealESRGAN x4 upscaler + rescale (no sampler)",
     requiredNodes: ["UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScaleBy", "LoadImage", "SaveImage"],
@@ -174,6 +186,7 @@ const ASPECT = {
   "qwen-image-21-outfit-edit": "budget",
   "qwen-image-21-two-people": "budget",
   "sketchtophoto-hd": "linked",
+  "pose-control-sdxl": "linked",
   "upscale": "scale-by",
 };
 const LATENT_CLASSES = ["EmptyLatentImage", "EmptyFlux2LatentImage", "EmptySD3LatentImage",
@@ -210,7 +223,7 @@ function main() {
   // Scope sanity: every edit-images preset is covered, nothing 3D.
   assert.deepEqual([...EDIT_IDS].sort(), [
     "colorize", "copyface", "flux-kontext", "flux-kontext-nsfw", "flux2-klein-4b-edit", "flux2-klein-edit",
-    "inpaint", "outpaint", "qwen-image-21-edit",
+    "inpaint", "outpaint", "pose-control-sdxl", "qwen-image-21-edit",
     "qwen-image-21-edit-25", "qwen-image-21-edit-bf16", "qwen-image-21-edit-rapid-nvfp4",
     "qwen-image-21-outfit-edit", "qwen-image-21-two-people",
     "sketchtophoto-hd", "upscale",
