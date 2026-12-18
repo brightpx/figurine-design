@@ -117,8 +117,11 @@ assert.equal(C.presetStrength(null), "");
 const outfitGrouped = C.groupPresets([
   { id: "plain-edit", name: "Edit", category: "edit-images", mediaType: "image", unsupported: false },
   { id: "outfit-edit", name: "Outfit Edit", category: "edit-images", mediaType: "image", unsupported: false, consumesTwoImages: true },
+  { id: "two-people", name: "Two People", category: "edit-images", mediaType: "image", unsupported: false, consumesTwoImages: true },
 ]);
 assert.deepEqual(outfitGrouped.map((g) => g.name), ["Image Edit", "เปลี่ยนชุด"]);
 assert.deepEqual(outfitGrouped[1].presets.map((p) => p.id), ["outfit-edit"]);
+assert.deepEqual(outfitGrouped[0].presets.map((p) => p.id), ["plain-edit", "two-people"],
+  "non-outfit dual-image presets stay in Image Edit");
 
 console.log("figurine-chat-context tests PASS");

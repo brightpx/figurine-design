@@ -434,6 +434,7 @@ async function main() {
     { id: "colorize", name: "Colorize", category: "edit-images", mediaType: "image", unsupported: false },
     { id: "qwen-image-21", name: "Qwen-Image-2.1", category: "create-images", mediaType: "image", unsupported: false },
     { id: "qwen-image-21-outfit-edit", name: "Outfit Swap (Qwen 2.1 + LoRA)", category: "edit-images", mediaType: "image", unsupported: false, consumesTwoImages: true },
+    { id: "qwen-image-21-two-people", name: "Two People (Qwen 2.1)", category: "edit-images", mediaType: "image", unsupported: false, consumesTwoImages: true, maxImages: 3 },
     { id: "ltx-video", name: "LTX-Video", category: "create-videos", mediaType: "video", unsupported: false },
   ];
   const pickerSandbox = {
@@ -468,9 +469,14 @@ async function main() {
     "Hunyuan3D 2.1 stays selectable");
   assert.ok(options.some((o) => o.value === "qwen-image-21-outfit-edit" && !o.disabled),
     "outfit-edit must appear as a selectable row");
+  assert.ok(options.some((o) => o.value === "qwen-image-21-two-people" && !o.disabled),
+    "two-people must appear as a selectable row");
+  assert.equal(picker.children.find((g) => g.label === "Image Edit").children
+    .map((o) => o.value).filter((v) => v === "qwen-image-21-two-people").join(","), "qwen-image-21-two-people",
+    "non-outfit dual-image presets stay in Image Edit");
   assert.equal(picker.children.find((g) => g.label === "เปลี่ยนชุด").children
     .map((o) => o.value).join(","), "qwen-image-21-outfit-edit",
-    "dual-reference presets live in the เปลี่ยนชุด group");
+    "outfit presets live in the เปลี่ยนชุด group");
 
   // Model strength line: rendered below the picker, refreshed on selection change.
   const contextApi = require("../public/chat-context");

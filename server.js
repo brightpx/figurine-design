@@ -1146,13 +1146,14 @@ app.post("/api/generate-batch", uploadBatch, async (req, res) => {
 // forwarded to it. Dual-reference outfit edit: an optional second `refImage`
 // upload is staged next to the source and passed as params.refImage;
 // buildWorkflow maps it onto the second non-mask LoadImage node.
-app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 }, { name: "mask", maxCount: 1 }, { name: "refImage", maxCount: 1 }]), async (req, res) => {
+app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 }, { name: "mask", maxCount: 1 }, { name: "refImage", maxCount: 1 }, { name: "sceneImage", maxCount: 1 }]), async (req, res) => {
   const id = req.body && req.body.presetId;
   const preset = id ? presetCatalog.get(id) : undefined;
   const fullBody = req.files && req.files.fullBody && req.files.fullBody[0];
   const maskFile = req.files && req.files.mask && req.files.mask[0];
   const refFile = req.files && req.files.refImage && req.files.refImage[0];
-  const staged = [fullBody, maskFile, refFile].filter(Boolean);
+  const sceneFile = req.files && req.files.sceneImage && req.files.sceneImage[0];
+  const staged = [fullBody, maskFile, refFile, sceneFile].filter(Boolean);
   if (!preset || !preset.workflow || preset.unsupported) {
     recordEvent("generate-edit", `unknown edit preset: ${id || ""}`, { presetId: id });
     cleanup(staged); return res.status(404).json({ error: "edit preset not found" });
@@ -1238,6 +1239,19 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
     try { fs.copyFileSync(refSrc, path.join(inputDir, refName)); }
     catch { cleanup(staged); return res.status(500).json({ error: "cannot stage reference image" }); }
   }
+  // Third reference image (scene, two-people preset): staged like the ref and
+  // passed as params.sceneImage; buildWorkflow maps it onto the third
+  // non-mask LoadImage. Absent on 1-2 image requests — those paths unchanged.
+  let sceneName = null;
+  if (sceneFile) {
+    let sceneSrc;
+    try { sceneSrc = normalizeImage(sceneFile); }
+    catch (err) { cleanup(staged); return res.status(400).json({ error: err.message }); }
+    const sext = path.extname(sceneSrc || ".png").toLowerCase() || ".png";
+    sceneName = safeName("edit", "scene" + sext);
+    try { fs.copyFileSync(sceneSrc, path.join(inputDir, sceneName)); }
+    catch { cleanup(staged); return res.status(500).json({ error: "cannot stage scene image" }); }
+  }
   // Qwen-Image-2.1 reference edits break exactly at a 1024x1024 reference
   // (64x64 latent) on this XPU box (verified across denoise/steps/cache
   // variants); steer just that case to the verified-clean 768 budget.
@@ -1254,7 +1268,7 @@ app.post("/api/generate-edit", upload.fields([{ name: "fullBody", maxCount: 1 },
   try {
     job = jobs.createJob({
       fullBodyPath: "edited-image", heightCm: 10, engine: "mock", kind: "edit",
-      preset: preset.id, params: { ...params, inputImage: inputName, ...(maskName ? { maskImage: maskName } : {}), ...(refName ? { refImage: refName } : {}) },
+      preset: preset.id, params: { ...params, inputImage: inputName, ...(maskName ? { maskImage: maskName } : {}), ...(refName ? { refImage: refName } : {}), ...(sceneName ? { sceneImage: sceneName } : {}) },
     });
   } catch (err) {
     return res.status(400).json({ error: err.message });
@@ -1668,6 +1682,21 @@ function editParams(presetId, params = {}) {
   };
   if (presetId === "qwen-image-21-outfit-edit") {
     return { ...params, prompt: withOutfitSwap(params.prompt), steps: pickSteps(25), cfg: pickCfg(1) };
+  }
+  // Two people in one scene: both uploaded photos are subjects to keep. The
+  // user's text leads; the fixed tail pins "both present, in one scene" so a
+  // bare prompt cannot silently drop one person. Idempotent for retries.
+  const TWO_PEOPLE_GUARD = "Show both people together in one scene: the person from image 1 and the person from image 2. " +
+    "Keep each person's face and appearance.";
+  const withTwoPeople = (p) => {
+    let text = String(p || "").trim();
+    if (!text) text = "Put both people in one scene.";
+    if (!text.includes("<image1>")) text += " <image1>";
+    if (!text.includes("<image2>")) text += " <image2>";
+    return text.includes(TWO_PEOPLE_GUARD) ? text : text + " " + TWO_PEOPLE_GUARD;
+  };
+  if (presetId === "qwen-image-21-two-people") {
+    return { ...params, prompt: withTwoPeople(params.prompt), steps: pickSteps(25), cfg: pickCfg(1) };
   }
   // Qwen-Image-Edit-Rapid-AIO v23 NVFP4: author guidance CFG 1, 4-step Rapid;
   // cfg 1 or 2.5 selectable, default 1; EditPlus takes images as separate

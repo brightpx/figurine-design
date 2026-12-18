@@ -58,6 +58,7 @@
   // as `refImage` alongside `fullBody`. In-memory only, same refresh rule as
   // sourceFiles/maskBlobs (gone after a reload).
   const sourceRefFiles = new Map();
+  const sourceSceneFiles = new Map();
   // source message id -> painted inpaint mask Blob (for retry / post-download).
   const maskBlobs = new Map();
   const presetsById = new Map();
@@ -1121,6 +1122,7 @@
     pendingMask = null;
     sourceFiles.clear();
     sourceRefFiles.clear();
+    sourceSceneFiles.clear();
     maskBlobs.clear();
     closeMaskEditor();
     const attach = byId("chatAttach");
@@ -3663,6 +3665,13 @@
         if (activeSessionId !== sessionId) return;
         addUpload(form, refBlob, refFile && refFile.name ? refFile.name : "chat-ref-image.png", "refImage");
       }
+      // Third slot (scene) for 3-image presets; same in-memory rule.
+      const sceneFile = sourceSceneFiles.get(message.id) || null;
+      if (sceneFile && preset && preset.consumesTwoImages === true && Number(preset.maxImages) >= 3) {
+        const sceneBlob = await sourceBlob(sceneFile, context);
+        if (activeSessionId !== sessionId) return;
+        addUpload(form, sceneBlob, sceneFile && sceneFile.name ? sceneFile.name : "chat-scene-image.png", "sceneImage");
+      }
       if (type === "model3d") {
         endpoint = "/api/jobs";
         form.append("preset", message.presetId);
@@ -4802,7 +4811,7 @@
           if (hiddenMediaTypes.has(mediaType)) continue;
           let name = null;
           if (mediaType === "model3d") name = "3D";
-          else if (preset.consumesTwoImages === true) name = "เปลี่ยนชุด";
+          else if (preset.consumesTwoImages === true && /outfit/i.test(String(preset.id || ""))) name = "เปลี่ยนชุด";
           else if (preset.category === "edit-images") name = "Image Edit";
           else if (preset.category === "create-images") name = "Image Gen";
           if (!name) continue;
@@ -5120,24 +5129,28 @@
     const resolutionValue = typeof requested === "string" ? requested : (Number.isFinite(requested) ? requested : 1024);
     const presetId = picker ? String(picker.value || "") : "";
 
-    // Dual-reference outfit edit: 2+ attached images on a preset whose catalog
-    // entry carries `consumesTwoImages: true` go out as ONE user/assistant pair
-    // through the single-send path (files[0] + refImage files[1]), never the
-    // batch fan-out. 3+ files use the first two with a Thai cap notice. One
-    // file keeps the legacy path untouched below.
+    // Dual-reference edit: 2+ attached images on a preset whose catalog entry
+    // carries `consumesTwoImages: true` go out as ONE user/assistant pair
+    // through the single-send path (files[0] + refImage files[1] + optional
+    // sceneImage files[2] when the preset allows 3), never the batch fan-out.
+    // Extra files beyond the preset's cap use the first N with a Thai notice.
+    // One file keeps the legacy path untouched below.
     let dualRefFile = null;
+    let dualSceneFile = null;
     let sendFiles = files;
     const dualPreset = presetId ? localPreset(presetId) : null;
     if (dualPreset && dualPreset.consumesTwoImages === true && files.length >= 2) {
-      if (files.length > 2) showNotice("แนบได้สูงสุด 2 รูปสำหรับโมเดลนี้ ใช้ 2 รูปแรก");
-      const pair = files.slice(0, 2);
-      const bad = attachRejectReason(pair[0]) || attachRejectReason(pair[1]);
+      const cap = Math.max(2, Math.min(16, Number(dualPreset.maxImages) || 2));
+      if (files.length > cap) showNotice(`แนบได้สูงสุด ${cap} รูปสำหรับโมเดลนี้ ใช้ ${cap} รูปแรก`);
+      const picked = files.slice(0, cap);
+      const bad = picked.map((f) => attachRejectReason(f)).find(Boolean);
       if (bad) {
         showNotice(bad === "size" ? "ภาพมีขนาดเกิน 15MB" : "แนบได้เฉพาะภาพ");
         return;
       }
-      dualRefFile = pair[1];
-      sendFiles = [pair[0]];
+      dualRefFile = picked[1] || null;
+      dualSceneFile = picked[2] || null;
+      sendFiles = [picked[0]];
     }
 
     // Fan-out: one unit per pending image (in attachment order); zero files =>
@@ -5190,6 +5203,8 @@
         if (unitFile) sourceFiles.set(msg.id, unitFile);
         // Dual-reference second slot (same in-memory refresh rule as sourceFiles).
         if (dualRefFile && unitIndex === 0) sourceRefFiles.set(msg.id, dualRefFile);
+        // Third slot (scene) for presets that allow 3 images.
+        if (dualSceneFile && unitIndex === 0) sourceSceneFiles.set(msg.id, dualSceneFile);
 
         // Batch chip (thumbnail + name + state) linked to THIS unit's assistant bubble.
         trackBatchUnit(msg, { id: assistantId }, unitFile, unitIndex, batchTotal);

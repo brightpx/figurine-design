@@ -123,6 +123,18 @@ const SUPPORTED = [
     ],
   },
   {
+    id: "qwen-image-21-two-people",
+    modelClass: "Qwen-Image-2.1 base (25 steps), dual-person + scene composition",
+    requiredNodes: ["UNETLoader", "CLIPLoader", "VAELoader",
+      "TextEncodeQwenImage21", "QwenImage21Cache", "KSampler", "VAEDecode", "LoadImage", "SaveImage"],
+    loaders: ["UNETLoader", "CLIPLoader", "VAELoader"],
+    checks: [
+      { name: "steps", setting: { name: "steps" }, node: "KSampler", field: "steps", value: 25 },
+      { name: "cfg", setting: { name: "cfg", value: "1" }, node: "KSampler", field: "cfg", value: 1 },
+      { name: "denoise", node: "KSampler", field: "denoise", value: 1, workflowOnly: true },
+    ],
+  },
+  {
     id: "sketchtophoto-hd",
     modelClass: "SDXL (Juggernaut XL) + Canny ControlNet img2img",
     requiredNodes: ["CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "EmptyLatentImage",
@@ -160,6 +172,7 @@ const ASPECT = {
   "qwen-image-21-edit-25": "budget",
   "qwen-image-21-edit-bf16": "budget",
   "qwen-image-21-outfit-edit": "budget",
+  "qwen-image-21-two-people": "budget",
   "sketchtophoto-hd": "linked",
   "upscale": "scale-by",
 };
@@ -199,7 +212,7 @@ function main() {
     "colorize", "copyface", "flux-kontext", "flux-kontext-nsfw", "flux2-klein-4b-edit", "flux2-klein-edit",
     "inpaint", "outpaint", "qwen-image-21-edit",
     "qwen-image-21-edit-25", "qwen-image-21-edit-bf16", "qwen-image-21-edit-rapid-nvfp4",
-    "qwen-image-21-outfit-edit",
+    "qwen-image-21-outfit-edit", "qwen-image-21-two-people",
     "sketchtophoto-hd", "upscale",
   ], "in-scope table must cover every edit-images preset in the task");
 
@@ -441,6 +454,18 @@ function main() {
         `${spec.id}: images.image_1 must still reference node 6`);
       assert.deepEqual(enc21.inputs["images.image_2"], ["13", 0],
         `${spec.id}: images.image_2 must reference node 13`);
+    }
+
+    // qwen-image-21-two-people: three image slots (two people + scene) on the
+    // same autogrow encode node.
+    if (spec.id === "qwen-image-21-two-people") {
+      assert.ok(ofType(wf, "LoadImage").length >= 3,
+        `${spec.id}: needs at least 3 LoadImage nodes (person + person + scene)`);
+      const enc21 = ofType(wf, "TextEncodeQwenImage21")[0];
+      assert.deepEqual(enc21.inputs["images.image_1"], ["6", 0], `${spec.id}: image_1 -> node 6`);
+      assert.deepEqual(enc21.inputs["images.image_2"], ["13", 0], `${spec.id}: image_2 -> node 13`);
+      assert.deepEqual(enc21.inputs["images.image_3"], ["14", 0], `${spec.id}: image_3 -> node 14`);
+      assert.equal(p.maxImages, 3, `${spec.id}: declares a 3-image cap for the clients`);
     }
 
     // Hostile square resolution ("1024x1024", the worst case a chat default

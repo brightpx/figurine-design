@@ -121,8 +121,9 @@
       let name = null;
       // Ruling: 3D presets carry category "edit-images" — check mediaType first.
       if (mediaType === "model3d") name = "3D";
-      // Dual-reference outfit presets get their own picker group.
-      else if (preset.consumesTwoImages === true) name = "เปลี่ยนชุด";
+      // Dual-reference outfit presets get their own picker group; other
+      // dual-image presets (e.g. two-people) stay under their category.
+      else if (preset.consumesTwoImages === true && /outfit/i.test(String(preset.id || ""))) name = "เปลี่ยนชุด";
       else if (preset.category === "edit-images") name = "Image Edit";
       else if (preset.category === "create-images") name = "Image Gen";
       if (name) buckets[name].push(preset);
@@ -159,6 +160,7 @@
     "qwen-image-21-edit-25": "เด่นเรื่องแก้ภาพยึดเฟรมต้นฉบับแม่นยำ 25 สเต็ป ช้ากว่าแต่ภาพไม่เลื่อน",
     "qwen-image-21-edit-bf16": "เด่นเรื่องแก้ภาพ BF16 คุณภาพสูงเทียบเท่า 40 สเต็ป ไม่มี Lightning เริ่มต้น 25 ตามเทมเพลตบน Intel Arc",
     "qwen-image-21-outfit-edit": "เด่นเรื่องเปลี่ยนชุดจากรูปอ้างอิง 25 สเต็ป + LoRA เกาะโครงเดิม",
+    "qwen-image-21-two-people": "เด่นเรื่องเอาคนจากสองรูปมาไว้ฉากเดียวกัน 25 สเต็ป",
     "qwen-image-2511-edit-nsfw": "เด่นเรื่องแก้ภาพแนวผู้ใหญ่จากภาพต้นฉบับ ปรับชุดและท่าทางตามคำสั่ง",
     "outpaint": "เด่นเรื่องขยายภาพออกนอกขอบเดิม แล้วสร้างเนื้อหาต่อให้กลมกลืน",
     "sd15": "เด่นเรื่องสร้างภาพร่างเร็วด้วย Stable Diffusion 1.5",

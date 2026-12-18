@@ -337,12 +337,20 @@ function buildWorkflow(preset, opts) {
   const refLoadNode = sourceLoadNodes.find((n) =>
     /reference/i.test(String((n._meta && n._meta.title) || ""))) ||
     (sourceLoadNodes.length > 1 ? sourceLoadNodes[1] : null);
+  // Third slot (two-people preset): the scene image goes to the /scene/-titled
+  // LoadImage, else the third non-mask LoadImage overall.
+  const sceneLoadNode = sourceLoadNodes.find((n) =>
+    n !== refLoadNode && /scene/i.test(String((n._meta && n._meta.title) || ""))) ||
+    (sourceLoadNodes.length > 2 ? sourceLoadNodes[2] : null);
   for (const node of Object.values(wf)) {
     if (node.class_type === "LoadImage" && node.inputs) {
       if (isMaskLoadImage(node)) {
         if (opts.maskImage) node.inputs.image = String(opts.maskImage);
       } else if (node === refLoadNode) {
         if (opts.refImage) node.inputs.image = String(opts.refImage);
+        else if (opts.inputImage) node.inputs.image = String(opts.inputImage);
+      } else if (node === sceneLoadNode) {
+        if (opts.sceneImage) node.inputs.image = String(opts.sceneImage);
         else if (opts.inputImage) node.inputs.image = String(opts.inputImage);
       } else if (opts.inputImage) {
         node.inputs.image = String(opts.inputImage);

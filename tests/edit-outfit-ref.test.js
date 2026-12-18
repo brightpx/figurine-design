@@ -169,6 +169,18 @@ async function main() {
       "outfit-swap defaults to cfg 1");
     assert.equal(server.editParams("qwen-image-21-outfit-edit", { prompt: "x", cfg: 2.5 }).cfg, 2.5,
       "outfit-swap honors cfg 2.5");
+    // Two-people preset: user text leads, the both-present guard is appended
+    // once and both image tokens are ensured.
+    const tp = server.editParams("qwen-image-21-two-people", { prompt: "ให้ยืนข้างกันบนหาด" });
+    assert.ok(String(tp.prompt).startsWith("ให้ยืนข้างกันบนหาด"), "user text leads, got " + tp.prompt);
+    assert.ok(tp.prompt.includes("<image1>") && tp.prompt.includes("<image2>"),
+      "two-people references both images, got " + tp.prompt);
+    assert.ok(tp.prompt.includes("Show both people together in one scene"),
+      "two-people pins both people present, got " + tp.prompt);
+    assert.equal(server.editParams("qwen-image-21-two-people", { prompt: tp.prompt }).prompt, tp.prompt,
+      "two-people guard applies exactly once");
+    assert.ok(server.editParams("qwen-image-21-two-people", {}).prompt.includes("Put both people in one scene."),
+      "empty two-people prompt falls back to the both-people default");
     // Source endpoint still serves the FIRST source (unchanged).
     const src = await fetch(base + "/api/jobs/" + created.id + "/source");
     assert.equal(src.status, 200, "source endpoint serves the first image, got " + src.status);

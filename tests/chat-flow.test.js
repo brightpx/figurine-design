@@ -4828,6 +4828,34 @@ function boot(options) {
         `cap notice must name the 2-image cap; got ${JSON.stringify(box.note.textContent)}`);
     }
 
+    // (b2) 3-image preset (maxImages 3): all three rides one POST as
+    // fullBody + refImage + sceneImage.
+    {
+      const threePreset = { id: "three-edit", name: "Three Edit", category: "edit-images", mediaType: "image",
+        unsupported: false, consumesTwoImages: true, maxImages: 3, workflow: dualWorkflow, requiredModels: [] };
+      const box = boot({
+        profile: "",
+        sessions: [{ id: "s1", title: DEFAULT_TITLE, messages: [] }],
+        presets: [threePreset],
+      });
+      await flush(10);
+      box.els.chatModelPicker.value = "three-edit";
+      box.els.chatPrompt.value = "เอาสองคนไปยืนหน้าร้าน";
+      box.els.chatAttach.files = [imgBlob("p1.png"), imgBlob("p2.png"), imgBlob("scene.png")];
+      box.els.chatAttach.listeners.change();
+      await flush(4);
+      box.els.chatComposer.listeners.submit({ preventDefault() {} });
+      await flush(20);
+      const edits = editPosts(box);
+      assert.equal(edits.length, 1, "3-image preset must POST once");
+      const body = edits[0].opts.body;
+      assert.equal(body.get("fullBody").name, "p1.png", "first person is the main image");
+      assert.equal(body.get("refImage").name, "p2.png", "second person rides refImage");
+      assert.equal(body.get("sceneImage").name, "scene.png", "scene rides sceneImage");
+      assert.ok(!String(box.note.textContent || "").includes("แนบได้สูงสุด"),
+        "no cap notice when the count fits the preset cap");
+    }
+
     // (c) 1 image -> legacy single-image POST with no refImage field.
     {
       const box = boot({
