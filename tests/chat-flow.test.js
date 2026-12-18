@@ -33,6 +33,12 @@ assert.ok(/chatResolution[\s\S]*resolution/.test(restore),
 assert.ok(js.includes('"/api/comfy/progress"'), "chat must poll ComfyUI step progress like the PC UI");
 assert.ok(js.includes('chatSkeleton') && js.includes('chatProgressBar'),
   "running chat bubbles must show a skeleton and a progress bar");
+assert.ok(js.includes('chatHoldHint') && js.includes("ห้ามปิดเบราว์เซอร์ระหว่างตรวจสอบ/ดาวน์โหลดโมเดล"),
+  "the model check/download phase must warn that the browser has to stay open");
+assert.ok(/needsBrowser[\s\S]*status[\s\S]*checking[\s\S]*modelRequirements/.test(js),
+  "the hold hint must be scoped to checking/downloading, not to queued/running");
+assert.ok(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "chat.css"), "utf8")
+  .includes(".chatHoldHint"), "the hold hint must be styled");
 assert.ok(/async function refreshJobProgress[\s\S]*รอมาแล้ว/.test(js),
   "chat progress must show elapsed time even when ComfyUI has no step counter");
 const init = js.slice(js.indexOf("function init()"), js.indexOf("const api ="));

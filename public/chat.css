@@ -362,6 +362,7 @@ body {
 .chatProgressWrap { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.72rem; color: var(--muted); }
 .chatProgressBar { width: 100%; max-width: 12rem; accent-color: var(--accent); }
 .chatProgressLabel { white-space: nowrap; }
+.chatHoldHint { display: block; margin-top: 0.25rem; font-size: 0.78rem; font-weight: 600; color: #b45309; }
 .chatModelPopup { margin-top: 0.6rem; padding: 0.7rem; border-radius: 14px; background: rgba(10,132,255,0.07); border: 1px solid rgba(10,132,255,0.18); }
 .chatModelProgressRow { display: flex; gap: 0.5rem; justify-content: space-between; font-size: 0.74rem; margin-top: 0.35rem; }
 .chatModelDownload, .chatRetry {

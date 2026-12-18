@@ -1579,6 +1579,11 @@
 
     const busy = role === "assistant" && !url &&
       ["checking", "queued", "running", "downloading"].includes(String(msg.status || ""));
+    // The job does not exist server-side yet during the model check/download
+    // phase: closing the page loses the send (only retry-from-thumbnail
+    // recovers it, at lower resolution). Say so exactly while it is true.
+    const needsBrowser = !!msg && (String(msg.status || "") === "checking" ||
+      (Array.isArray(msg.modelRequirements) && msg.modelRequirements.length > 0));
     if (busy) {
       const skeleton = doc.createElement("div");
       skeleton.className = "chatSkeleton";
@@ -1601,6 +1606,12 @@
       label.textContent = String(msg.progressText || STATUS_TEXT[String(msg.status)] || "กำลังสร้าง");
       wrap.appendChild(bar);
       wrap.appendChild(label);
+      if (needsBrowser) {
+        const hold = doc.createElement("span");
+        hold.className = "chatHoldHint";
+        hold.textContent = "ห้ามปิดเบราว์เซอร์ระหว่างตรวจสอบ/ดาวน์โหลดโมเดล";
+        wrap.appendChild(hold);
+      }
       el.appendChild(wrap);
     }
 
@@ -1629,6 +1640,10 @@
       const heading = doc.createElement("strong");
       heading.textContent = "ต้องดาวน์โหลดโมเดลก่อนสร้าง";
       card.appendChild(heading);
+      const hold = doc.createElement("span");
+      hold.className = "chatHoldHint";
+      hold.textContent = "ห้ามปิดเบราว์เซอร์ระหว่างดาวน์โหลด";
+      card.appendChild(hold);
       for (const model of msg.modelRequirements) {
         const row = doc.createElement("div");
         row.className = "chatModelProgressRow";
